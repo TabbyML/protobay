@@ -1,0 +1,68 @@
+# pbsr example configuration.
+#
+# Copy to pbsr.yaml and edit. Every key below matches internal/config/config.go
+# and shows the built-in default. Precedence is:
+#   defaults < this YAML file < PBSR_* environment variables
+#
+# Load with:  pbsr serve --config pbsr.yaml
+# Environment overrides are listed next to each key.
+
+server:
+  # TCP address the HTTP server listens on. (env PBSR_SERVER_ADDR)
+  addr: ":8080"
+
+  # Public host (and optional port) that buf clients dial. Module names are
+  # "<public_host>/<owner>/<module>", and this value is used when the server
+  # synthesizes v1 buf.yaml/buf.lock files, so it MUST match the host:port in
+  # buf's configuration and login. (env PBSR_SERVER_PUBLIC_HOST)
+  public_host: "localhost:8080"
+
+  # When TLS is not configured, also serve unencrypted HTTP/2 (h2c) alongside
+  # HTTP/1.1. Intended for TLS-terminating reverse proxies. (env PBSR_SERVER_H2C)
+  h2c: true
+
+  # Direct TLS. Set cert_file and key_file together, or leave both empty.
+  # (env PBSR_SERVER_TLS_CERT_FILE, PBSR_SERVER_TLS_KEY_FILE)
+  tls:
+    cert_file: ""
+    key_file: ""
+
+  # Graceful shutdown budget after SIGINT/SIGTERM. (env PBSR_SERVER_SHUTDOWN_TIMEOUT)
+  shutdown_timeout: 15s
+
+  # Maximum size of an incoming request body, in bytes (64 MiB).
+  # (env PBSR_SERVER_MAX_REQUEST_BYTES)
+  max_request_bytes: 67108864
+
+storage:
+  # Directory holding blobs/ and the SQLite database. (env PBSR_STORAGE_DATA_DIR)
+  data_dir: "./data"
+
+  # SQLite database path. Empty means <data_dir>/pbsr.db.
+  # (env PBSR_STORAGE_SQLITE_PATH)
+  sqlite_path: ""
+
+auth:
+  # Username of the bootstrap admin. When admin_token is set, the server ensures
+  # this user exists with admin privileges on startup.
+  # (env PBSR_AUTH_ADMIN_USERNAME)
+  admin_username: "admin"
+
+  # Bootstrap admin token. Compared in constant time before any database
+  # lookup; never stored. Prefer the PBSR_ADMIN_TOKEN env var so it does not
+  # live in a file. (env PBSR_ADMIN_TOKEN)
+  admin_token: ""
+
+  # Allow unauthenticated reads of public modules. (env PBSR_AUTH_ALLOW_ANONYMOUS_READ)
+  allow_anonymous_read: true
+
+registry:
+  # Compile uploaded modules and reject invalid ones. (env PBSR_REGISTRY_VALIDATE_ON_UPLOAD)
+  validate_on_upload: false
+
+log:
+  # One of debug, info, warn, error. (env PBSR_LOG_LEVEL)
+  level: "info"
+
+  # One of text, json. (env PBSR_LOG_FORMAT)
+  format: "text"

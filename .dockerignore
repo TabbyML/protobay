@@ -1,0 +1,10 @@
+.git
+.github
+.pm
+.worktrees
+bin/
+data/
+*.db
+*.db-shm
+*.db-wal
+coverage.out
