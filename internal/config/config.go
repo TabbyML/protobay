@@ -55,6 +55,25 @@ type TLS struct {
 type Storage struct {
 	DataDir    string `yaml:"data_dir"`
 	SQLitePath string `yaml:"sqlite_path"`
+	// T011:
+	Blobs BlobStorage `yaml:"blobs"`
+}
+
+// T011: BlobStorage selects and configures the blob store backend.
+type BlobStorage struct {
+	Backend string   `yaml:"backend"`
+	S3      S3Config `yaml:"s3"`
+}
+
+// T011: S3Config configures the S3-compatible blob store backend.
+type S3Config struct {
+	Bucket          string `yaml:"bucket"`
+	Region          string `yaml:"region"`
+	Endpoint        string `yaml:"endpoint"`
+	UsePathStyle    bool   `yaml:"use_path_style"`
+	Prefix          string `yaml:"prefix"`
+	AccessKeyID     string `yaml:"access_key_id"`
+	SecretAccessKey string `yaml:"secret_access_key"`
 }
 
 type Auth struct {
@@ -84,6 +103,13 @@ func Default() Config {
 		},
 		Storage: Storage{
 			DataDir: "./data",
+			// T011:
+			Blobs: BlobStorage{
+				Backend: "fs",
+				S3: S3Config{
+					Region: "us-east-1",
+				},
+			},
 		},
 		Auth: Auth{
 			AdminUsername:      "admin",
@@ -135,7 +161,22 @@ func (c Config) Validate() error {
 	if c.Server.ShutdownTimeout <= 0 {
 		return errors.New("config: server.shutdown_timeout must be positive")
 	}
-	if c.Storage.DataDir == "" {
+	// T011:
+	switch c.Storage.Blobs.Backend {
+	case "fs":
+	case "s3":
+		if c.Storage.Blobs.S3.Bucket == "" {
+			return errors.New("config: storage.blobs.s3.bucket must not be empty when storage.blobs.backend is \"s3\"")
+		}
+		accessKeySet := c.Storage.Blobs.S3.AccessKeyID != ""
+		secretKeySet := c.Storage.Blobs.S3.SecretAccessKey != ""
+		if accessKeySet != secretKeySet {
+			return errors.New("config: storage.blobs.s3.access_key_id and storage.blobs.s3.secret_access_key must be set together")
+		}
+	default:
+		return fmt.Errorf("config: storage.blobs.backend %q must be one of fs, s3", c.Storage.Blobs.Backend)
+	}
+	if c.Storage.DataDir == "" && (c.Storage.Blobs.Backend == "fs" || c.Storage.SQLitePath == "") {
 		return errors.New("config: storage.data_dir must not be empty")
 	}
 	switch c.Log.Level {
@@ -160,6 +201,14 @@ func applyEnv(cfg *Config) error {
 	envString(&cfg.Server.TLS.KeyFile, "PBSR_SERVER_TLS_KEY_FILE")
 	envString(&cfg.Storage.DataDir, "PBSR_STORAGE_DATA_DIR")
 	envString(&cfg.Storage.SQLitePath, "PBSR_STORAGE_SQLITE_PATH")
+	// T011:
+	envString(&cfg.Storage.Blobs.Backend, "PBSR_STORAGE_BLOBS_BACKEND")
+	envString(&cfg.Storage.Blobs.S3.Bucket, "PBSR_STORAGE_BLOBS_S3_BUCKET")
+	envString(&cfg.Storage.Blobs.S3.Region, "PBSR_STORAGE_BLOBS_S3_REGION")
+	envString(&cfg.Storage.Blobs.S3.Endpoint, "PBSR_STORAGE_BLOBS_S3_ENDPOINT")
+	envString(&cfg.Storage.Blobs.S3.Prefix, "PBSR_STORAGE_BLOBS_S3_PREFIX")
+	envString(&cfg.Storage.Blobs.S3.AccessKeyID, "PBSR_STORAGE_BLOBS_S3_ACCESS_KEY_ID")
+	envString(&cfg.Storage.Blobs.S3.SecretAccessKey, "PBSR_STORAGE_BLOBS_S3_SECRET_ACCESS_KEY")
 	envString(&cfg.Auth.AdminUsername, "PBSR_AUTH_ADMIN_USERNAME")
 	envString(&cfg.Auth.AdminToken, "PBSR_ADMIN_TOKEN")
 	envString(&cfg.Log.Level, "PBSR_LOG_LEVEL")
@@ -171,6 +220,8 @@ func applyEnv(cfg *Config) error {
 		envBool(&cfg.Registry.ValidateOnUpload, "PBSR_REGISTRY_VALIDATE_ON_UPLOAD"),
 		envInt64(&cfg.Server.MaxRequestBytes, "PBSR_SERVER_MAX_REQUEST_BYTES"),
 		envDuration(&cfg.Server.ShutdownTimeout, "PBSR_SERVER_SHUTDOWN_TIMEOUT"),
+		// T011:
+		envBool(&cfg.Storage.Blobs.S3.UsePathStyle, "PBSR_STORAGE_BLOBS_S3_USE_PATH_STYLE"),
 	} {
 		if override != nil {
 			return override

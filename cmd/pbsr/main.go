@@ -21,6 +21,7 @@ import (
 	"github.com/icycodes/protobuf-registry/internal/server"
 	"github.com/icycodes/protobuf-registry/internal/storage"
 	"github.com/icycodes/protobuf-registry/internal/storage/blobfs"
+	"github.com/icycodes/protobuf-registry/internal/storage/blobs3"
 	"github.com/icycodes/protobuf-registry/internal/storage/sqlite"
 )
 
@@ -47,7 +48,7 @@ type cli struct {
 func defaultCLI() cli {
 	return cli{
 		openMeta:  openSQLite,
-		openBlobs: openBlobFS,
+		openBlobs: openBlobStore,
 	}
 }
 
@@ -55,8 +56,23 @@ func openSQLite(ctx context.Context, cfg config.Storage) (storage.MetadataStore,
 	return sqlite.Open(ctx, sqlitePath(cfg))
 }
 
-func openBlobFS(cfg config.Storage) (storage.BlobStore, error) {
-	return blobfs.New(blobRoot(cfg))
+func openBlobStore(cfg config.Storage) (storage.BlobStore, error) {
+	switch cfg.Blobs.Backend {
+	case "", "fs":
+		return blobfs.New(blobRoot(cfg))
+	case "s3":
+		return blobs3.New(context.Background(), blobs3.Options{
+			Bucket:          cfg.Blobs.S3.Bucket,
+			Region:          cfg.Blobs.S3.Region,
+			Endpoint:        cfg.Blobs.S3.Endpoint,
+			Prefix:          cfg.Blobs.S3.Prefix,
+			UsePathStyle:    cfg.Blobs.S3.UsePathStyle,
+			AccessKeyID:     cfg.Blobs.S3.AccessKeyID,
+			SecretAccessKey: cfg.Blobs.S3.SecretAccessKey,
+		})
+	default:
+		return nil, fmt.Errorf("unsupported blob backend %q", cfg.Blobs.Backend)
+	}
 }
 
 func main() {
@@ -122,7 +138,7 @@ func (c cli) runServe(ctx context.Context, args []string, stderr io.Writer) int 
 
 	openBlobs := c.openBlobs
 	if openBlobs == nil {
-		openBlobs = openBlobFS
+		openBlobs = openBlobStore
 	}
 	blobs, err := openBlobs(cfg.Storage)
 	if err != nil {
