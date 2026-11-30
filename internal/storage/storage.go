@@ -1,0 +1,230 @@
+package storage
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+var (
+	ErrNotFound      = errors.New("storage: not found")
+	ErrAlreadyExists = errors.New("storage: already exists")
+	// ErrDigestMismatch is returned by BlobStore.Put when key != hex(shake256(content)).
+	ErrDigestMismatch = errors.New("storage: digest mismatch")
+)
+
+// NewID returns a dashless lowercase UUIDv7, the ID format used for every entity.
+func NewID() string { return strings.ReplaceAll(uuid.Must(uuid.NewV7()).String(), "-", "") }
+
+// BlobStore is a content-addressed store. key = lowercase hex SHAKE256-512 of content.
+type BlobStore interface {
+	// Put stores content under key. Idempotent; atomic (temp file + rename).
+	// Returns ErrDigestMismatch if key does not match content.
+	Put(ctx context.Context, key string, content []byte) error
+	// Get returns ErrNotFound if absent.
+	Get(ctx context.Context, key string) ([]byte, error)
+	Has(ctx context.Context, key string) (bool, error)
+	// Ping verifies the store is usable (used by /readyz).
+	Ping(ctx context.Context) error
+}
+
+type OwnerKind int
+
+const (
+	OwnerKindUser         OwnerKind = 1
+	OwnerKindOrganization OwnerKind = 2
+)
+
+type Owner struct {
+	ID          string
+	Name        string // unique, case-insensitive
+	Kind        OwnerKind
+	Description string
+	CreateTime  time.Time
+	UpdateTime  time.Time
+}
+
+// User is an Owner with Kind == OwnerKindUser; User.ID == Owner.ID, Username == Owner.Name.
+type User struct {
+	ID          string
+	Username    string
+	Admin       bool
+	Deactivated bool
+	CreateTime  time.Time
+	UpdateTime  time.Time
+}
+
+type Token struct {
+	ID           string
+	UserID       string
+	Hash         []byte // sha256(plaintext token), 32 bytes
+	Note         string
+	CreateTime   time.Time
+	ExpireTime   *time.Time // nil = never expires
+	LastUsedTime *time.Time
+}
+
+// Visibility and ModuleState values equal the buf.registry.module.v1 enum numbers.
+type Visibility int
+
+const (
+	VisibilityPublic  Visibility = 1
+	VisibilityPrivate Visibility = 2
+)
+
+type ModuleState int
+
+const (
+	ModuleStateActive     ModuleState = 1
+	ModuleStateDeprecated ModuleState = 2
+)
+
+type Module struct {
+	ID               string
+	OwnerID          string
+	Name             string
+	Visibility       Visibility
+	State            ModuleState
+	Description      string
+	URL              string
+	DefaultLabelName string // default "main"
+	CreateTime       time.Time
+	UpdateTime       time.Time
+}
+
+// FileType values equal buf.registry.module.v1.FileType numbers.
+type FileType int
+
+const (
+	FileTypeProto   FileType = 1
+	FileTypeDoc     FileType = 2
+	FileTypeLicense FileType = 3
+)
+
+type CommitFile struct {
+	Path   string
+	Type   FileType
+	Digest []byte // shake256 of content; blob key = hex(Digest)
+}
+
+type CommitDep struct {
+	CommitID string // the dependency commit
+	Direct   bool   // true if imported directly by this commit's files
+}
+
+type Commit struct {
+	ID               string
+	OwnerID          string
+	ModuleID         string
+	B5Digest         []byte // 64 bytes
+	B4Digest         []byte // 64 bytes
+	V1BufYAMLDigest  []byte // blob key bytes of synthesized v1 buf.yaml (always set)
+	V1BufLockDigest  []byte // blob key bytes of synthesized v1 buf.lock (nil when no deps)
+	CreatedByUserID  string
+	SourceControlURL string
+	CreateTime       time.Time
+	Files            []CommitFile // sorted by Path
+	Deps             []CommitDep  // full transitive closure, sorted by CommitID
+}
+
+type Label struct {
+	ID              string
+	OwnerID         string
+	ModuleID        string
+	Name            string
+	CommitID        string
+	UpdatedByUserID string
+	CreateTime      time.Time
+	UpdateTime      time.Time
+	ArchiveTime     *time.Time // nil = active
+}
+
+type LabelHistoryEntry struct {
+	LabelID         string
+	CommitID        string
+	UpdatedByUserID string
+	CreateTime      time.Time
+}
+
+// Page is offset pagination. Token is opaque to clients (base64url of the next offset);
+// empty NextToken means no more results. Size 0 => 50; max 250.
+type Page struct {
+	Size  int
+	Token string
+}
+
+type ListModulesQuery struct {
+	OwnerID string // "" = all owners
+	Page    Page
+	Desc    bool // order by create_time
+}
+
+type ListCommitsQuery struct {
+	ModuleID string
+	Page     Page
+	Desc     bool   // order by create_time (default true at API layer)
+	IDQuery  string // optional commit-id prefix filter
+}
+
+type ListLabelsQuery struct {
+	ModuleID        string
+	CommitID        string // optional: only labels pointing at this commit
+	IncludeArchived bool
+	Page            Page
+	Desc            bool
+}
+
+type MetadataStore interface {
+	// Owners / users
+	CreateOwner(ctx context.Context, o Owner) error // organizations; users go through CreateUser
+	GetOwnerByID(ctx context.Context, id string) (Owner, error)
+	GetOwnerByName(ctx context.Context, name string) (Owner, error)
+	CreateUser(ctx context.Context, u User) error // inserts owners(kind=user) + users in one tx
+	GetUserByID(ctx context.Context, id string) (User, error)
+	GetUserByUsername(ctx context.Context, username string) (User, error)
+	UpdateUser(ctx context.Context, u User) error // Admin, Deactivated, UpdateTime
+
+	// Tokens
+	CreateToken(ctx context.Context, t Token) error
+	GetTokenByHash(ctx context.Context, hash []byte) (Token, error)
+	TouchToken(ctx context.Context, id string, at time.Time) error // sets last_used_time
+	ListTokensForUser(ctx context.Context, userID string) ([]Token, error)
+	DeleteToken(ctx context.Context, id string) error
+
+	// Modules
+	CreateModule(ctx context.Context, m Module) error
+	GetModuleByID(ctx context.Context, id string) (Module, error)
+	GetModuleByName(ctx context.Context, ownerID, name string) (Module, error)
+	ListModules(ctx context.Context, q ListModulesQuery) (mods []Module, nextToken string, err error)
+	UpdateModule(ctx context.Context, m Module) error
+	// DeleteModule cascades commits/labels; returns ErrInUse when another module's
+	// commit depends on one of its commits.
+	DeleteModule(ctx context.Context, id string) error
+
+	// Commits (CreateCommit writes commits + commit_files + commit_deps atomically)
+	CreateCommit(ctx context.Context, c Commit) error
+	GetCommit(ctx context.Context, id string) (Commit, error) // populates Files and Deps
+	GetCommitByDigest(ctx context.Context, moduleID string, b5 []byte) (Commit, error)
+	ListCommits(ctx context.Context, q ListCommitsQuery) (commits []Commit, nextToken string, err error) // Files/Deps not populated
+
+	// Labels
+	GetLabelByID(ctx context.Context, id string) (Label, error)
+	GetLabelByName(ctx context.Context, moduleID, name string) (Label, error)
+	ListLabels(ctx context.Context, q ListLabelsQuery) (labels []Label, nextToken string, err error)
+	// UpsertLabel creates the label or moves it to commitID, clears archive_time, and appends a
+	// label_history row whenever the label is created or its commit changes.
+	UpsertLabel(ctx context.Context, moduleID, name, commitID, userID string, at time.Time) (Label, error)
+	SetLabelArchived(ctx context.Context, id string, archived bool, at time.Time) (Label, error)
+	ListLabelHistory(ctx context.Context, labelID string, page Page, desc bool) (entries []LabelHistoryEntry, nextToken string, err error)
+
+	// WithTx runs fn in one write transaction (BEGIN IMMEDIATE). Nested calls reuse the tx.
+	WithTx(ctx context.Context, fn func(tx MetadataStore) error) error
+	Ping(ctx context.Context) error
+	Close() error
+}
+
+// ErrInUse: delete blocked by a dependent row (maps to connect.CodeFailedPrecondition).
+var ErrInUse = errors.New("storage: in use")
