@@ -111,3 +111,13 @@ func TestCreateUserAndCreateTokenStoresOnlyHash(t *testing.T) {
 		t.Fatal("expected error for negative expiry duration")
 	}
 }
+
+func TestCreateUserRejectsReservedNames(t *testing.T) {
+	ctx := context.Background()
+	store := newMemStore()
+	for _, name := range []string{"api", "OAuth2", "settings"} {
+		if _, err := auth.CreateUser(ctx, store, name, false); err == nil || !strings.Contains(err.Error(), "reserved") {
+			t.Fatalf("CreateUser(%q) err = %v, want reserved-name error", name, err)
+		}
+	}
+}

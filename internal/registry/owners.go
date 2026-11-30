@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 
+	"github.com/icycodes/protobuf-registry/internal/auth"
 	"github.com/icycodes/protobuf-registry/internal/storage"
 )
 
@@ -12,6 +13,18 @@ var (
 	ownerNamePattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,47}$`)
 	moduleNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,99}$`)
 )
+
+// validateOwnerName checks a new user/organization name against the owner name
+// pattern and the reserved-name list.
+func validateOwnerName(name string) error {
+	if !ownerNamePattern.MatchString(name) {
+		return invalidArgumentf("invalid owner name %q: must match %s", name, ownerNamePattern)
+	}
+	if auth.IsReservedOwnerName(name) {
+		return invalidArgumentf("owner name %q is reserved", name)
+	}
+	return nil
+}
 
 // OwnerRefInput identifies an owner by ID or by name. Exactly one must be set.
 type OwnerRefInput struct {

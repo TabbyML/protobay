@@ -125,16 +125,20 @@ func ownerForCreate(ctx context.Context, tx storage.MetadataStore, p auth.Princi
 	}
 	switch {
 	case err == nil:
-		if !p.Admin && owner.ID != p.UserID {
-			return storage.Owner{}, fmt.Errorf("create module under owner %q: %w", owner.Name, ErrPermissionDenied)
+		role, err := orgRoleOf(ctx, tx, p, owner.ID)
+		if err != nil {
+			return storage.Owner{}, err
+		}
+		if err := auth.CanCreateModuleUnder(p, owner, role); err != nil {
+			return storage.Owner{}, fmt.Errorf("create module under owner %q: %w", owner.Name, err)
 		}
 		return owner, nil
 	case errors.Is(err, storage.ErrNotFound) && ref.Name != "":
 		if !p.Admin {
 			return storage.Owner{}, fmt.Errorf("create module under owner %q: %w", ref.Name, ErrPermissionDenied)
 		}
-		if !ownerNamePattern.MatchString(ref.Name) {
-			return storage.Owner{}, invalidArgumentf("invalid owner name %q: must match %s", ref.Name, ownerNamePattern)
+		if err := validateOwnerName(ref.Name); err != nil {
+			return storage.Owner{}, err
 		}
 		owner = storage.Owner{
 			ID:         storage.NewID(),
@@ -195,9 +199,20 @@ func (s *Service) ListModules(ctx context.Context, in ListModulesInput) ([]stora
 	if err != nil {
 		return nil, "", err
 	}
+	p := auth.FromContext(ctx)
+	roles := map[string]storage.OrgRole{}
+	if p.Authenticated() {
+		memberships, err := s.meta.ListUserOrgMemberships(ctx, p.UserID)
+		if err != nil {
+			return nil, "", err
+		}
+		for _, mem := range memberships {
+			roles[mem.OrgID] = mem.Role
+		}
+	}
 	visible := make([]storage.Module, 0, len(mods))
 	for _, m := range mods {
-		if s.CheckModuleRead(ctx, m) == nil {
+		if auth.CanReadModule(p, m, roles[m.OwnerID], s.opts.AllowAnonymousRead) == nil {
 			visible = append(visible, m)
 		}
 	}
@@ -221,7 +236,7 @@ func (s *Service) UpdateModules(ctx context.Context, inputs []UpdateModuleInput)
 			if err != nil {
 				return err
 			}
-			if err := s.CheckModuleWrite(ctx, m); err != nil {
+			if err := checkModuleWrite(ctx, tx, m); err != nil {
 				return fmt.Errorf("module %s: %w", in.Module, err)
 			}
 			if in.Visibility != nil {
@@ -281,7 +296,7 @@ func (s *Service) DeleteModules(ctx context.Context, refs []ModuleRefInput) erro
 			if err != nil {
 				return err
 			}
-			if err := s.CheckModuleWrite(ctx, m); err != nil {
+			if err := checkModuleWrite(ctx, tx, m); err != nil {
 				return fmt.Errorf("module %s: %w", ref, err)
 			}
 			if err := tx.DeleteModule(ctx, m.ID); err != nil {

@@ -220,6 +220,36 @@ type MetadataStore interface {
 	SetLabelArchived(ctx context.Context, id string, archived bool, at time.Time) (Label, error)
 	ListLabelHistory(ctx context.Context, labelID string, page Page, desc bool) (entries []LabelHistoryEntry, nextToken string, err error)
 
+	// Phase 2 (T010): owners
+	UpdateOwner(ctx context.Context, o Owner) error // Description, UpdateTime; ErrNotFound
+	// DeleteOwner deletes an organization (org_members cascade). ErrNotFound if id is not an
+	// organization; ErrInUse if it still owns modules.
+	DeleteOwner(ctx context.Context, id string) error
+	ListOwners(ctx context.Context, q ListOwnersQuery) (owners []Owner, nextToken string, err error)
+
+	// Phase 2 (T010): organization membership
+	// PutOrgMember inserts or updates (Role, UpdateTime; CreateTime kept) a membership.
+	// ErrNotFound if OrgID is not an organization or UserID is not a user.
+	PutOrgMember(ctx context.Context, m OrgMember) error
+	GetOrgMember(ctx context.Context, orgID, userID string) (OrgMember, error)
+	ListOrgMembers(ctx context.Context, orgID string) ([]OrgMember, error)          // order: create_time, user_id
+	ListUserOrgMemberships(ctx context.Context, userID string) ([]OrgMember, error) // order: create_time, org_id
+	DeleteOrgMember(ctx context.Context, orgID, userID string) error                // ErrNotFound
+
+	// Phase 2 (T010, consumed by T013): local credentials
+	SetUserPasswordHash(ctx context.Context, userID, hash string, at time.Time) error // "" clears; ErrNotFound
+	GetUserPasswordHash(ctx context.Context, userID string) (string, error)           // "" if unset; ErrNotFound
+
+	// Phase 2 (T010, consumed by T013): tokens
+	GetTokenByID(ctx context.Context, id string) (Token, error)
+
+	// Phase 2 (T010, consumed by T013): OAuth2 device authorizations
+	CreateDeviceAuthorization(ctx context.Context, d DeviceAuthorization) error // ErrAlreadyExists on user_code/hash clash
+	GetDeviceAuthorizationByDeviceCodeHash(ctx context.Context, hash []byte) (DeviceAuthorization, error)
+	GetDeviceAuthorizationByUserCode(ctx context.Context, userCode string) (DeviceAuthorization, error)
+	UpdateDeviceAuthorization(ctx context.Context, d DeviceAuthorization) error // Status, UserID, LastPollTime
+	DeleteExpiredDeviceAuthorizations(ctx context.Context, before time.Time) (deleted int64, err error)
+
 	// WithTx runs fn in one write transaction (BEGIN IMMEDIATE). Nested calls reuse the tx.
 	WithTx(ctx context.Context, fn func(tx MetadataStore) error) error
 	Ping(ctx context.Context) error
@@ -228,3 +258,49 @@ type MetadataStore interface {
 
 // ErrInUse: delete blocked by a dependent row (maps to connect.CodeFailedPrecondition).
 var ErrInUse = errors.New("storage: in use")
+
+// OrgRole is a user's role in an organization. Values are persisted.
+type OrgRole int
+
+const (
+	OrgRoleMember OrgRole = 1 // read private org modules, push/label/create modules in the org
+	OrgRoleOwner  OrgRole = 2 // member rights + manage org profile, membership, delete org
+)
+
+type OrgMember struct {
+	OrgID      string // owners.id with Kind == OwnerKindOrganization
+	UserID     string
+	Role       OrgRole
+	CreateTime time.Time
+	UpdateTime time.Time
+}
+
+type ListOwnersQuery struct {
+	Kind      OwnerKind // 0 = all kinds
+	NameQuery string    // case-insensitive substring match on name; "" = all
+	Page      Page
+	Desc      bool // order by create_time
+}
+
+type DeviceAuthorizationStatus int
+
+const (
+	DeviceAuthorizationPending  DeviceAuthorizationStatus = 1
+	DeviceAuthorizationApproved DeviceAuthorizationStatus = 2
+	DeviceAuthorizationDenied   DeviceAuthorizationStatus = 3
+	DeviceAuthorizationConsumed DeviceAuthorizationStatus = 4 // token issued; terminal
+)
+
+// DeviceAuthorization is one RFC 8628 device-flow grant.
+type DeviceAuthorization struct {
+	ID             string
+	DeviceCodeHash []byte // sha256(device_code), 32 bytes; plaintext never stored
+	UserCode       string // normalized: 8 chars from "BCDFGHJKLMNPQRSTVWXZ", no dash
+	ClientID       string
+	ClientName     string
+	Status         DeviceAuthorizationStatus
+	UserID         string // "" while pending; approving/denying user afterwards
+	CreateTime     time.Time
+	ExpireTime     time.Time
+	LastPollTime   *time.Time
+}

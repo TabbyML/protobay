@@ -40,6 +40,18 @@ func HashToken(plaintext string) []byte {
 	return out
 }
 
+// reservedOwnerNames are owner names that collide with server routes (§1.1).
+var reservedOwnerNames = map[string]bool{
+	"api": true, "oauth2": true, "static": true, "healthz": true, "readyz": true,
+	"buf": true, "admin-api": true, "login": true, "logout": true, "settings": true,
+}
+
+// IsReservedOwnerName reports whether name (case-insensitive) is reserved and
+// cannot be used for a new user or organization.
+func IsReservedOwnerName(name string) bool {
+	return reservedOwnerNames[strings.ToLower(name)]
+}
+
 // CreateUser creates a new user account in meta and returns the stored record.
 func CreateUser(ctx context.Context, meta storage.MetadataStore, username string, admin bool) (storage.User, error) {
 	username = strings.TrimSpace(username)
@@ -48,6 +60,9 @@ func CreateUser(ctx context.Context, meta storage.MetadataStore, username string
 	}
 	if strings.ContainsAny(username, " \t\r\n") {
 		return storage.User{}, errors.New("auth: username must not contain whitespace")
+	}
+	if IsReservedOwnerName(username) {
+		return storage.User{}, fmt.Errorf("auth: username %q is reserved", username)
 	}
 	now := time.Now().UTC()
 	u := storage.User{

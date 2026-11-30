@@ -64,4 +64,8 @@ func Register(mux Mux, deps Dependencies, opts ...connect.HandlerOption) {
 	if deps.Meta != nil {
 		mux.Handle(ownerv1connect.NewUserServiceHandler(NewUserHandler(deps.Meta, deps.Logger), opts...))
 	}
+	// T010: buf.registry.owner.v1.OrganizationService
+	if deps.Registry != nil {
+		mux.Handle(ownerv1connect.NewOrganizationServiceHandler(NewOrganizationHandler(deps.Registry, deps.Logger), opts...))
+	}
 }

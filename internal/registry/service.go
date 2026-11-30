@@ -116,12 +116,51 @@ func resolveModuleRef(ctx context.Context, meta storage.MetadataStore, ref Modul
 
 // CheckModuleRead returns nil when the principal in ctx may read m.
 func (s *Service) CheckModuleRead(ctx context.Context, m storage.Module) error {
-	return auth.CanReadModule(auth.FromContext(ctx), m, s.opts.AllowAnonymousRead)
+	return s.checkModuleRead(ctx, s.meta, m)
+}
+
+// checkModuleRead is CheckModuleRead resolving the org role through meta (which may be a tx).
+func (s *Service) checkModuleRead(ctx context.Context, meta storage.MetadataStore, m storage.Module) error {
+	p := auth.FromContext(ctx)
+	var role storage.OrgRole
+	if m.Visibility != storage.VisibilityPublic {
+		var err error
+		if role, err = orgRoleOf(ctx, meta, p, m.OwnerID); err != nil {
+			return err
+		}
+	}
+	return auth.CanReadModule(p, m, role, s.opts.AllowAnonymousRead)
 }
 
 // CheckModuleWrite returns nil when the principal in ctx may mutate m.
 func (s *Service) CheckModuleWrite(ctx context.Context, m storage.Module) error {
-	return auth.CanWriteModule(auth.FromContext(ctx), m)
+	return checkModuleWrite(ctx, s.meta, m)
+}
+
+// checkModuleWrite is CheckModuleWrite resolving the org role through meta (which may be a tx).
+func checkModuleWrite(ctx context.Context, meta storage.MetadataStore, m storage.Module) error {
+	p := auth.FromContext(ctx)
+	role, err := orgRoleOf(ctx, meta, p, m.OwnerID)
+	if err != nil {
+		return err
+	}
+	return auth.CanWriteModule(p, m, role)
+}
+
+// orgRoleOf returns p's role in the organization ownerID, or 0 when p is
+// anonymous, ownerID is p itself, or p is not a member.
+func orgRoleOf(ctx context.Context, meta storage.MetadataStore, p auth.Principal, ownerID string) (storage.OrgRole, error) {
+	if !p.Authenticated() || ownerID == p.UserID {
+		return 0, nil
+	}
+	m, err := meta.GetOrgMember(ctx, ownerID, p.UserID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("lookup org membership: %w", err)
+	}
+	return m.Role, nil
 }
 
 // checkAnonymousRead rejects anonymous callers when anonymous reads are disabled.
