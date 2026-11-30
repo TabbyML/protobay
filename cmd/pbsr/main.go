@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -26,6 +27,7 @@ import (
 	"github.com/icycodes/protobuf-registry/internal/storage/blobs3"
 	"github.com/icycodes/protobuf-registry/internal/storage/postgres"
 	"github.com/icycodes/protobuf-registry/internal/storage/sqlite"
+	"github.com/icycodes/protobuf-registry/internal/webui"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -237,7 +239,8 @@ func blobRoot(cfg config.Storage) string {
 
 // wireServices bootstraps the admin user when auth.admin_token is set,
 // constructs the registry service, and registers ConnectRPC services with the
-// auth interceptor and request size limit plus the /api/v1/ JSON API.
+// auth interceptor and request size limit plus the /api/v1/ JSON API, and the
+// Web UI at "/" when webui.enabled.
 func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, meta storage.MetadataStore, blobs storage.BlobStore, logger *slog.Logger) error {
 	if cfg.Auth.AdminToken != "" {
 		if _, err := auth.EnsureAdmin(ctx, meta, cfg.Auth.AdminUsername); err != nil {
@@ -266,6 +269,17 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 	// T013:
 	if cfg.Auth.DeviceFlow.Enabled {
 		deviceflow.New(meta, cfg, logger).Register(srv)
+	} else {
+		// Reserve /oauth2/ so catch-all Web UI does not intercept disabled device-flow requests with 405.
+		srv.Handle(deviceflow.Prefix, http.NotFoundHandler())
+	}
+	// T014: embedded Web UI (catch-all "/"; least specific pattern on the mux).
+	if cfg.WebUI.Enabled {
+		srv.Handle("/", webui.New(reg, meta, webui.Options{
+			Title:      cfg.WebUI.Title,
+			PublicHost: cfg.Server.PublicHost,
+			Logger:     logger,
+		}))
 	}
 	return nil
 }

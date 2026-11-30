@@ -1,0 +1,109 @@
+{{define "content"}}
+{{template "module_header" .Header}}
+{{if .Doc.Packages}}
+<div class="docs">
+  <nav class="toc" aria-label="API index">
+    <input type="search" class="filter" data-filter-target="toc-list" placeholder="Filter symbols…" aria-label="Filter symbols">
+    <ul class="plain" id="toc-list">
+    {{range .Doc.Packages}}
+      <li class="toc-pkg" data-filter-text="{{.Name}}"><a href="#pkg-{{.Name}}">{{if .Name}}{{.Name}}{{else}}(no package){{end}}</a></li>
+      {{range .Services}}<li class="toc-item" data-filter-text="{{.FullName}}"><a href="#{{.FullName}}"><span class="kind">svc</span> {{.Name}}</a></li>{{end}}
+      {{range .Messages}}<li class="toc-item" data-filter-text="{{.FullName}}"><a href="#{{.FullName}}"><span class="kind">msg</span> {{.Name}}</a></li>{{end}}
+      {{range .Enums}}<li class="toc-item" data-filter-text="{{.FullName}}"><a href="#{{.FullName}}"><span class="kind">enum</span> {{.Name}}</a></li>{{end}}
+    {{end}}
+    </ul>
+  </nav>
+  <div class="doc-body">
+  <p class="muted">Generated from commit <a href="/{{seg .Header.Owner}}/{{seg .Header.Name}}/files/{{.CommitID}}"><code>{{shortID .CommitID}}</code></a>.</p>
+  {{range .Doc.Packages}}
+  <section class="package" id="pkg-{{.Name}}">
+    <h2>package {{if .Name}}{{.Name}}{{else}}<span class="muted">(none)</span>{{end}}</h2>
+    <p class="muted">Files: {{range $i, $f := .Files}}{{if $i}}, {{end}}<a href="/{{seg $.Header.Owner}}/{{seg $.Header.Name}}/files/{{$.CommitID}}/{{filePath $f}}">{{$f}}</a>{{end}}</p>
+
+    {{if .Services}}<h3>Services</h3>{{end}}
+    {{range .Services}}
+    <article class="symbol" id="{{.FullName}}">
+      <h4><span class="kind">service</span> {{.Name}}{{if .Deprecated}} <span class="badge warn">deprecated</span>{{end}}</h4>
+      {{template "comments" .Comments}}
+      <table class="table rpcs">
+        <thead><tr><th>Method</th><th>Request</th><th>Response</th><th>Description</th></tr></thead>
+        <tbody>
+        {{range .Methods}}
+        <tr>
+          <td><code>{{.Name}}</code>{{if .Deprecated}} <span class="badge warn">deprecated</span>{{end}}</td>
+          <td>{{if .ClientStreaming}}<span class="stream">stream</span> {{end}}{{template "typeref" .Request}}</td>
+          <td>{{if .ServerStreaming}}<span class="stream">stream</span> {{end}}{{template "typeref" .Response}}</td>
+          <td>{{template "comments" .Comments}}</td>
+        </tr>
+        {{end}}
+        </tbody>
+      </table>
+    </article>
+    {{end}}
+
+    {{if .Messages}}<h3>Messages</h3>{{end}}
+    {{range .Messages}}
+    <article class="symbol" id="{{.FullName}}">
+      <h4><span class="kind">message</span> {{.Name}}{{if .Deprecated}} <span class="badge warn">deprecated</span>{{end}}</h4>
+      {{template "comments" .Comments}}
+      {{if .Fields}}
+      <table class="table fields">
+        <thead><tr><th>#</th><th>Field</th><th>Type</th><th>Description</th></tr></thead>
+        <tbody>
+        {{range .Fields}}{{template "field" .}}{{end}}
+        </tbody>
+      </table>
+      {{else}}<p class="muted">No fields.</p>{{end}}
+      {{range .Oneofs}}
+      <div class="oneof"><span class="kind">oneof</span> <code>{{.Name}}</code>: {{range $i, $f := .Fields}}{{if $i}}, {{end}}<code>{{$f}}</code>{{end}}{{template "comments" .Comments}}</div>
+      {{end}}
+      {{if .NestedTypes}}<p class="nested">Nested: {{range $i, $t := .NestedTypes}}{{if $i}}, {{end}}{{template "typeref" $t}}{{end}}</p>{{end}}
+      {{if .Extensions}}
+      <table class="table fields">
+        <thead><tr><th>#</th><th>Extension</th><th>Type</th><th>Description</th></tr></thead>
+        <tbody>{{range .Extensions}}{{template "field" .}}{{end}}</tbody>
+      </table>
+      {{end}}
+    </article>
+    {{end}}
+
+    {{if .Enums}}<h3>Enums</h3>{{end}}
+    {{range .Enums}}
+    <article class="symbol" id="{{.FullName}}">
+      <h4><span class="kind">enum</span> {{.Name}}{{if .Deprecated}} <span class="badge warn">deprecated</span>{{end}}</h4>
+      {{template "comments" .Comments}}
+      <table class="table values">
+        <thead><tr><th>Value</th><th>Number</th><th>Description</th></tr></thead>
+        <tbody>
+        {{range .Values}}
+        <tr><td><code>{{.Name}}</code>{{if .Deprecated}} <span class="badge warn">deprecated</span>{{end}}</td><td>{{.Number}}</td><td>{{template "comments" .Comments}}</td></tr>
+        {{end}}
+        </tbody>
+      </table>
+    </article>
+    {{end}}
+
+    {{if .Extensions}}
+    <h3>Extensions</h3>
+    <table class="table fields">
+      <thead><tr><th>#</th><th>Extension</th><th>Type</th><th>Description</th></tr></thead>
+      <tbody>{{range .Extensions}}{{template "field" .}}{{end}}</tbody>
+    </table>
+    {{end}}
+  </section>
+  {{end}}
+  </div>
+</div>
+{{else}}
+<p class="empty">This commit has no .proto files to document.</p>
+{{end}}
+{{end}}
+
+{{define "field"}}
+<tr>
+  <td>{{.Number}}</td>
+  <td><code>{{.Name}}</code>{{if .Deprecated}} <span class="badge warn">deprecated</span>{{end}}{{if .Oneof}} <span class="badge">oneof {{.Oneof}}</span>{{end}}</td>
+  <td>{{if .Map}}map&lt;{{template "typeref" .MapKey}}, {{template "typeref" .MapValue}}&gt;{{else}}{{if .Label}}<span class="label">{{.Label}}</span> {{end}}{{template "typeref" .Type}}{{end}}{{if .Default}} <span class="muted">= {{.Default}}</span>{{end}}{{if .Extendee.Name}} <span class="muted">extends</span> {{template "typeref" .Extendee}}{{end}}</td>
+  <td>{{template "comments" .Comments}}</td>
+</tr>
+{{end}}

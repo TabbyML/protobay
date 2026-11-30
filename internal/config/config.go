@@ -37,6 +37,8 @@ type Config struct {
 	Auth     Auth     `yaml:"auth"`
 	Registry Registry `yaml:"registry"`
 	Log      Log      `yaml:"log"`
+	// T014:
+	WebUI WebUI `yaml:"webui"`
 }
 
 type Server struct {
@@ -117,6 +119,12 @@ type Registry struct {
 	ValidateOnUpload bool `yaml:"validate_on_upload"`
 }
 
+// T014: WebUI configures the embedded read-only Web UI mounted at "/".
+type WebUI struct {
+	Enabled bool   `yaml:"enabled"`
+	Title   string `yaml:"title"`
+}
+
 type Log struct {
 	Level  string `yaml:"level"`
 	Format string `yaml:"format"`
@@ -163,6 +171,11 @@ func Default() Config {
 		Log: Log{
 			Level:  "info",
 			Format: "text",
+		},
+		// T014:
+		WebUI: WebUI{
+			Enabled: true,
+			Title:   "pbsr",
 		},
 	}
 }
@@ -308,6 +321,8 @@ func applyEnv(cfg *Config) error {
 	envString(&cfg.Auth.OIDC.UsernameClaim, "PBSR_AUTH_OIDC_USERNAME_CLAIM")
 	envString(&cfg.Log.Level, "PBSR_LOG_LEVEL")
 	envString(&cfg.Log.Format, "PBSR_LOG_FORMAT")
+	// T014:
+	envString(&cfg.WebUI.Title, "PBSR_WEBUI_TITLE")
 
 	for _, override := range []error{
 		envBool(&cfg.Server.H2C, "PBSR_SERVER_H2C"),
@@ -323,6 +338,8 @@ func applyEnv(cfg *Config) error {
 		envDuration(&cfg.Auth.DeviceFlow.PollInterval, "PBSR_AUTH_DEVICE_FLOW_POLL_INTERVAL"),
 		envDuration(&cfg.Auth.DeviceFlow.TokenTTL, "PBSR_AUTH_DEVICE_FLOW_TOKEN_TTL"),
 		envBool(&cfg.Auth.OIDC.AutoCreateUsers, "PBSR_AUTH_OIDC_AUTO_CREATE_USERS"),
+		// T014:
+		envBool(&cfg.WebUI.Enabled, "PBSR_WEBUI_ENABLED"),
 	} {
 		if override != nil {
 			return override

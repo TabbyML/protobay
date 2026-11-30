@@ -1,0 +1,967 @@
+{
+  "Packages": [
+    {
+      "Name": "acme.weather.v1",
+      "Files": [
+        "acme/weather/v1/legacy.proto",
+        "acme/weather/v1/weather.proto"
+      ],
+      "Services": [
+        {
+          "Name": "WeatherService",
+          "FullName": "acme.weather.v1.WeatherService",
+          "File": "acme/weather/v1/weather.proto",
+          "Comments": {
+            "Leading": "WeatherService serves forecasts.",
+            "Trailing": ""
+          },
+          "Deprecated": false,
+          "Methods": [
+            {
+              "Name": "GetForecast",
+              "Comments": {
+                "Leading": "GetForecast returns one forecast.",
+                "Trailing": ""
+              },
+              "Request": {
+                "Name": "acme.weather.v1.GetForecastRequest",
+                "FullName": "acme.weather.v1.GetForecastRequest",
+                "Scalar": false,
+                "File": "acme/weather/v1/weather.proto",
+                "External": false,
+                "Href": "#acme.weather.v1.GetForecastRequest"
+              },
+              "Response": {
+                "Name": "acme.weather.v1.Forecast",
+                "FullName": "acme.weather.v1.Forecast",
+                "Scalar": false,
+                "File": "acme/weather/v1/weather.proto",
+                "External": false,
+                "Href": "#acme.weather.v1.Forecast"
+              },
+              "ClientStreaming": false,
+              "ServerStreaming": false,
+              "Deprecated": false
+            },
+            {
+              "Name": "StreamObservations",
+              "Comments": {
+                "Leading": "StreamObservations streams live observations.",
+                "Trailing": ""
+              },
+              "Request": {
+                "Name": "acme.weather.v1.StreamObservationsRequest",
+                "FullName": "acme.weather.v1.StreamObservationsRequest",
+                "Scalar": false,
+                "File": "acme/weather/v1/weather.proto",
+                "External": false,
+                "Href": "#acme.weather.v1.StreamObservationsRequest"
+              },
+              "Response": {
+                "Name": "acme.weather.v1.Observation",
+                "FullName": "acme.weather.v1.Observation",
+                "Scalar": false,
+                "File": "acme/weather/v1/weather.proto",
+                "External": false,
+                "Href": "#acme.weather.v1.Observation"
+              },
+              "ClientStreaming": false,
+              "ServerStreaming": true,
+              "Deprecated": false
+            },
+            {
+              "Name": "UploadObservations",
+              "Comments": {
+                "Leading": "",
+                "Trailing": ""
+              },
+              "Request": {
+                "Name": "acme.weather.v1.Observation",
+                "FullName": "acme.weather.v1.Observation",
+                "Scalar": false,
+                "File": "acme/weather/v1/weather.proto",
+                "External": false,
+                "Href": "#acme.weather.v1.Observation"
+              },
+              "Response": {
+                "Name": "acme.weather.v1.UploadSummary",
+                "FullName": "acme.weather.v1.UploadSummary",
+                "Scalar": false,
+                "File": "acme/weather/v1/weather.proto",
+                "External": false,
+                "Href": "#acme.weather.v1.UploadSummary"
+              },
+              "ClientStreaming": true,
+              "ServerStreaming": false,
+              "Deprecated": true
+            },
+            {
+              "Name": "Chat",
+              "Comments": {
+                "Leading": "",
+                "Trailing": ""
+              },
+              "Request": {
+                "Name": "acme.weather.v1.Observation",
+                "FullName": "acme.weather.v1.Observation",
+                "Scalar": false,
+                "File": "acme/weather/v1/weather.proto",
+                "External": false,
+                "Href": "#acme.weather.v1.Observation"
+              },
+              "Response": {
+                "Name": "acme.weather.v1.Observation",
+                "FullName": "acme.weather.v1.Observation",
+                "Scalar": false,
+                "File": "acme/weather/v1/weather.proto",
+                "External": false,
+                "Href": "#acme.weather.v1.Observation"
+              },
+              "ClientStreaming": true,
+              "ServerStreaming": true,
+              "Deprecated": false
+            }
+          ]
+        }
+      ],
+      "Messages": [
+        {
+          "Name": "Legacy",
+          "FullName": "acme.weather.v1.Legacy",
+          "File": "acme/weather/v1/legacy.proto",
+          "Comments": {
+            "Leading": "",
+            "Trailing": ""
+          },
+          "Deprecated": false,
+          "Fields": [
+            {
+              "Name": "name",
+              "Number": 1,
+              "Label": "optional",
+              "Type": {
+                "Name": "string",
+                "FullName": "",
+                "Scalar": true,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Map": false,
+              "MapKey": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "MapValue": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Oneof": "",
+              "Deprecated": false,
+              "Default": "unknown",
+              "Extendee": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Comments": {
+                "Leading": "",
+                "Trailing": ""
+              }
+            },
+            {
+              "Name": "id",
+              "Number": 2,
+              "Label": "required",
+              "Type": {
+                "Name": "int32",
+                "FullName": "",
+                "Scalar": true,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Map": false,
+              "MapKey": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "MapValue": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Oneof": "",
+              "Deprecated": false,
+              "Default": "",
+              "Extendee": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Comments": {
+                "Leading": "",
+                "Trailing": ""
+              }
+            }
+          ],
+          "Oneofs": null,
+          "NestedTypes": null,
+          "Extensions": null
+        },
+        {
+          "Name": "GetForecastRequest",
+          "FullName": "acme.weather.v1.GetForecastRequest",
+          "File": "acme/weather/v1/weather.proto",
+          "Comments": {
+            "Leading": "GetForecastRequest selects a location.",
+            "Trailing": ""
+          },
+          "Deprecated": false,
+          "Fields": [
+            {
+              "Name": "location",
+              "Number": 1,
+              "Label": "",
+              "Type": {
+                "Name": "acme.geo.v1.Point",
+                "FullName": "acme.geo.v1.Point",
+                "Scalar": false,
+                "File": "acme/geo/v1/geo.proto",
+                "External": true,
+                "Href": "/acme/geo/docs/main#acme.geo.v1.Point"
+              },
+              "Map": false,
+              "MapKey": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "MapValue": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Oneof": "",
+              "Deprecated": false,
+              "Default": "",
+              "Extendee": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Comments": {
+                "Leading": "",
+                "Trailing": "where to forecast"
+              }
+            },
+            {
+              "Name": "days",
+              "Number": 2,
+              "Label": "optional",
+              "Type": {
+                "Name": "int32",
+                "FullName": "",
+                "Scalar": true,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Map": false,
+              "MapKey": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "MapValue": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Oneof": "",
+              "Deprecated": false,
+              "Default": "",
+              "Extendee": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Comments": {
+                "Leading": "days ahead.",
+                "Trailing": ""
+              }
+            }
+          ],
+          "Oneofs": null,
+          "NestedTypes": null,
+          "Extensions": null
+        },
+        {
+          "Name": "StreamObservationsRequest",
+          "FullName": "acme.weather.v1.StreamObservationsRequest",
+          "File": "acme/weather/v1/weather.proto",
+          "Comments": {
+            "Leading": "",
+            "Trailing": ""
+          },
+          "Deprecated": false,
+          "Fields": null,
+          "Oneofs": null,
+          "NestedTypes": null,
+          "Extensions": null
+        },
+        {
+          "Name": "Forecast",
+          "FullName": "acme.weather.v1.Forecast",
+          "File": "acme/weather/v1/weather.proto",
+          "Comments": {
+            "Leading": "Forecast is a forecast.",
+            "Trailing": ""
+          },
+          "Deprecated": false,
+          "Fields": [
+            {
+              "Name": "entries",
+              "Number": 1,
+              "Label": "repeated",
+              "Type": {
+                "Name": "acme.weather.v1.Forecast.Entry",
+                "FullName": "acme.weather.v1.Forecast.Entry",
+                "Scalar": false,
+                "File": "acme/weather/v1/weather.proto",
+                "External": false,
+                "Href": "#acme.weather.v1.Forecast.Entry"
+              },
+              "Map": false,
+              "MapKey": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "MapValue": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Oneof": "",
+              "Deprecated": false,
+              "Default": "",
+              "Extendee": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Comments": {
+                "Leading": "",
+                "Trailing": ""
+              }
+            },
+            {
+              "Name": "by_region",
+              "Number": 2,
+              "Label": "",
+              "Type": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Map": true,
+              "MapKey": {
+                "Name": "string",
+                "FullName": "",
+                "Scalar": true,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "MapValue": {
+                "Name": "acme.weather.v1.Forecast.Entry",
+                "FullName": "acme.weather.v1.Forecast.Entry",
+                "Scalar": false,
+                "File": "acme/weather/v1/weather.proto",
+                "External": false,
+                "Href": "#acme.weather.v1.Forecast.Entry"
+              },
+              "Oneof": "",
+              "Deprecated": false,
+              "Default": "",
+              "Extendee": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Comments": {
+                "Leading": "",
+                "Trailing": ""
+              }
+            },
+            {
+              "Name": "station_id",
+              "Number": 3,
+              "Label": "",
+              "Type": {
+                "Name": "string",
+                "FullName": "",
+                "Scalar": true,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Map": false,
+              "MapKey": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "MapValue": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Oneof": "source",
+              "Deprecated": false,
+              "Default": "",
+              "Extendee": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Comments": {
+                "Leading": "",
+                "Trailing": ""
+              }
+            },
+            {
+              "Name": "point",
+              "Number": 4,
+              "Label": "",
+              "Type": {
+                "Name": "acme.geo.v1.Point",
+                "FullName": "acme.geo.v1.Point",
+                "Scalar": false,
+                "File": "acme/geo/v1/geo.proto",
+                "External": true,
+                "Href": "/acme/geo/docs/main#acme.geo.v1.Point"
+              },
+              "Map": false,
+              "MapKey": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "MapValue": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Oneof": "source",
+              "Deprecated": false,
+              "Default": "",
+              "Extendee": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Comments": {
+                "Leading": "",
+                "Trailing": ""
+              }
+            },
+            {
+              "Name": "legacy_note",
+              "Number": 5,
+              "Label": "",
+              "Type": {
+                "Name": "string",
+                "FullName": "",
+                "Scalar": true,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Map": false,
+              "MapKey": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "MapValue": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Oneof": "",
+              "Deprecated": true,
+              "Default": "",
+              "Extendee": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Comments": {
+                "Leading": "",
+                "Trailing": ""
+              }
+            }
+          ],
+          "Oneofs": [
+            {
+              "Name": "source",
+              "Comments": {
+                "Leading": "source of the forecast.",
+                "Trailing": ""
+              },
+              "Fields": [
+                "station_id",
+                "point"
+              ]
+            }
+          ],
+          "NestedTypes": [
+            {
+              "Name": "acme.weather.v1.Forecast.Entry",
+              "FullName": "acme.weather.v1.Forecast.Entry",
+              "Scalar": false,
+              "File": "acme/weather/v1/weather.proto",
+              "External": false,
+              "Href": "#acme.weather.v1.Forecast.Entry"
+            },
+            {
+              "Name": "acme.weather.v1.Forecast.Condition",
+              "FullName": "acme.weather.v1.Forecast.Condition",
+              "Scalar": false,
+              "File": "acme/weather/v1/weather.proto",
+              "External": false,
+              "Href": "#acme.weather.v1.Forecast.Condition"
+            }
+          ],
+          "Extensions": null
+        },
+        {
+          "Name": "Forecast.Entry",
+          "FullName": "acme.weather.v1.Forecast.Entry",
+          "File": "acme/weather/v1/weather.proto",
+          "Comments": {
+            "Leading": "Entry is one forecast slot.",
+            "Trailing": ""
+          },
+          "Deprecated": false,
+          "Fields": [
+            {
+              "Name": "time",
+              "Number": 1,
+              "Label": "",
+              "Type": {
+                "Name": "google.protobuf.Timestamp",
+                "FullName": "google.protobuf.Timestamp",
+                "Scalar": false,
+                "File": "google/protobuf/timestamp.proto",
+                "External": true,
+                "Href": ""
+              },
+              "Map": false,
+              "MapKey": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "MapValue": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Oneof": "",
+              "Deprecated": false,
+              "Default": "",
+              "Extendee": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Comments": {
+                "Leading": "",
+                "Trailing": ""
+              }
+            },
+            {
+              "Name": "condition",
+              "Number": 2,
+              "Label": "",
+              "Type": {
+                "Name": "acme.weather.v1.Forecast.Condition",
+                "FullName": "acme.weather.v1.Forecast.Condition",
+                "Scalar": false,
+                "File": "acme/weather/v1/weather.proto",
+                "External": false,
+                "Href": "#acme.weather.v1.Forecast.Condition"
+              },
+              "Map": false,
+              "MapKey": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "MapValue": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Oneof": "",
+              "Deprecated": false,
+              "Default": "",
+              "Extendee": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Comments": {
+                "Leading": "",
+                "Trailing": ""
+              }
+            }
+          ],
+          "Oneofs": null,
+          "NestedTypes": null,
+          "Extensions": null
+        },
+        {
+          "Name": "Observation",
+          "FullName": "acme.weather.v1.Observation",
+          "File": "acme/weather/v1/weather.proto",
+          "Comments": {
+            "Leading": "",
+            "Trailing": ""
+          },
+          "Deprecated": false,
+          "Fields": [
+            {
+              "Name": "temperature",
+              "Number": 1,
+              "Label": "",
+              "Type": {
+                "Name": "double",
+                "FullName": "",
+                "Scalar": true,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Map": false,
+              "MapKey": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "MapValue": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Oneof": "",
+              "Deprecated": false,
+              "Default": "",
+              "Extendee": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Comments": {
+                "Leading": "",
+                "Trailing": ""
+              }
+            }
+          ],
+          "Oneofs": null,
+          "NestedTypes": null,
+          "Extensions": null
+        },
+        {
+          "Name": "UploadSummary",
+          "FullName": "acme.weather.v1.UploadSummary",
+          "File": "acme/weather/v1/weather.proto",
+          "Comments": {
+            "Leading": "",
+            "Trailing": ""
+          },
+          "Deprecated": false,
+          "Fields": [
+            {
+              "Name": "count",
+              "Number": 1,
+              "Label": "",
+              "Type": {
+                "Name": "int64",
+                "FullName": "",
+                "Scalar": true,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Map": false,
+              "MapKey": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "MapValue": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Oneof": "",
+              "Deprecated": false,
+              "Default": "",
+              "Extendee": {
+                "Name": "",
+                "FullName": "",
+                "Scalar": false,
+                "File": "",
+                "External": false,
+                "Href": ""
+              },
+              "Comments": {
+                "Leading": "",
+                "Trailing": ""
+              }
+            }
+          ],
+          "Oneofs": null,
+          "NestedTypes": null,
+          "Extensions": null
+        }
+      ],
+      "Enums": [
+        {
+          "Name": "Forecast.Condition",
+          "FullName": "acme.weather.v1.Forecast.Condition",
+          "File": "acme/weather/v1/weather.proto",
+          "Comments": {
+            "Leading": "Condition is the sky condition.",
+            "Trailing": ""
+          },
+          "Deprecated": false,
+          "Values": [
+            {
+              "Name": "CONDITION_UNSPECIFIED",
+              "Number": 0,
+              "Comments": {
+                "Leading": "",
+                "Trailing": ""
+              },
+              "Deprecated": false
+            },
+            {
+              "Name": "CONDITION_SUNNY",
+              "Number": 1,
+              "Comments": {
+                "Leading": "Sunny skies.",
+                "Trailing": ""
+              },
+              "Deprecated": false
+            },
+            {
+              "Name": "CONDITION_RAIN",
+              "Number": 2,
+              "Comments": {
+                "Leading": "",
+                "Trailing": ""
+              },
+              "Deprecated": true
+            }
+          ]
+        },
+        {
+          "Name": "Unit",
+          "FullName": "acme.weather.v1.Unit",
+          "File": "acme/weather/v1/weather.proto",
+          "Comments": {
+            "Leading": "Unit is a temperature unit.",
+            "Trailing": ""
+          },
+          "Deprecated": false,
+          "Values": [
+            {
+              "Name": "UNIT_UNSPECIFIED",
+              "Number": 0,
+              "Comments": {
+                "Leading": "",
+                "Trailing": ""
+              },
+              "Deprecated": false
+            },
+            {
+              "Name": "UNIT_CELSIUS",
+              "Number": 1,
+              "Comments": {
+                "Leading": "",
+                "Trailing": "metric"
+              },
+              "Deprecated": false
+            }
+          ]
+        }
+      ],
+      "Extensions": [
+        {
+          "Name": "tag",
+          "Number": 100,
+          "Label": "optional",
+          "Type": {
+            "Name": "string",
+            "FullName": "",
+            "Scalar": true,
+            "File": "",
+            "External": false,
+            "Href": ""
+          },
+          "Map": false,
+          "MapKey": {
+            "Name": "",
+            "FullName": "",
+            "Scalar": false,
+            "File": "",
+            "External": false,
+            "Href": ""
+          },
+          "MapValue": {
+            "Name": "",
+            "FullName": "",
+            "Scalar": false,
+            "File": "",
+            "External": false,
+            "Href": ""
+          },
+          "Oneof": "",
+          "Deprecated": false,
+          "Default": "",
+          "Extendee": {
+            "Name": "acme.weather.v1.Legacy",
+            "FullName": "acme.weather.v1.Legacy",
+            "Scalar": false,
+            "File": "acme/weather/v1/legacy.proto",
+            "External": false,
+            "Href": "#acme.weather.v1.Legacy"
+          },
+          "Comments": {
+            "Leading": "tag is an extension.",
+            "Trailing": ""
+          }
+        }
+      ]
+    }
+  ]
+}

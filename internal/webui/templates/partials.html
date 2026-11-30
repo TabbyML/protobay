@@ -1,0 +1,62 @@
+{{define "module_header"}}
+<nav class="crumbs"><a href="/">home</a> / <a href="/{{seg .Owner}}">{{.Owner}}</a> / <a href="/{{seg .Owner}}/{{seg .Name}}">{{.Name}}</a></nav>
+<div class="module-head">
+  <h1>{{.Owner}}/{{.Name}}</h1>
+  <div class="badges">
+    {{if .Private}}<span class="badge private">private</span>{{else}}<span class="badge">public</span>{{end}}
+    {{if .Deprecated}}<span class="badge warn">deprecated</span>{{end}}
+  </div>
+</div>
+{{if .Description}}<p class="description">{{.Description}}</p>{{end}}
+{{if .URL}}<p class="url"><a href="{{.URL}}" rel="nofollow noopener">{{.URL}}</a></p>{{end}}
+<nav class="tabs" aria-label="Module sections">
+  <a href="/{{seg .Owner}}/{{seg .Name}}"{{if eq .Tab "overview"}} class="active" aria-current="page"{{end}}>Overview</a>
+  <a href="/{{seg .Owner}}/{{seg .Name}}/docs/{{seg .Ref}}"{{if eq .Tab "docs"}} class="active" aria-current="page"{{end}}>Docs</a>
+  <a href="/{{seg .Owner}}/{{seg .Name}}/files/{{seg .Ref}}"{{if eq .Tab "files"}} class="active" aria-current="page"{{end}}>Files</a>
+  <a href="/{{seg .Owner}}/{{seg .Name}}/commits"{{if eq .Tab "commits"}} class="active" aria-current="page"{{end}}>Commits</a>
+  <a href="/{{seg .Owner}}/{{seg .Name}}/labels"{{if eq .Tab "labels"}} class="active" aria-current="page"{{end}}>Labels</a>
+  <a href="/{{seg .Owner}}/{{seg .Name}}/deps/{{seg .Ref}}"{{if eq .Tab "deps"}} class="active" aria-current="page"{{end}}>Dependencies</a>
+</nav>
+{{end}}
+
+{{define "tree"}}
+<ul class="tree">
+{{range .Children}}
+  {{if .Dir}}
+  <li class="dir"><button type="button" class="toggle" aria-expanded="true">{{.Name}}/</button>{{template "tree" .}}</li>
+  {{else}}
+  <li class="file"><a href="{{.Href}}">{{.Name}}</a></li>
+  {{end}}
+{{end}}
+</ul>
+{{end}}
+
+{{define "module_list"}}
+{{if .}}
+<input type="search" class="filter" data-filter-target="module-list" placeholder="Filter modules…" aria-label="Filter modules">
+<ul class="cards" id="module-list">
+{{range .}}
+  <li class="card" data-filter-text="{{.Owner}}/{{.Name}} {{.Description}}">
+    <a class="card-title" href="/{{seg .Owner}}/{{seg .Name}}">{{.Owner}}/{{.Name}}</a>
+    {{if .Private}}<span class="badge private">private</span>{{end}}
+    {{if .Deprecated}}<span class="badge warn">deprecated</span>{{end}}
+    {{if .Description}}<p>{{.Description}}</p>{{end}}
+    <span class="muted">created {{.Created}}</span>
+  </li>
+{{end}}
+</ul>
+{{else}}
+<p class="muted">No modules to show.</p>
+{{end}}
+{{end}}
+
+{{define "typeref"}}{{if .Href}}<a class="type" href="{{.Href}}">{{.Name}}</a>{{else}}<span class="type{{if .Scalar}} scalar{{end}}">{{.Name}}</span>{{end}}{{end}}
+
+{{define "comments"}}{{if .Leading}}<div class="comment">{{.Leading}}</div>{{end}}{{if .Trailing}}<div class="comment trailing">{{.Trailing}}</div>{{end}}{{end}}
+
+{{define "copyblock"}}
+<div class="copyblock">
+  <pre><code>{{.}}</code></pre>
+  <button type="button" class="copy" data-copy>Copy</button>
+</div>
+{{end}}

@@ -1,0 +1,25 @@
+{{define "content"}}
+{{template "module_header" .Header}}
+<nav class="crumbs path">
+  <a href="/{{seg .Header.Owner}}/{{seg .Header.Name}}/files/{{seg .Header.Ref}}">{{.Header.Ref}}</a>
+  {{range .Crumbs}} / <a href="/{{seg $.Header.Owner}}/{{seg $.Header.Name}}/files/{{seg $.Header.Ref}}/{{filePath .Path}}">{{.Name}}</a>{{end}}
+  <span class="muted">· commit <code>{{shortID .CommitID}}</code></span>
+</nav>
+{{if .IsFile}}
+<div class="source-head">
+  <span>{{len .Lines}} lines · {{.Size}} bytes</span>
+  <a class="button" href="/{{seg .Header.Owner}}/{{seg .Header.Name}}/files/{{seg .Header.Ref}}/{{filePath .Path}}?raw=1">Raw</a>
+</div>
+<div class="scroll">
+<table class="source" id="source">
+  <tbody>
+  {{range .Lines}}
+  <tr id="L{{.Number}}"><td class="ln"><a href="#L{{.Number}}">{{.Number}}</a></td><td class="code"><code>{{.Text}}</code></td></tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else}}
+{{if .Tree.Children}}{{template "tree" .Tree}}{{else}}<p class="empty">This commit has no files.</p>{{end}}
+{{end}}
+{{end}}

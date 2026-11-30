@@ -1,0 +1,22 @@
+{{define "content"}}
+{{template "module_header" .Header}}
+<h2>Label <code>{{.Label}}</code> history</h2>
+{{if .History}}
+<table class="table" id="label-history">
+  <thead><tr><th>Commit</th><th>B5 digest</th><th>Moved by</th><th>Moved at</th></tr></thead>
+  <tbody>
+  {{range .History}}
+  <tr>
+    <td><a href="/{{seg $.Header.Owner}}/{{seg $.Header.Name}}/files/{{.CommitID}}"><code>{{shortID .CommitID}}</code></a></td>
+    <td><code class="digest" title="{{b5 .B5}}">{{shortB5 .B5}}</code></td>
+    <td>{{.Author}}</td>
+    <td>{{.Moved}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{if .NextPage}}<p><a class="button" href="?page={{.NextPage}}">Older entries →</a></p>{{end}}
+{{else}}
+<p class="empty">No history.</p>
+{{end}}
+{{end}}

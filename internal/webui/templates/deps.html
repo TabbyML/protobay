@@ -1,0 +1,40 @@
+{{define "content"}}
+{{template "module_header" .Header}}
+<h2>Dependencies <span class="muted">of commit <code>{{shortID .CommitID}}</code> · {{.Graph.DirectCount}} direct, {{len .Graph.Deps}} total</span></h2>
+{{if .Graph.Deps}}
+<div class="scroll graph">
+<svg id="dep-graph" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="dep-graph-title" width="{{.Graph.Width}}" height="{{.Graph.Height}}" viewBox="0 0 {{.Graph.Width}} {{.Graph.Height}}">
+  <title id="dep-graph-title">Dependency graph of {{.Header.Owner}}/{{.Header.Name}}</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" class="arrowhead"></path>
+    </marker>
+  </defs>
+  {{range .Graph.Edges}}<line class="edge" x1="{{.X1}}" y1="{{.Y1}}" x2="{{.X2}}" y2="{{.Y2}}" marker-end="url(#arrow)"></line>
+  {{end}}
+  {{range .Graph.Nodes}}<g class="node{{if .Root}} root{{end}}">
+    <a href="/{{seg .Owner}}/{{seg .Module}}/docs/{{.CommitID}}">
+      <rect x="{{.X}}" y="{{.Y}}" width="{{$.Graph.NodeWidth}}" height="{{$.Graph.NodeHeight}}" rx="6"></rect>
+      <text x="{{.TextX}}" y="{{.Y}}" dy="19" text-anchor="middle" class="node-name">{{.Owner}}/{{.Module}}</text>
+      <text x="{{.TextX}}" y="{{.Y}}" dy="35" text-anchor="middle" class="node-commit">{{shortID .CommitID}}</text>
+    </a>
+  </g>
+  {{end}}
+</svg>
+</div>
+<h3>Dependency tree</h3>
+<ul class="deptree" id="dep-tree">{{template "deptree" .Graph.Tree}}</ul>
+<h3>All dependencies</h3>
+<ul class="plain" id="dep-list">
+  {{range .Graph.Deps}}<li><a href="/{{seg .Owner}}/{{seg .Module}}">{{.Owner}}/{{.Module}}</a> · <a href="/{{seg .Owner}}/{{seg .Module}}/files/{{.CommitID}}"><code>{{shortID .CommitID}}</code></a></li>{{end}}
+</ul>
+{{else}}
+<p class="empty">This commit has no dependencies.</p>
+{{end}}
+{{end}}
+
+{{define "deptree"}}
+<li><a href="/{{seg .Owner}}/{{seg .Module}}">{{.Owner}}/{{.Module}}</a> <code>{{shortID .CommitID}}</code>{{if .Repeat}} <span class="muted">(dependencies listed above)</span>{{end}}
+  {{if .Children}}<ul>{{range .Children}}{{template "deptree" .}}{{end}}</ul>{{end}}
+</li>
+{{end}}

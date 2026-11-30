@@ -1,0 +1,25 @@
+{{define "content"}}
+<nav class="crumbs"><a href="/">home</a> / {{.Owner.Name}}</nav>
+<div class="module-head">
+  <h1>{{.Owner.Name}}</h1>
+  <div class="badges"><span class="badge">{{if .IsOrg}}organization{{else}}user{{end}}</span></div>
+</div>
+{{if .Owner.Description}}<p class="description">{{.Owner.Description}}</p>{{end}}
+<div class="grid">
+  <section>
+    <h2>Modules</h2>
+    {{template "module_list" .Modules}}
+  </section>
+  {{if .IsOrg}}
+  <aside>
+    <h2>Members</h2>
+    {{if .Members}}
+    <table class="table" id="member-list">
+      <thead><tr><th>User</th><th>Role</th></tr></thead>
+      <tbody>{{range .Members}}<tr><td><a href="/{{seg .Username}}">{{.Username}}</a></td><td>{{.Role}}</td></tr>{{end}}</tbody>
+    </table>
+    {{else}}<p class="muted">No members.</p>{{end}}
+  </aside>
+  {{end}}
+</div>
+{{end}}

@@ -1,0 +1,26 @@
+{{define "content"}}
+{{template "module_header" .Header}}
+<h2>Commits</h2>
+{{if .Commits}}
+<div class="scroll">
+<table class="table" id="commit-list">
+  <thead><tr><th>Commit</th><th>B5 digest</th><th>Author</th><th>Created</th><th>Labels</th></tr></thead>
+  <tbody>
+  {{range .Commits}}
+  <tr>
+    <td><a href="/{{seg $.Header.Owner}}/{{seg $.Header.Name}}/files/{{.ID}}"><code>{{shortID .ID}}</code></a>
+      · <a href="/{{seg $.Header.Owner}}/{{seg $.Header.Name}}/docs/{{.ID}}">docs</a></td>
+    <td><code class="digest" title="{{b5 .B5}}">{{shortB5 .B5}}</code></td>
+    <td>{{.Author}}</td>
+    <td>{{.Created}}</td>
+    <td>{{range .Labels}}<a class="badge" href="/{{seg $.Header.Owner}}/{{seg $.Header.Name}}/labels/{{seg .}}">{{.}}</a> {{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{if .NextPage}}<p><a class="button" href="?page={{.NextPage}}">Older commits →</a></p>{{end}}
+{{else}}
+<p class="empty">No commits.</p>
+{{end}}
+{{end}}

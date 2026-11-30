@@ -647,3 +647,39 @@ func TestValidateDeviceFlowAndOIDC(t *testing.T) {
 		t.Error("Validate accepted invalid redirect_url")
 	}
 }
+
+// T014:
+func TestWebUIConfig(t *testing.T) {
+	cfg := Default()
+	if !cfg.WebUI.Enabled || cfg.WebUI.Title != "pbsr" {
+		t.Fatalf("default webui = %+v, want enabled with title pbsr", cfg.WebUI)
+	}
+
+	path := writeConfig(t, `
+webui:
+  enabled: false
+  title: "Acme Registry"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.WebUI.Enabled || cfg.WebUI.Title != "Acme Registry" {
+		t.Fatalf("yaml webui = %+v", cfg.WebUI)
+	}
+
+	t.Setenv("PBSR_WEBUI_ENABLED", "true")
+	t.Setenv("PBSR_WEBUI_TITLE", "Env Registry")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.WebUI.Enabled || cfg.WebUI.Title != "Env Registry" {
+		t.Fatalf("env webui = %+v", cfg.WebUI)
+	}
+
+	t.Setenv("PBSR_WEBUI_ENABLED", "not-a-bool")
+	if _, err := Load(""); err == nil {
+		t.Fatal("Load accepted invalid PBSR_WEBUI_ENABLED")
+	}
+}
