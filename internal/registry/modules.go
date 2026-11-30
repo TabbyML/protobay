@@ -1,0 +1,321 @@
+package registry
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/url"
+	"strconv"
+	"time"
+
+	"github.com/icycodes/protobuf-registry/internal/auth"
+	"github.com/icycodes/protobuf-registry/internal/storage"
+)
+
+const defaultLabelName = "main"
+
+// CreateModuleInput describes one module to create.
+type CreateModuleInput struct {
+	Owner            OwnerRefInput
+	Name             string
+	Visibility       storage.Visibility // 0 = private
+	Description      string
+	URL              string
+	DefaultLabelName string // "" = "main"
+}
+
+// UpdateModuleInput describes the fields to change on one module; nil fields are left unchanged.
+type UpdateModuleInput struct {
+	Module           ModuleRefInput
+	Visibility       *storage.Visibility
+	State            *storage.ModuleState
+	Description      *string
+	URL              *string
+	DefaultLabelName *string
+}
+
+// ListModulesInput filters and pages ListModules.
+type ListModulesInput struct {
+	Owners []OwnerRefInput // at most one owner; empty = all owners
+	Page   storage.Page
+	Desc   bool // order by create_time descending
+}
+
+// CreateModules creates all modules atomically and returns them in request order.
+//
+// Owners are resolved per §6: an existing owner requires the caller to be that
+// user or an admin; a missing owner name is auto-created as an organization
+// when the caller is an admin and is PermissionDenied otherwise.
+func (s *Service) CreateModules(ctx context.Context, inputs []CreateModuleInput) ([]storage.Module, error) {
+	p := auth.FromContext(ctx)
+	if !p.Authenticated() {
+		return nil, ErrUnauthenticated
+	}
+	if len(inputs) == 0 {
+		return nil, invalidArgumentf("at least one module is required")
+	}
+	for _, in := range inputs {
+		if !moduleNamePattern.MatchString(in.Name) {
+			return nil, invalidArgumentf("invalid module name %q: must match %s", in.Name, moduleNamePattern)
+		}
+		if in.Visibility != 0 && in.Visibility != storage.VisibilityPublic && in.Visibility != storage.VisibilityPrivate {
+			return nil, invalidArgumentf("invalid visibility %d", in.Visibility)
+		}
+		if err := validateHTTPURL(in.URL); err != nil {
+			return nil, err
+		}
+	}
+
+	now := s.timestamp()
+	out := make([]storage.Module, 0, len(inputs))
+	err := s.meta.WithTx(ctx, func(tx storage.MetadataStore) error {
+		out = out[:0]
+		for _, in := range inputs {
+			owner, err := ownerForCreate(ctx, tx, p, in.Owner, now)
+			if err != nil {
+				return err
+			}
+			m := storage.Module{
+				ID:               storage.NewID(),
+				OwnerID:          owner.ID,
+				Name:             in.Name,
+				Visibility:       in.Visibility,
+				State:            storage.ModuleStateActive,
+				Description:      in.Description,
+				URL:              in.URL,
+				DefaultLabelName: in.DefaultLabelName,
+				CreateTime:       now,
+				UpdateTime:       now,
+			}
+			if m.Visibility == 0 {
+				m.Visibility = storage.VisibilityPrivate
+			}
+			if m.DefaultLabelName == "" {
+				m.DefaultLabelName = defaultLabelName
+			}
+			if err := tx.CreateModule(ctx, m); err != nil {
+				return fmt.Errorf("module %s/%s: %w", owner.Name, in.Name, err)
+			}
+			out = append(out, m)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ownerForCreate resolves the owner a module is created under and enforces write access.
+func ownerForCreate(ctx context.Context, tx storage.MetadataStore, p auth.Principal, ref OwnerRefInput, now time.Time) (storage.Owner, error) {
+	var (
+		owner storage.Owner
+		err   error
+	)
+	switch {
+	case ref.ID != "" && ref.Name != "":
+		return storage.Owner{}, invalidArgumentf("owner ref must set either id or name, not both")
+	case ref.ID != "":
+		owner, err = tx.GetOwnerByID(ctx, ref.ID)
+	case ref.Name != "":
+		owner, err = tx.GetOwnerByName(ctx, ref.Name)
+	default:
+		return storage.Owner{}, invalidArgumentf("owner ref requires an id or a name")
+	}
+	switch {
+	case err == nil:
+		if !p.Admin && owner.ID != p.UserID {
+			return storage.Owner{}, fmt.Errorf("create module under owner %q: %w", owner.Name, ErrPermissionDenied)
+		}
+		return owner, nil
+	case errors.Is(err, storage.ErrNotFound) && ref.Name != "":
+		if !p.Admin {
+			return storage.Owner{}, fmt.Errorf("create module under owner %q: %w", ref.Name, ErrPermissionDenied)
+		}
+		if !ownerNamePattern.MatchString(ref.Name) {
+			return storage.Owner{}, invalidArgumentf("invalid owner name %q: must match %s", ref.Name, ownerNamePattern)
+		}
+		owner = storage.Owner{
+			ID:         storage.NewID(),
+			Name:       ref.Name,
+			Kind:       storage.OwnerKindOrganization,
+			CreateTime: now,
+			UpdateTime: now,
+		}
+		if err := tx.CreateOwner(ctx, owner); err != nil {
+			return storage.Owner{}, fmt.Errorf("create organization %q: %w", ref.Name, err)
+		}
+		return owner, nil
+	default:
+		return storage.Owner{}, fmt.Errorf("owner: %w", err)
+	}
+}
+
+// GetModules returns the modules identified by refs in request order, enforcing read access.
+func (s *Service) GetModules(ctx context.Context, refs []ModuleRefInput) ([]storage.Module, error) {
+	if len(refs) == 0 {
+		return nil, invalidArgumentf("at least one module ref is required")
+	}
+	out := make([]storage.Module, 0, len(refs))
+	for _, ref := range refs {
+		m, err := s.ResolveModuleRef(ctx, ref)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.CheckModuleRead(ctx, m); err != nil {
+			return nil, fmt.Errorf("module %s: %w", ref, err)
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+// ListModules pages modules ordered by create_time, omitting modules the caller cannot read.
+// Pages may therefore contain fewer than Page.Size modules.
+func (s *Service) ListModules(ctx context.Context, in ListModulesInput) ([]storage.Module, string, error) {
+	if err := s.checkAnonymousRead(ctx); err != nil {
+		return nil, "", err
+	}
+	if len(in.Owners) > 1 {
+		return nil, "", invalidArgumentf("at most one owner ref is supported")
+	}
+	if err := validatePageToken(in.Page.Token); err != nil {
+		return nil, "", err
+	}
+	q := storage.ListModulesQuery{Page: in.Page, Desc: in.Desc}
+	if len(in.Owners) == 1 {
+		owner, err := s.ResolveOwnerRef(ctx, in.Owners[0])
+		if err != nil {
+			return nil, "", err
+		}
+		q.OwnerID = owner.ID
+	}
+	mods, next, err := s.meta.ListModules(ctx, q)
+	if err != nil {
+		return nil, "", err
+	}
+	visible := make([]storage.Module, 0, len(mods))
+	for _, m := range mods {
+		if s.CheckModuleRead(ctx, m) == nil {
+			visible = append(visible, m)
+		}
+	}
+	return visible, next, nil
+}
+
+// UpdateModules applies all updates atomically and returns the updated modules in request order.
+func (s *Service) UpdateModules(ctx context.Context, inputs []UpdateModuleInput) ([]storage.Module, error) {
+	if !auth.FromContext(ctx).Authenticated() {
+		return nil, ErrUnauthenticated
+	}
+	if len(inputs) == 0 {
+		return nil, invalidArgumentf("at least one module is required")
+	}
+	now := s.timestamp()
+	out := make([]storage.Module, 0, len(inputs))
+	err := s.meta.WithTx(ctx, func(tx storage.MetadataStore) error {
+		out = out[:0]
+		for _, in := range inputs {
+			m, err := resolveModuleRef(ctx, tx, in.Module)
+			if err != nil {
+				return err
+			}
+			if err := s.CheckModuleWrite(ctx, m); err != nil {
+				return fmt.Errorf("module %s: %w", in.Module, err)
+			}
+			if in.Visibility != nil {
+				if *in.Visibility != storage.VisibilityPublic && *in.Visibility != storage.VisibilityPrivate {
+					return invalidArgumentf("invalid visibility %d", *in.Visibility)
+				}
+				m.Visibility = *in.Visibility
+			}
+			if in.State != nil {
+				if *in.State != storage.ModuleStateActive && *in.State != storage.ModuleStateDeprecated {
+					return invalidArgumentf("invalid module state %d", *in.State)
+				}
+				m.State = *in.State
+			}
+			if in.Description != nil {
+				m.Description = *in.Description
+			}
+			if in.URL != nil {
+				if err := validateHTTPURL(*in.URL); err != nil {
+					return err
+				}
+				m.URL = *in.URL
+			}
+			if in.DefaultLabelName != nil {
+				if *in.DefaultLabelName == "" {
+					return invalidArgumentf("default label name must not be empty")
+				}
+				m.DefaultLabelName = *in.DefaultLabelName
+			}
+			m.UpdateTime = now
+			if err := tx.UpdateModule(ctx, m); err != nil {
+				return fmt.Errorf("module %s: %w", in.Module, err)
+			}
+			out = append(out, m)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// DeleteModules deletes all modules atomically. A module whose commits are
+// depended on by another module's commits fails with storage.ErrInUse
+// (FailedPrecondition).
+func (s *Service) DeleteModules(ctx context.Context, refs []ModuleRefInput) error {
+	if !auth.FromContext(ctx).Authenticated() {
+		return ErrUnauthenticated
+	}
+	if len(refs) == 0 {
+		return invalidArgumentf("at least one module ref is required")
+	}
+	return s.meta.WithTx(ctx, func(tx storage.MetadataStore) error {
+		for _, ref := range refs {
+			m, err := resolveModuleRef(ctx, tx, ref)
+			if err != nil {
+				return err
+			}
+			if err := s.CheckModuleWrite(ctx, m); err != nil {
+				return fmt.Errorf("module %s: %w", ref, err)
+			}
+			if err := tx.DeleteModule(ctx, m.ID); err != nil {
+				return fmt.Errorf("delete module %s: %w", ref, err)
+			}
+		}
+		return nil
+	})
+}
+
+// validateHTTPURL accepts "" or an absolute http(s) URL (module url, source control url).
+func validateHTTPURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return invalidArgumentf("invalid url %q: must be an http or https URL", raw)
+	}
+	return nil
+}
+
+// validatePageToken checks the storage page token format (base64url of a
+// non-negative offset) so malformed client tokens surface as InvalidArgument.
+func validatePageToken(token string) error {
+	if token == "" {
+		return nil
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil {
+		return invalidArgumentf("invalid page token")
+	}
+	if n, err := strconv.Atoi(string(raw)); err != nil || n < 0 {
+		return invalidArgumentf("invalid page token")
+	}
+	return nil
+}

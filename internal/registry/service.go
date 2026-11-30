@@ -1,0 +1,155 @@
+// Package registry implements the registry domain service: module and owner
+// management, uploads (B5/B4 digests, dependency closure, CAS writes), and the
+// module/commit resolution helpers shared by the ConnectRPC handlers.
+package registry
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/icycodes/protobuf-registry/internal/auth"
+	"github.com/icycodes/protobuf-registry/internal/digest"
+	"github.com/icycodes/protobuf-registry/internal/storage"
+)
+
+// Compiler is implemented by internal/compiler (T007). files = the module's files,
+// deps = files of all transitive dep commits. Returns a descriptive error on compile failure.
+type Compiler interface {
+	Validate(ctx context.Context, files, deps []digest.File) error
+}
+
+// Options configures a Service.
+type Options struct {
+	PublicHost string // e.g. "bsr.example.com" or "localhost:8443"
+	// AllowAnonymousRead permits unauthenticated reads of public modules and owners
+	// (config auth.allow_anonymous_read).
+	AllowAnonymousRead bool
+	ValidateOnUpload   bool     // T007 hook
+	Compiler           Compiler // nil = no upload validation
+}
+
+// Service is the registry domain service.
+type Service struct {
+	meta  storage.MetadataStore
+	blobs storage.BlobStore
+	opts  Options
+	now   func() time.Time
+}
+
+// New constructs a Service over the given stores.
+func New(meta storage.MetadataStore, blobs storage.BlobStore, opts Options) *Service {
+	return &Service{
+		meta:  meta,
+		blobs: blobs,
+		opts:  opts,
+		now:   time.Now,
+	}
+}
+
+var (
+	ErrInvalidArgument    = errors.New("registry: invalid argument")
+	ErrPermissionDenied   = auth.ErrPermissionDenied // same value, defined in internal/auth (T004)
+	ErrUnauthenticated    = auth.ErrUnauthenticated
+	ErrFailedPrecondition = errors.New("registry: failed precondition")
+)
+
+// invalidArgumentf returns an error wrapping ErrInvalidArgument with a client-visible message.
+func invalidArgumentf(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrInvalidArgument, fmt.Sprintf(format, args...))
+}
+
+// timestamp returns the current time in UTC truncated to the microsecond
+// precision persisted by the metadata store.
+func (s *Service) timestamp() time.Time {
+	return s.now().UTC().Truncate(time.Microsecond)
+}
+
+// ModuleRefInput identifies a module by ID or by owner/module name. Exactly one
+// of ID or (Owner, Module) must be set.
+type ModuleRefInput struct {
+	ID     string
+	Owner  string
+	Module string
+}
+
+// String renders the reference for error messages.
+func (r ModuleRefInput) String() string {
+	if r.ID != "" {
+		return r.ID
+	}
+	return r.Owner + "/" + r.Module
+}
+
+// ResolveModuleRef looks up the module identified by ref. It performs no
+// authorization; callers combine it with CheckModuleRead or CheckModuleWrite.
+func (s *Service) ResolveModuleRef(ctx context.Context, ref ModuleRefInput) (storage.Module, error) {
+	return resolveModuleRef(ctx, s.meta, ref)
+}
+
+func resolveModuleRef(ctx context.Context, meta storage.MetadataStore, ref ModuleRefInput) (storage.Module, error) {
+	switch {
+	case ref.ID != "" && (ref.Owner != "" || ref.Module != ""):
+		return storage.Module{}, invalidArgumentf("module ref must set either id or name, not both")
+	case ref.ID != "":
+		m, err := meta.GetModuleByID(ctx, ref.ID)
+		if err != nil {
+			return storage.Module{}, fmt.Errorf("module %q: %w", ref.ID, err)
+		}
+		return m, nil
+	case ref.Owner != "" && ref.Module != "":
+		owner, err := meta.GetOwnerByName(ctx, ref.Owner)
+		if err != nil {
+			return storage.Module{}, fmt.Errorf("module %s: owner: %w", ref, err)
+		}
+		m, err := meta.GetModuleByName(ctx, owner.ID, ref.Module)
+		if err != nil {
+			return storage.Module{}, fmt.Errorf("module %s: %w", ref, err)
+		}
+		return m, nil
+	default:
+		return storage.Module{}, invalidArgumentf("module ref requires an id or an owner and module name")
+	}
+}
+
+// CheckModuleRead returns nil when the principal in ctx may read m.
+func (s *Service) CheckModuleRead(ctx context.Context, m storage.Module) error {
+	return auth.CanReadModule(auth.FromContext(ctx), m, s.opts.AllowAnonymousRead)
+}
+
+// CheckModuleWrite returns nil when the principal in ctx may mutate m.
+func (s *Service) CheckModuleWrite(ctx context.Context, m storage.Module) error {
+	return auth.CanWriteModule(auth.FromContext(ctx), m)
+}
+
+// checkAnonymousRead rejects anonymous callers when anonymous reads are disabled.
+func (s *Service) checkAnonymousRead(ctx context.Context) error {
+	if !s.opts.AllowAnonymousRead && !auth.FromContext(ctx).Authenticated() {
+		return ErrUnauthenticated
+	}
+	return nil
+}
+
+// NormalizeCommitID accepts a dashless (32 hex) or dashed (36 char) UUID commit
+// ID in any case and returns the dashless lowercase form.
+func NormalizeCommitID(id string) (string, error) {
+	normalized := strings.ToLower(id)
+	if len(normalized) == 36 {
+		if normalized[8] != '-' || normalized[13] != '-' || normalized[18] != '-' || normalized[23] != '-' {
+			return "", invalidArgumentf("invalid commit id %q", id)
+		}
+		normalized = strings.ReplaceAll(normalized, "-", "")
+	}
+	if len(normalized) != 32 {
+		return "", invalidArgumentf("invalid commit id %q", id)
+	}
+	for i := range len(normalized) {
+		c := normalized[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return "", invalidArgumentf("invalid commit id %q", id)
+		}
+	}
+	return normalized, nil
+}

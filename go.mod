@@ -5,7 +5,10 @@ go 1.26.0
 require (
 	buf.build/gen/go/bufbuild/buf/connectrpc/go v1.21.1-20261126171152-1d684a6f74d9.1
 	buf.build/gen/go/bufbuild/buf/protocolbuffers/go v1.36.12-20261126171152-1d684a6f74d9.2
+	buf.build/gen/go/bufbuild/registry/connectrpc/go v1.21.1-20261111181020-2b3683116fcf.1
+	buf.build/gen/go/bufbuild/registry/protocolbuffers/go v1.36.12-20261111181020-2b3683116fcf.2
 	connectrpc.com/connect v1.21.1
+	github.com/bufbuild/protocompile v0.14.1
 	github.com/google/uuid v1.6.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
@@ -13,6 +16,7 @@ require (
 )
 
 require (
+	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260415201107-50325440f8f2.2 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/mattn/go-isatty v0.0.20 // indirect
 	github.com/ncruces/go-strftime v1.0.0 // indirect
