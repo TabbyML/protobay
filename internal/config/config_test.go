@@ -354,3 +354,192 @@ func TestValidateBlobsConfig(t *testing.T) {
 		t.Errorf("Validate rejected empty data_dir when blobs=s3 and sqlite_path is set: %v", err)
 	}
 }
+
+// T013:
+func TestDefaultDeviceFlowAndOIDC(t *testing.T) {
+	cfg := Default()
+	if !cfg.Auth.DeviceFlow.Enabled {
+		t.Error("auth.device_flow.enabled = false, want true")
+	}
+	if got, want := time.Duration(cfg.Auth.DeviceFlow.CodeTTL), 10*time.Minute; got != want {
+		t.Errorf("auth.device_flow.code_ttl = %s, want %s", got, want)
+	}
+	if got, want := time.Duration(cfg.Auth.DeviceFlow.PollInterval), 5*time.Second; got != want {
+		t.Errorf("auth.device_flow.poll_interval = %s, want %s", got, want)
+	}
+	if got, want := time.Duration(cfg.Auth.DeviceFlow.TokenTTL), 2160*time.Hour; got != want {
+		t.Errorf("auth.device_flow.token_ttl = %s, want %s", got, want)
+	}
+	if cfg.Auth.OIDC.Issuer != "" {
+		t.Errorf("auth.oidc.issuer = %q, want empty", cfg.Auth.OIDC.Issuer)
+	}
+	if got, want := cfg.Auth.OIDC.UsernameClaim, "preferred_username"; got != want {
+		t.Errorf("auth.oidc.username_claim = %q, want %q", got, want)
+	}
+	if cfg.Auth.OIDC.AutoCreateUsers {
+		t.Error("auth.oidc.auto_create_users = true, want false")
+	}
+}
+
+func TestLoadDeviceFlowAndOIDCFromYAML(t *testing.T) {
+	path := writeConfig(t, `
+auth:
+  device_flow:
+    enabled: false
+    code_ttl: 5m
+    poll_interval: 2s
+    token_ttl: 0s
+  oidc:
+    issuer: "https://idp.example.com"
+    client_id: "pbsr-client"
+    client_secret: "super-secret"
+    redirect_url: "https://bsr.example.com/oauth2/device/oidc/callback"
+    username_claim: "nickname"
+    auto_create_users: true
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	df := cfg.Auth.DeviceFlow
+	if df.Enabled {
+		t.Error("device_flow.enabled = true, want false")
+	}
+	if time.Duration(df.CodeTTL) != 5*time.Minute ||
+		time.Duration(df.PollInterval) != 2*time.Second ||
+		time.Duration(df.TokenTTL) != 0 {
+		t.Errorf("unexpected device_flow config: %+v", df)
+	}
+	oidc := cfg.Auth.OIDC
+	if oidc.Issuer != "https://idp.example.com" ||
+		oidc.ClientID != "pbsr-client" ||
+		oidc.ClientSecret != "super-secret" ||
+		oidc.RedirectURL != "https://bsr.example.com/oauth2/device/oidc/callback" ||
+		oidc.UsernameClaim != "nickname" ||
+		!oidc.AutoCreateUsers {
+		t.Errorf("unexpected oidc config: %+v", oidc)
+	}
+}
+
+func TestEnvOverridesDeviceFlowAndOIDC(t *testing.T) {
+	t.Setenv("PBSR_AUTH_DEVICE_FLOW_ENABLED", "false")
+	t.Setenv("PBSR_AUTH_DEVICE_FLOW_CODE_TTL", "15m")
+	t.Setenv("PBSR_AUTH_DEVICE_FLOW_POLL_INTERVAL", "3s")
+	t.Setenv("PBSR_AUTH_DEVICE_FLOW_TOKEN_TTL", "720h")
+	t.Setenv("PBSR_AUTH_OIDC_ISSUER", "http://127.0.0.1:8081")
+	t.Setenv("PBSR_AUTH_OIDC_CLIENT_ID", "env-client")
+	t.Setenv("PBSR_AUTH_OIDC_CLIENT_SECRET", "env-secret")
+	t.Setenv("PBSR_AUTH_OIDC_REDIRECT_URL", "http://127.0.0.1:8080/oauth2/device/oidc/callback")
+	t.Setenv("PBSR_AUTH_OIDC_USERNAME_CLAIM", "sub")
+	t.Setenv("PBSR_AUTH_OIDC_AUTO_CREATE_USERS", "true")
+
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	df := cfg.Auth.DeviceFlow
+	if df.Enabled ||
+		time.Duration(df.CodeTTL) != 15*time.Minute ||
+		time.Duration(df.PollInterval) != 3*time.Second ||
+		time.Duration(df.TokenTTL) != 720*time.Hour {
+		t.Errorf("unexpected device_flow env config: %+v", df)
+	}
+	oidc := cfg.Auth.OIDC
+	if oidc.Issuer != "http://127.0.0.1:8081" ||
+		oidc.ClientID != "env-client" ||
+		oidc.ClientSecret != "env-secret" ||
+		oidc.RedirectURL != "http://127.0.0.1:8080/oauth2/device/oidc/callback" ||
+		oidc.UsernameClaim != "sub" ||
+		!oidc.AutoCreateUsers {
+		t.Errorf("unexpected oidc env config: %+v", oidc)
+	}
+}
+
+func TestValidateDeviceFlowAndOIDC(t *testing.T) {
+	badCodeTTL := Default()
+	badCodeTTL.Auth.DeviceFlow.CodeTTL = 0
+	if err := badCodeTTL.Validate(); err == nil {
+		t.Error("Validate accepted code_ttl = 0")
+	}
+
+	badPoll := Default()
+	badPoll.Auth.DeviceFlow.PollInterval = Duration(-time.Second)
+	if err := badPoll.Validate(); err == nil {
+		t.Error("Validate accepted negative poll_interval")
+	}
+
+	badTokenTTL := Default()
+	badTokenTTL.Auth.DeviceFlow.TokenTTL = Duration(-time.Minute)
+	if err := badTokenTTL.Validate(); err == nil {
+		t.Error("Validate accepted negative token_ttl")
+	}
+
+	zeroTokenTTL := Default()
+	zeroTokenTTL.Auth.DeviceFlow.TokenTTL = 0
+	if err := zeroTokenTTL.Validate(); err != nil {
+		t.Errorf("Validate rejected token_ttl = 0: %v", err)
+	}
+
+	// OIDC missing client_id
+	noClientID := Default()
+	noClientID.Auth.OIDC.Issuer = "https://idp.example.com"
+	noClientID.Auth.OIDC.ClientSecret = "s"
+	if err := noClientID.Validate(); err == nil {
+		t.Error("Validate accepted oidc without client_id")
+	}
+
+	// OIDC missing client_secret
+	noClientSecret := Default()
+	noClientSecret.Auth.OIDC.Issuer = "https://idp.example.com"
+	noClientSecret.Auth.OIDC.ClientID = "c"
+	if err := noClientSecret.Validate(); err == nil {
+		t.Error("Validate accepted oidc without client_secret")
+	}
+
+	// OIDC non-HTTPS non-loopback rejected
+	httpRemote := Default()
+	httpRemote.Auth.OIDC.Issuer = "http://idp.example.com"
+	httpRemote.Auth.OIDC.ClientID = "c"
+	httpRemote.Auth.OIDC.ClientSecret = "s"
+	if err := httpRemote.Validate(); err == nil {
+		t.Error("Validate accepted http:// non-loopback issuer")
+	}
+
+	// OIDC http://localhost allowed for tests
+	httpLocalhost := Default()
+	httpLocalhost.Auth.OIDC.Issuer = "http://localhost:9999"
+	httpLocalhost.Auth.OIDC.ClientID = "c"
+	httpLocalhost.Auth.OIDC.ClientSecret = "s"
+	if err := httpLocalhost.Validate(); err != nil {
+		t.Errorf("Validate rejected http://localhost issuer: %v", err)
+	}
+
+	// OIDC http://127.0.0.1 allowed for tests
+	httpLoopback := Default()
+	httpLoopback.Auth.OIDC.Issuer = "http://127.0.0.1:9999"
+	httpLoopback.Auth.OIDC.ClientID = "c"
+	httpLoopback.Auth.OIDC.ClientSecret = "s"
+	if err := httpLoopback.Validate(); err != nil {
+		t.Errorf("Validate rejected http://127.0.0.1 issuer: %v", err)
+	}
+
+	// OIDC empty username_claim rejected when issuer set
+	emptyClaim := Default()
+	emptyClaim.Auth.OIDC.Issuer = "https://idp.example.com"
+	emptyClaim.Auth.OIDC.ClientID = "c"
+	emptyClaim.Auth.OIDC.ClientSecret = "s"
+	emptyClaim.Auth.OIDC.UsernameClaim = ""
+	if err := emptyClaim.Validate(); err == nil {
+		t.Error("Validate accepted empty username_claim when issuer is set")
+	}
+
+	// OIDC invalid redirect_url rejected
+	badRedirect := Default()
+	badRedirect.Auth.OIDC.Issuer = "https://idp.example.com"
+	badRedirect.Auth.OIDC.ClientID = "c"
+	badRedirect.Auth.OIDC.ClientSecret = "s"
+	badRedirect.Auth.OIDC.RedirectURL = "ftp://example.com/cb"
+	if err := badRedirect.Validate(); err == nil {
+		t.Error("Validate accepted invalid redirect_url")
+	}
+}

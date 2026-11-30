@@ -2,32 +2,54 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/config"
+	"github.com/icycodes/protobuf-registry/internal/deviceflow"
+	"github.com/icycodes/protobuf-registry/internal/storage"
 )
 
 const (
-	userUsage  = "Usage: pbsr user create <name> [--admin] [--config <path>]\n"
-	tokenUsage = "Usage: pbsr token create --user <name> [--note <text>] [--expires <duration>] [--config <path>]\n"
+	userUsage = `Usage:
+  pbsr user create <name> [--admin] [--config <path>]
+  pbsr user set-password <name> --password-stdin [--config <path>]
+`
+	tokenUsage = `Usage:
+  pbsr token create --user <name> [--note <text>] [--expires <duration>] [--config <path>]
+  pbsr token list --user <name> [--config <path>]
+  pbsr token revoke <token-id> [--user <name>] [--config <path>]
+`
 )
 
 func (c cli) runUser(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "create" {
+	if len(args) == 0 {
 		fmt.Fprint(stderr, userUsage)
 		return 2
 	}
+	switch args[0] {
+	case "create":
+		return c.runUserCreate(ctx, args[1:], stdout, stderr)
+	case "set-password":
+		return c.runUserSetPassword(ctx, args[1:], stdout, stderr)
+	default:
+		fmt.Fprint(stderr, userUsage)
+		return 2
+	}
+}
 
+func (c cli) runUserCreate(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("user create", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	configPath := flags.String("config", "", "path to the YAML config file")
 	admin := flags.Bool("admin", false, "grant admin privileges")
 
-	pos, err := parseFlagsInterspersed(flags, args[1:])
+	pos, err := parseFlagsInterspersed(flags, args)
 	if err != nil {
 		return 2
 	}
@@ -36,19 +58,9 @@ func (c cli) runUser(ctx context.Context, args []string, stdout, stderr io.Write
 		return 2
 	}
 
-	cfg, err := config.Load(*configPath)
-	if err != nil {
-		fmt.Fprintf(stderr, "pbsr: %v\n", err)
-		return 1
-	}
-	if c.openMeta == nil {
-		fmt.Fprintln(stderr, "pbsr: metadata store backend is not configured")
-		return 1
-	}
-	meta, err := c.openMeta(ctx, cfg.Storage)
-	if err != nil {
-		fmt.Fprintf(stderr, "pbsr: open metadata store: %v\n", err)
-		return 1
+	meta, code := c.openMetaForCLI(ctx, *configPath, stderr)
+	if meta == nil {
+		return code
 	}
 	defer meta.Close()
 
@@ -61,12 +73,75 @@ func (c cli) runUser(ctx context.Context, args []string, stdout, stderr io.Write
 	return 0
 }
 
-func (c cli) runToken(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "create" {
-		fmt.Fprint(stderr, tokenUsage)
+func (c cli) runUserSetPassword(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("user set-password", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	configPath := flags.String("config", "", "path to the YAML config file")
+	passwordStdin := flags.Bool("password-stdin", false, "read password from stdin")
+
+	pos, err := parseFlagsInterspersed(flags, args)
+	if err != nil {
+		return 2
+	}
+	if len(pos) != 1 || !*passwordStdin {
+		fmt.Fprint(stderr, userUsage)
 		return 2
 	}
 
+	in := c.stdin
+	if in == nil {
+		in = os.Stdin
+	}
+	raw, err := io.ReadAll(io.LimitReader(in, 4096))
+	if err != nil {
+		fmt.Fprintf(stderr, "pbsr: read password from stdin: %v\n", err)
+		return 1
+	}
+	password := strings.TrimRight(string(raw), "\r\n")
+	hash, err := deviceflow.HashPassword(password)
+	if err != nil {
+		fmt.Fprintf(stderr, "pbsr: %v\n", err)
+		return 1
+	}
+
+	meta, code := c.openMetaForCLI(ctx, *configPath, stderr)
+	if meta == nil {
+		return code
+	}
+	defer meta.Close()
+
+	user, err := meta.GetUserByUsername(ctx, pos[0])
+	if err != nil {
+		fmt.Fprintf(stderr, "pbsr: lookup user %q: %v\n", pos[0], err)
+		return 1
+	}
+	if err := meta.SetUserPasswordHash(ctx, user.ID, hash, time.Now().UTC()); err != nil {
+		fmt.Fprintf(stderr, "pbsr: set password for %q: %v\n", user.Username, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "updated password for user %s\n", user.Username)
+	return 0
+}
+
+func (c cli) runToken(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, tokenUsage)
+		return 2
+	}
+	switch args[0] {
+	case "create":
+		return c.runTokenCreate(ctx, args[1:], stdout, stderr)
+	case "list":
+		return c.runTokenList(ctx, args[1:], stdout, stderr)
+	case "revoke":
+		return c.runTokenRevoke(ctx, args[1:], stdout, stderr)
+	default:
+		fmt.Fprint(stderr, tokenUsage)
+		return 2
+	}
+}
+
+func (c cli) runTokenCreate(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("token create", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	configPath := flags.String("config", "", "path to the YAML config file")
@@ -74,7 +149,7 @@ func (c cli) runToken(ctx context.Context, args []string, stdout, stderr io.Writ
 	note := flags.String("note", "", "optional token description")
 	expiresStr := flags.String("expires", "", "optional lifetime duration (e.g. 720h)")
 
-	pos, err := parseFlagsInterspersed(flags, args[1:])
+	pos, err := parseFlagsInterspersed(flags, args)
 	if err != nil {
 		return 2
 	}
@@ -92,19 +167,9 @@ func (c cli) runToken(ctx context.Context, args []string, stdout, stderr io.Writ
 		}
 	}
 
-	cfg, err := config.Load(*configPath)
-	if err != nil {
-		fmt.Fprintf(stderr, "pbsr: %v\n", err)
-		return 1
-	}
-	if c.openMeta == nil {
-		fmt.Fprintln(stderr, "pbsr: metadata store backend is not configured")
-		return 1
-	}
-	meta, err := c.openMeta(ctx, cfg.Storage)
-	if err != nil {
-		fmt.Fprintf(stderr, "pbsr: open metadata store: %v\n", err)
-		return 1
+	meta, code := c.openMetaForCLI(ctx, *configPath, stderr)
+	if meta == nil {
+		return code
 	}
 	defer meta.Close()
 
@@ -114,6 +179,113 @@ func (c cli) runToken(ctx context.Context, args []string, stdout, stderr io.Writ
 		return 1
 	}
 	fmt.Fprintln(stdout, plaintext)
+	return 0
+}
+
+func (c cli) runTokenList(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("token list", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	configPath := flags.String("config", "", "path to the YAML config file")
+	username := flags.String("user", "", "username whose tokens to list")
+
+	pos, err := parseFlagsInterspersed(flags, args)
+	if err != nil {
+		return 2
+	}
+	if len(pos) != 0 || *username == "" {
+		fmt.Fprint(stderr, tokenUsage)
+		return 2
+	}
+
+	meta, code := c.openMetaForCLI(ctx, *configPath, stderr)
+	if meta == nil {
+		return code
+	}
+	defer meta.Close()
+
+	user, err := meta.GetUserByUsername(ctx, *username)
+	if err != nil {
+		fmt.Fprintf(stderr, "pbsr: lookup user %q: %v\n", *username, err)
+		return 1
+	}
+	tokens, err := meta.ListTokensForUser(ctx, user.ID)
+	if err != nil {
+		fmt.Fprintf(stderr, "pbsr: list tokens for %q: %v\n", user.Username, err)
+		return 1
+	}
+
+	fmt.Fprintln(stdout, "ID\tNOTE\tCREATED\tEXPIRES\tLAST_USED")
+	for _, tok := range tokens {
+		note := tok.Note
+		if note == "" {
+			note = "-"
+		}
+		expires := "never"
+		if tok.ExpireTime != nil {
+			expires = tok.ExpireTime.UTC().Format(time.RFC3339)
+		}
+		lastUsed := "never"
+		if tok.LastUsedTime != nil {
+			lastUsed = tok.LastUsedTime.UTC().Format(time.RFC3339)
+		}
+		fmt.Fprintf(stdout, "%s\t%s\t%s\t%s\t%s\n",
+			tok.ID,
+			note,
+			tok.CreateTime.UTC().Format(time.RFC3339),
+			expires,
+			lastUsed,
+		)
+	}
+	return 0
+}
+
+func (c cli) runTokenRevoke(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("token revoke", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	configPath := flags.String("config", "", "path to the YAML config file")
+	username := flags.String("user", "", "optional username to verify token ownership")
+
+	pos, err := parseFlagsInterspersed(flags, args)
+	if err != nil {
+		return 2
+	}
+	if len(pos) != 1 {
+		fmt.Fprint(stderr, tokenUsage)
+		return 2
+	}
+	tokenID := pos[0]
+
+	meta, code := c.openMetaForCLI(ctx, *configPath, stderr)
+	if meta == nil {
+		return code
+	}
+	defer meta.Close()
+
+	tok, err := meta.GetTokenByID(ctx, tokenID)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			fmt.Fprintf(stderr, "pbsr: token %q not found\n", tokenID)
+		} else {
+			fmt.Fprintf(stderr, "pbsr: lookup token %q: %v\n", tokenID, err)
+		}
+		return 1
+	}
+	if *username != "" {
+		user, err := meta.GetUserByUsername(ctx, *username)
+		if err != nil {
+			fmt.Fprintf(stderr, "pbsr: lookup user %q: %v\n", *username, err)
+			return 1
+		}
+		if tok.UserID != user.ID {
+			fmt.Fprintf(stderr, "pbsr: token %q does not belong to user %q\n", tokenID, user.Username)
+			return 1
+		}
+	}
+	if err := meta.DeleteToken(ctx, tok.ID); err != nil {
+		fmt.Fprintf(stderr, "pbsr: revoke token %q: %v\n", tokenID, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "revoked token %s\n", tok.ID)
 	return 0
 }
 

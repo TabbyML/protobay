@@ -17,6 +17,7 @@ import (
 	"github.com/icycodes/protobuf-registry/internal/compiler"
 	"github.com/icycodes/protobuf-registry/internal/config"
 	"github.com/icycodes/protobuf-registry/internal/connectapi"
+	"github.com/icycodes/protobuf-registry/internal/deviceflow"
 	"github.com/icycodes/protobuf-registry/internal/httpapi"
 	"github.com/icycodes/protobuf-registry/internal/registry"
 	"github.com/icycodes/protobuf-registry/internal/server"
@@ -35,8 +36,8 @@ const usage = `Usage: pbsr <command> [flags]
 Commands:
   serve    start the registry server
   migrate  apply database migrations
-  user     manage users (user create <name> [--admin])
-  token    manage access tokens (token create --user <name> [--note s] [--expires 720h])
+  user     manage users (user create <name> [--admin], user set-password <name> --password-stdin)
+  token    manage access tokens (token create|list|revoke)
   org      manage organizations (org create <name>, org member add|remove|list)
   version  print the version
 `
@@ -45,12 +46,14 @@ Commands:
 type cli struct {
 	openMeta  func(ctx context.Context, cfg config.Storage) (storage.MetadataStore, error)
 	openBlobs func(cfg config.Storage) (storage.BlobStore, error)
+	stdin     io.Reader
 }
 
 func defaultCLI() cli {
 	return cli{
 		openMeta:  openSQLite,
 		openBlobs: openBlobStore,
+		stdin:     os.Stdin,
 	}
 }
 
@@ -237,6 +240,10 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 		connect.WithReadMaxBytes(int(cfg.Server.MaxRequestBytes)),
 	)
 	srv.Handle(httpapi.Prefix, httpapi.New(reg, authn, logger))
+	// T013:
+	if cfg.Auth.DeviceFlow.Enabled {
+		deviceflow.New(meta, cfg, logger).Register(srv)
+	}
 	return nil
 }
 
