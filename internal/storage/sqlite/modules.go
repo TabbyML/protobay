@@ -55,7 +55,7 @@ func (s *Store) GetModuleByName(ctx context.Context, ownerID, name string) (stor
 
 // ListModules pages modules ordered by create_time (ties broken by id).
 func (s *Store) ListModules(ctx context.Context, q storage.ListModulesQuery) ([]storage.Module, string, error) {
-	limit, offset, err := pageBounds(q.Page)
+	limit, offset, err := storage.PageBounds(q.Page)
 	if err != nil {
 		return nil, "", err
 	}
@@ -84,7 +84,7 @@ func (s *Store) ListModules(ctx context.Context, q storage.ListModulesQuery) ([]
 	if err := rows.Err(); err != nil {
 		return nil, "", err
 	}
-	next := nextPageToken(limit, offset, len(out))
+	next := storage.NextPageToken(limit, offset, len(out))
 	if len(out) > limit {
 		out = out[:limit]
 	}

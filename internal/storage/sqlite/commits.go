@@ -111,7 +111,7 @@ func (s *Store) populateCommit(ctx context.Context, c storage.Commit) (storage.C
 // ListCommits pages a module's commits ordered by create_time (ties broken by id).
 // Files and Deps are not populated.
 func (s *Store) ListCommits(ctx context.Context, q storage.ListCommitsQuery) ([]storage.Commit, string, error) {
-	limit, offset, err := pageBounds(q.Page)
+	limit, offset, err := storage.PageBounds(q.Page)
 	if err != nil {
 		return nil, "", err
 	}
@@ -141,7 +141,7 @@ func (s *Store) ListCommits(ctx context.Context, q storage.ListCommitsQuery) ([]
 	if err := rows.Err(); err != nil {
 		return nil, "", err
 	}
-	next := nextPageToken(limit, offset, len(out))
+	next := storage.NextPageToken(limit, offset, len(out))
 	if len(out) > limit {
 		out = out[:limit]
 	}

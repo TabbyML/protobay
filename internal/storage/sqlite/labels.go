@@ -42,7 +42,7 @@ func (s *Store) GetLabelByName(ctx context.Context, moduleID, name string) (stor
 // ListLabels pages a module's labels ordered by create_time (ties broken by id).
 // Archived labels are excluded unless IncludeArchived is set.
 func (s *Store) ListLabels(ctx context.Context, q storage.ListLabelsQuery) ([]storage.Label, string, error) {
-	limit, offset, err := pageBounds(q.Page)
+	limit, offset, err := storage.PageBounds(q.Page)
 	if err != nil {
 		return nil, "", err
 	}
@@ -74,7 +74,7 @@ func (s *Store) ListLabels(ctx context.Context, q storage.ListLabelsQuery) ([]st
 	if err := rows.Err(); err != nil {
 		return nil, "", err
 	}
-	next := nextPageToken(limit, offset, len(out))
+	next := storage.NextPageToken(limit, offset, len(out))
 	if len(out) > limit {
 		out = out[:limit]
 	}
@@ -175,7 +175,7 @@ func (s *Store) SetLabelArchived(ctx context.Context, id string, archived bool, 
 
 // ListLabelHistory pages a label's history in insertion order (or reverse when desc).
 func (s *Store) ListLabelHistory(ctx context.Context, labelID string, page storage.Page, desc bool) ([]storage.LabelHistoryEntry, string, error) {
-	limit, offset, err := pageBounds(page)
+	limit, offset, err := storage.PageBounds(page)
 	if err != nil {
 		return nil, "", err
 	}
@@ -203,7 +203,7 @@ WHERE label_id = ? ORDER BY id `+orderDir(desc)+` LIMIT ? OFFSET ?`, labelID, li
 	if err := rows.Err(); err != nil {
 		return nil, "", err
 	}
-	next := nextPageToken(limit, offset, len(out))
+	next := storage.NextPageToken(limit, offset, len(out))
 	if len(out) > limit {
 		out = out[:limit]
 	}

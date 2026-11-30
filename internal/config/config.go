@@ -57,6 +57,15 @@ type Storage struct {
 	SQLitePath string `yaml:"sqlite_path"`
 	// T011:
 	Blobs BlobStorage `yaml:"blobs"`
+	// T012:
+	Metadata MetadataStorage `yaml:"metadata"`
+}
+
+// T012: MetadataStorage selects and configures the metadata store backend.
+// Postgres pool settings are passed as pgx DSN parameters (e.g. pool_max_conns=10).
+type MetadataStorage struct {
+	Backend string `yaml:"backend"`
+	DSN     string `yaml:"dsn"`
 }
 
 // T011: BlobStorage selects and configures the blob store backend.
@@ -109,6 +118,10 @@ func Default() Config {
 				S3: S3Config{
 					Region: "us-east-1",
 				},
+			},
+			// T012:
+			Metadata: MetadataStorage{
+				Backend: "sqlite",
 			},
 		},
 		Auth: Auth{
@@ -176,7 +189,18 @@ func (c Config) Validate() error {
 	default:
 		return fmt.Errorf("config: storage.blobs.backend %q must be one of fs, s3", c.Storage.Blobs.Backend)
 	}
-	if c.Storage.DataDir == "" && (c.Storage.Blobs.Backend == "fs" || c.Storage.SQLitePath == "") {
+	// T012:
+	switch c.Storage.Metadata.Backend {
+	case "sqlite":
+	case "postgres":
+		if c.Storage.Metadata.DSN == "" {
+			return errors.New("config: storage.metadata.dsn must not be empty when storage.metadata.backend is \"postgres\"")
+		}
+	default:
+		return fmt.Errorf("config: storage.metadata.backend %q must be one of sqlite, postgres", c.Storage.Metadata.Backend)
+	}
+	if c.Storage.DataDir == "" && (c.Storage.Blobs.Backend == "fs" ||
+		(c.Storage.Metadata.Backend == "sqlite" && c.Storage.SQLitePath == "")) {
 		return errors.New("config: storage.data_dir must not be empty")
 	}
 	switch c.Log.Level {
@@ -209,6 +233,9 @@ func applyEnv(cfg *Config) error {
 	envString(&cfg.Storage.Blobs.S3.Prefix, "PBSR_STORAGE_BLOBS_S3_PREFIX")
 	envString(&cfg.Storage.Blobs.S3.AccessKeyID, "PBSR_STORAGE_BLOBS_S3_ACCESS_KEY_ID")
 	envString(&cfg.Storage.Blobs.S3.SecretAccessKey, "PBSR_STORAGE_BLOBS_S3_SECRET_ACCESS_KEY")
+	// T012:
+	envString(&cfg.Storage.Metadata.Backend, "PBSR_STORAGE_METADATA_BACKEND")
+	envString(&cfg.Storage.Metadata.DSN, "PBSR_STORAGE_METADATA_DSN")
 	envString(&cfg.Auth.AdminUsername, "PBSR_AUTH_ADMIN_USERNAME")
 	envString(&cfg.Auth.AdminToken, "PBSR_ADMIN_TOKEN")
 	envString(&cfg.Log.Level, "PBSR_LOG_LEVEL")

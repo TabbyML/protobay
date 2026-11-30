@@ -1,0 +1,130 @@
+package postgres
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/icycodes/protobuf-registry/internal/storage"
+)
+
+const moduleColumns = `id, owner_id, name, visibility, state, description, url, default_label_name, create_time, update_time`
+
+func scanModule(row interface{ Scan(...any) error }) (storage.Module, error) {
+	var (
+		m              storage.Module
+		create, update int64
+	)
+	if err := row.Scan(&m.ID, &m.OwnerID, &m.Name, &m.Visibility, &m.State, &m.Description, &m.URL,
+		&m.DefaultLabelName, &create, &update); err != nil {
+		return storage.Module{}, mapReadErr(err)
+	}
+	m.CreateTime = fromMicros(create)
+	m.UpdateTime = fromMicros(update)
+	return m, nil
+}
+
+// CreateModule inserts a module; (owner, name) is unique case-insensitively.
+// Empty State and DefaultLabelName take the schema defaults (active, "main").
+func (s *Store) CreateModule(ctx context.Context, m storage.Module) error {
+	if m.State == 0 {
+		m.State = storage.ModuleStateActive
+	}
+	if m.DefaultLabelName == "" {
+		m.DefaultLabelName = "main"
+	}
+	_, err := s.q.Exec(ctx,
+		`INSERT INTO modules (`+moduleColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		m.ID, m.OwnerID, m.Name, m.Visibility, m.State, m.Description, m.URL, m.DefaultLabelName,
+		micros(m.CreateTime), micros(m.UpdateTime))
+	if err != nil {
+		return fmt.Errorf("postgres: create module: %w", mapWriteErr(err))
+	}
+	return nil
+}
+
+func (s *Store) GetModuleByID(ctx context.Context, id string) (storage.Module, error) {
+	return scanModule(s.q.QueryRow(ctx, `SELECT `+moduleColumns+` FROM modules WHERE id = $1`, id))
+}
+
+func (s *Store) GetModuleByName(ctx context.Context, ownerID, name string) (storage.Module, error) {
+	return scanModule(s.q.QueryRow(ctx,
+		`SELECT `+moduleColumns+` FROM modules WHERE owner_id = $1 AND lower(name) = lower($2)`, ownerID, name))
+}
+
+// ListModules pages modules ordered by create_time (ties broken by id).
+func (s *Store) ListModules(ctx context.Context, q storage.ListModulesQuery) ([]storage.Module, string, error) {
+	limit, offset, err := storage.PageBounds(q.Page)
+	if err != nil {
+		return nil, "", err
+	}
+	dir := orderDir(q.Desc)
+	var a args
+	query := `SELECT ` + moduleColumns + ` FROM modules`
+	if q.OwnerID != "" {
+		query += ` WHERE owner_id = ` + a.add(q.OwnerID)
+	}
+	query += ` ORDER BY create_time ` + dir + `, id ` + dir +
+		` LIMIT ` + a.add(limit+1) + ` OFFSET ` + a.add(offset)
+	rows, err := s.q.Query(ctx, query, a...)
+	if err != nil {
+		return nil, "", fmt.Errorf("postgres: list modules: %w", err)
+	}
+	defer rows.Close()
+	var out []storage.Module
+	for rows.Next() {
+		m, err := scanModule(rows)
+		if err != nil {
+			return nil, "", err
+		}
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", fmt.Errorf("postgres: list modules: %w", err)
+	}
+	next := storage.NextPageToken(limit, offset, len(out))
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, next, nil
+}
+
+// UpdateModule persists Name, Visibility, State, Description, URL, DefaultLabelName and UpdateTime.
+func (s *Store) UpdateModule(ctx context.Context, m storage.Module) error {
+	tag, err := s.q.Exec(ctx,
+		`UPDATE modules SET name = $1, visibility = $2, state = $3, description = $4, url = $5,
+  default_label_name = $6, update_time = $7 WHERE id = $8`,
+		m.Name, m.Visibility, m.State, m.Description, m.URL, m.DefaultLabelName, micros(m.UpdateTime), m.ID)
+	if err != nil {
+		return fmt.Errorf("postgres: update module: %w", mapWriteErr(err))
+	}
+	return requireAffected(tag)
+}
+
+// DeleteModule deletes the module and cascades its commits, files, deps and labels.
+// It returns storage.ErrInUse when another module's commit depends on one of its commits.
+func (s *Store) DeleteModule(ctx context.Context, id string) error {
+	return s.withTx(ctx, func(tx *Store) error {
+		var inUse bool
+		if err := tx.q.QueryRow(ctx, `SELECT EXISTS (
+  SELECT 1 FROM commit_deps d
+  JOIN commits dep ON dep.id = d.dep_commit_id
+  JOIN commits c ON c.id = d.commit_id
+  WHERE dep.module_id = $1 AND c.module_id <> $1)`, id).Scan(&inUse); err != nil {
+			return fmt.Errorf("postgres: check module dependents: %w", err)
+		}
+		if inUse {
+			return storage.ErrInUse
+		}
+		// Drop the module's own dep edges first so the RESTRICT on
+		// commit_deps.dep_commit_id cannot fire on edges inside this module.
+		if _, err := tx.q.Exec(ctx,
+			`DELETE FROM commit_deps WHERE commit_id IN (SELECT id FROM commits WHERE module_id = $1)`, id); err != nil {
+			return fmt.Errorf("postgres: delete module deps: %w", err)
+		}
+		tag, err := tx.q.Exec(ctx, `DELETE FROM modules WHERE id = $1`, id)
+		if err != nil {
+			return fmt.Errorf("postgres: delete module: %w", mapDeleteErr(err))
+		}
+		return requireAffected(tag)
+	})
+}

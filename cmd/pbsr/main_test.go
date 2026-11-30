@@ -17,8 +17,41 @@ import (
 	ownerv1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/owner/v1"
 	"connectrpc.com/connect"
 
+	"github.com/icycodes/protobuf-registry/internal/config"
 	"github.com/icycodes/protobuf-registry/internal/storage/blobs3/s3mock"
 )
+
+func TestMetadataStoreLabel(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  config.Storage
+		want string
+	}{
+		{"sqlite default path", config.Storage{DataDir: "/data", Metadata: config.MetadataStorage{Backend: "sqlite"}},
+			"sqlite " + filepath.Join("/data", "pbsr.db")},
+		{"sqlite explicit path", config.Storage{SQLitePath: "/x/meta.db", Metadata: config.MetadataStorage{Backend: "sqlite"}},
+			"sqlite /x/meta.db"},
+		{"postgres url", config.Storage{Metadata: config.MetadataStorage{Backend: "postgres",
+			DSN: "postgres://pbsr:s3cret@db.example.com:5433/registry?sslmode=disable&pool_max_conns=10"}},
+			"postgres db.example.com/registry"},
+		{"postgres keyword/value", config.Storage{Metadata: config.MetadataStorage{Backend: "postgres",
+			DSN: "host=db.internal user=pbsr password=s3cret dbname=meta sslmode=disable"}},
+			"postgres db.internal/meta"},
+		{"postgres unparsable", config.Storage{Metadata: config.MetadataStorage{Backend: "postgres",
+			DSN: "postgres://pbsr:s3cret@db:notaport/x"}},
+			"postgres (unparsable dsn)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := metadataStoreLabel(tc.cfg)
+			if got != tc.want {
+				t.Fatalf("metadataStoreLabel = %q, want %q", got, tc.want)
+			}
+			if strings.Contains(got, "s3cret") {
+				t.Fatalf("metadataStoreLabel leaked the password: %q", got)
+			}
+		})
+	}
+}
 
 func TestRunMigrateCreatesDatabase(t *testing.T) {
 	dir := t.TempDir()
