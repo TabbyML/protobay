@@ -3,6 +3,9 @@ package sqlite
 import (
 	"context"
 	"fmt"
+	"time"
+
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/icycodes/protobuf-registry/internal/storage"
 )
@@ -103,4 +106,114 @@ func (s *Store) UpdateUser(ctx context.Context, u storage.User) error {
 		}
 		return nil
 	})
+}
+
+// UpdateOwner persists Description and UpdateTime.
+func (s *Store) UpdateOwner(ctx context.Context, o storage.Owner) error {
+	res, err := s.q.ExecContext(ctx,
+		`UPDATE owners SET description = ?, update_time = ? WHERE id = ?`, o.Description, micros(o.UpdateTime), o.ID)
+	if err != nil {
+		return fmt.Errorf("sqlite: update owner: %w", err)
+	}
+	return requireAffected(res)
+}
+
+// DeleteOwner deletes an organization and cascades its memberships. It returns
+// storage.ErrNotFound when id is not an organization and storage.ErrInUse when
+// the organization still owns modules.
+func (s *Store) DeleteOwner(ctx context.Context, id string) error {
+	return s.withTx(ctx, func(tx *Store) error {
+		var kind storage.OwnerKind
+		if err := tx.q.QueryRowContext(ctx, `SELECT kind FROM owners WHERE id = ?`, id).Scan(&kind); err != nil {
+			return mapReadErr(err)
+		}
+		if kind != storage.OwnerKindOrganization {
+			return storage.ErrNotFound
+		}
+		var hasModules bool
+		if err := tx.q.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM modules WHERE owner_id = ?)`, id).Scan(&hasModules); err != nil {
+			return fmt.Errorf("sqlite: check owner modules: %w", err)
+		}
+		if hasModules {
+			return storage.ErrInUse
+		}
+		if _, err := tx.q.ExecContext(ctx, `DELETE FROM owners WHERE id = ?`, id); err != nil {
+			if sqliteCode(err) == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY {
+				return fmt.Errorf("%w: %v", storage.ErrInUse, err)
+			}
+			return fmt.Errorf("sqlite: delete owner: %w", err)
+		}
+		return nil
+	})
+}
+
+// ListOwners pages owners ordered by create_time (ties broken by id), optionally
+// filtered by kind and a case-insensitive name substring.
+func (s *Store) ListOwners(ctx context.Context, q storage.ListOwnersQuery) ([]storage.Owner, string, error) {
+	limit, offset, err := pageBounds(q.Page)
+	if err != nil {
+		return nil, "", err
+	}
+	dir := orderDir(q.Desc)
+	query := `SELECT ` + ownerColumns + ` FROM owners WHERE 1 = 1`
+	var args []any
+	if q.Kind != 0 {
+		query += ` AND kind = ?`
+		args = append(args, q.Kind)
+	}
+	if q.NameQuery != "" {
+		query += ` AND instr(lower(name), lower(?)) > 0`
+		args = append(args, q.NameQuery)
+	}
+	query += ` ORDER BY create_time ` + dir + `, id ` + dir + ` LIMIT ? OFFSET ?`
+	args = append(args, limit+1, offset)
+	rows, err := s.q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, "", fmt.Errorf("sqlite: list owners: %w", err)
+	}
+	defer rows.Close()
+	var out []storage.Owner
+	for rows.Next() {
+		o, err := scanOwner(rows)
+		if err != nil {
+			return nil, "", err
+		}
+		out = append(out, o)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	next := nextPageToken(limit, offset, len(out))
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, next, nil
+}
+
+// SetUserPasswordHash stores hash ("" clears it) and bumps the user's UpdateTime.
+func (s *Store) SetUserPasswordHash(ctx context.Context, userID, hash string, at time.Time) error {
+	return s.withTx(ctx, func(tx *Store) error {
+		res, err := tx.q.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, hash, userID)
+		if err != nil {
+			return fmt.Errorf("sqlite: set password hash: %w", err)
+		}
+		if err := requireAffected(res); err != nil {
+			return err
+		}
+		if _, err := tx.q.ExecContext(ctx,
+			`UPDATE owners SET update_time = ? WHERE id = ?`, micros(at), userID); err != nil {
+			return fmt.Errorf("sqlite: set password hash owner: %w", err)
+		}
+		return nil
+	})
+}
+
+// GetUserPasswordHash returns the stored hash, "" when unset.
+func (s *Store) GetUserPasswordHash(ctx context.Context, userID string) (string, error) {
+	var hash string
+	if err := s.q.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = ?`, userID).Scan(&hash); err != nil {
+		return "", mapReadErr(err)
+	}
+	return hash, nil
 }

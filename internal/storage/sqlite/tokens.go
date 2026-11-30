@@ -75,3 +75,7 @@ func (s *Store) DeleteToken(ctx context.Context, id string) error {
 	}
 	return requireAffected(res)
 }
+
+func (s *Store) GetTokenByID(ctx context.Context, id string) (storage.Token, error) {
+	return scanToken(s.q.QueryRowContext(ctx, `SELECT `+tokenColumns+` FROM tokens WHERE id = ?`, id))
+}
