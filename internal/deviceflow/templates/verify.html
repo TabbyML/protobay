@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Authorize Device — pbsr</title>
+  <link rel="stylesheet" href="/oauth2/device/static/verify.css">
+</head>
+<body>
+  <main class="container">
+    <section class="card">
+      <header class="card-header">
+        <h1>Authorize Device</h1>
+        <p class="subtitle">Sign in to grant CLI access to your protobuf registry account.</p>
+      </header>
+
+      {{if .Error}}
+      <div class="alert alert-error" role="alert">{{.Error}}</div>
+      {{end}}
+
+      {{if .Done}}
+      <div class="status-box {{if .Approved}}status-approved{{else}}status-denied{{end}}">
+        {{if .Approved}}
+        <h2>Device Authorized</h2>
+        <p>Access has been granted{{if .ClientName}} to <strong>{{.ClientName}}</strong>{{end}}{{if .Username}} as <strong>{{.Username}}</strong>{{end}}.</p>
+        {{else}}
+        <h2>Authorization Denied</h2>
+        <p>The authorization request{{if .ClientName}} from <strong>{{.ClientName}}</strong>{{end}} was denied.</p>
+        {{end}}
+        <p class="hint">You may close this window and return to your terminal.</p>
+      </div>
+      {{else if .ApprovalTicket}}
+      <div class="code-banner">
+        <span class="code-label">Verification Code</span>
+        <span class="code-value">{{.UserCode}}</span>
+      </div>
+      {{if .ClientName}}
+      <p class="client-info">Client: <strong>{{.ClientName}}</strong></p>
+      {{end}}
+      <p class="client-info">Signed in as: <strong>{{.Username}}</strong></p>
+
+      <form method="POST" action="/oauth2/device/verify" class="form">
+        <input type="hidden" name="user_code" value="{{.UserCode}}">
+        <input type="hidden" name="approval_ticket" value="{{.ApprovalTicket}}">
+        <div class="actions">
+          <button type="submit" name="action" value="approve" class="btn btn-primary">Approve</button>
+          <button type="submit" name="action" value="deny" class="btn btn-danger">Deny</button>
+        </div>
+      </form>
+      {{else}}
+      {{if .UserCode}}
+      <div class="code-banner">
+        <span class="code-label">Verification Code</span>
+        <span class="code-value">{{.UserCode}}</span>
+      </div>
+      {{end}}
+      {{if .ClientName}}
+      <p class="client-info">Client: <strong>{{.ClientName}}</strong></p>
+      {{end}}
+
+      <form method="POST" action="/oauth2/device/verify" class="form">
+        <div class="field">
+          <label for="user_code">Verification Code</label>
+          <input id="user_code" name="user_code" type="text" value="{{.UserCode}}" placeholder="XXXX-XXXX" autocomplete="off" spellcheck="false" required>
+        </div>
+        <div class="field">
+          <label for="username">Username</label>
+          <input id="username" name="username" type="text" value="{{.Username}}" autocomplete="username" required>
+        </div>
+        <div class="field">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <div class="actions">
+          <button type="submit" name="action" value="approve" class="btn btn-primary">Approve</button>
+          <button type="submit" name="action" value="deny" class="btn btn-danger">Deny</button>
+        </div>
+      </form>
+
+      {{if .OIDCEnabled}}
+      <div class="divider"><span>or</span></div>
+      {{if .UserCode}}
+      <a class="btn btn-sso" href="/oauth2/device/oidc/start?user_code={{.UserCode}}">Sign in with SSO</a>
+      {{else}}
+      <form method="GET" action="/oauth2/device/oidc/start" class="form">
+        <div class="field">
+          <label for="sso_user_code">Verification Code for SSO</label>
+          <input id="sso_user_code" name="user_code" type="text" placeholder="XXXX-XXXX" autocomplete="off" spellcheck="false" required>
+        </div>
+        <button type="submit" class="btn btn-sso">Sign in with SSO</button>
+      </form>
+      {{end}}
+      {{end}}
+      {{end}}
+    </section>
+  </main>
+</body>
+</html>

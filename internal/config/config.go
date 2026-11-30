@@ -5,6 +5,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"time"
@@ -89,6 +90,27 @@ type Auth struct {
 	AdminUsername      string `yaml:"admin_username"`
 	AdminToken         string `yaml:"admin_token"`
 	AllowAnonymousRead bool   `yaml:"allow_anonymous_read"`
+	// T013:
+	DeviceFlow DeviceFlowConfig `yaml:"device_flow"`
+	OIDC       OIDCConfig       `yaml:"oidc"`
+}
+
+// T013: DeviceFlowConfig configures the RFC 8628 OAuth2 device authorization flow.
+type DeviceFlowConfig struct {
+	Enabled      bool     `yaml:"enabled"`
+	CodeTTL      Duration `yaml:"code_ttl"`
+	PollInterval Duration `yaml:"poll_interval"`
+	TokenTTL     Duration `yaml:"token_ttl"`
+}
+
+// T013: OIDCConfig configures optional OpenID Connect sign-in on the device verify page.
+type OIDCConfig struct {
+	Issuer          string `yaml:"issuer"`
+	ClientID        string `yaml:"client_id"`
+	ClientSecret    string `yaml:"client_secret"`
+	RedirectURL     string `yaml:"redirect_url"`
+	UsernameClaim   string `yaml:"username_claim"`
+	AutoCreateUsers bool   `yaml:"auto_create_users"`
 }
 
 type Registry struct {
@@ -127,6 +149,16 @@ func Default() Config {
 		Auth: Auth{
 			AdminUsername:      "admin",
 			AllowAnonymousRead: true,
+			// T013:
+			DeviceFlow: DeviceFlowConfig{
+				Enabled:      true,
+				CodeTTL:      Duration(10 * time.Minute),
+				PollInterval: Duration(5 * time.Second),
+				TokenTTL:     Duration(2160 * time.Hour),
+			},
+			OIDC: OIDCConfig{
+				UsernameClaim: "preferred_username",
+			},
 		},
 		Log: Log{
 			Level:  "info",
@@ -203,6 +235,36 @@ func (c Config) Validate() error {
 		(c.Storage.Metadata.Backend == "sqlite" && c.Storage.SQLitePath == "")) {
 		return errors.New("config: storage.data_dir must not be empty")
 	}
+	// T013:
+	if c.Auth.DeviceFlow.CodeTTL <= 0 {
+		return errors.New("config: auth.device_flow.code_ttl must be positive")
+	}
+	if c.Auth.DeviceFlow.PollInterval <= 0 {
+		return errors.New("config: auth.device_flow.poll_interval must be positive")
+	}
+	if c.Auth.DeviceFlow.TokenTTL < 0 {
+		return errors.New("config: auth.device_flow.token_ttl must not be negative")
+	}
+	if c.Auth.OIDC.Issuer != "" {
+		if err := validateOIDCIssuer(c.Auth.OIDC.Issuer); err != nil {
+			return err
+		}
+		if c.Auth.OIDC.ClientID == "" {
+			return errors.New("config: auth.oidc.client_id must not be empty when auth.oidc.issuer is set")
+		}
+		if c.Auth.OIDC.ClientSecret == "" {
+			return errors.New("config: auth.oidc.client_secret must not be empty when auth.oidc.issuer is set")
+		}
+		if c.Auth.OIDC.UsernameClaim == "" {
+			return errors.New("config: auth.oidc.username_claim must not be empty when auth.oidc.issuer is set")
+		}
+		if c.Auth.OIDC.RedirectURL != "" {
+			u, err := url.Parse(c.Auth.OIDC.RedirectURL)
+			if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+				return fmt.Errorf("config: auth.oidc.redirect_url %q must be a valid http(s) URL", c.Auth.OIDC.RedirectURL)
+			}
+		}
+	}
 	switch c.Log.Level {
 	case "debug", "info", "warn", "error":
 	default:
@@ -238,6 +300,12 @@ func applyEnv(cfg *Config) error {
 	envString(&cfg.Storage.Metadata.DSN, "PBSR_STORAGE_METADATA_DSN")
 	envString(&cfg.Auth.AdminUsername, "PBSR_AUTH_ADMIN_USERNAME")
 	envString(&cfg.Auth.AdminToken, "PBSR_ADMIN_TOKEN")
+	// T013:
+	envString(&cfg.Auth.OIDC.Issuer, "PBSR_AUTH_OIDC_ISSUER")
+	envString(&cfg.Auth.OIDC.ClientID, "PBSR_AUTH_OIDC_CLIENT_ID")
+	envString(&cfg.Auth.OIDC.ClientSecret, "PBSR_AUTH_OIDC_CLIENT_SECRET")
+	envString(&cfg.Auth.OIDC.RedirectURL, "PBSR_AUTH_OIDC_REDIRECT_URL")
+	envString(&cfg.Auth.OIDC.UsernameClaim, "PBSR_AUTH_OIDC_USERNAME_CLAIM")
 	envString(&cfg.Log.Level, "PBSR_LOG_LEVEL")
 	envString(&cfg.Log.Format, "PBSR_LOG_FORMAT")
 
@@ -249,6 +317,12 @@ func applyEnv(cfg *Config) error {
 		envDuration(&cfg.Server.ShutdownTimeout, "PBSR_SERVER_SHUTDOWN_TIMEOUT"),
 		// T011:
 		envBool(&cfg.Storage.Blobs.S3.UsePathStyle, "PBSR_STORAGE_BLOBS_S3_USE_PATH_STYLE"),
+		// T013:
+		envBool(&cfg.Auth.DeviceFlow.Enabled, "PBSR_AUTH_DEVICE_FLOW_ENABLED"),
+		envDuration(&cfg.Auth.DeviceFlow.CodeTTL, "PBSR_AUTH_DEVICE_FLOW_CODE_TTL"),
+		envDuration(&cfg.Auth.DeviceFlow.PollInterval, "PBSR_AUTH_DEVICE_FLOW_POLL_INTERVAL"),
+		envDuration(&cfg.Auth.DeviceFlow.TokenTTL, "PBSR_AUTH_DEVICE_FLOW_TOKEN_TTL"),
+		envBool(&cfg.Auth.OIDC.AutoCreateUsers, "PBSR_AUTH_OIDC_AUTO_CREATE_USERS"),
 	} {
 		if override != nil {
 			return override
@@ -300,4 +374,25 @@ func envDuration(dst *Duration, key string) error {
 	}
 	*dst = Duration(parsed)
 	return nil
+}
+
+// T013: validateOIDCIssuer enforces https:// for OIDC issuers, permitting
+// http:// only for loopback hosts (127.0.0.1 and localhost) for tests.
+func validateOIDCIssuer(issuer string) error {
+	u, err := url.Parse(issuer)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("config: auth.oidc.issuer %q must be a valid URL", issuer)
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		host := u.Hostname()
+		if host == "127.0.0.1" || host == "localhost" {
+			return nil
+		}
+		return fmt.Errorf("config: auth.oidc.issuer %q must use https:// (http:// is only allowed for localhost/127.0.0.1)", issuer)
+	default:
+		return fmt.Errorf("config: auth.oidc.issuer %q must use https://", issuer)
+	}
 }
