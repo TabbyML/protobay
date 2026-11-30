@@ -1,0 +1,113 @@
+package auth_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/icycodes/protobuf-registry/internal/auth"
+	"github.com/icycodes/protobuf-registry/internal/storage"
+)
+
+func TestMintAndHashToken(t *testing.T) {
+	plaintext, hash, err := auth.MintToken()
+	if err != nil {
+		t.Fatalf("MintToken error: %v", err)
+	}
+	if !strings.HasPrefix(plaintext, auth.TokenPrefix) {
+		t.Fatalf("plaintext %q missing prefix %q", plaintext, auth.TokenPrefix)
+	}
+	encoded := strings.TrimPrefix(plaintext, auth.TokenPrefix)
+	if len(encoded) != 43 {
+		t.Fatalf("encoded suffix length = %d, want 43", len(encoded))
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		t.Fatalf("invalid base64url suffix: %v", err)
+	}
+	if len(raw) != 32 {
+		t.Fatalf("decoded random length = %d, want 32", len(raw))
+	}
+
+	if len(hash) != sha256.Size {
+		t.Fatalf("hash length = %d, want %d", len(hash), sha256.Size)
+	}
+	want := sha256.Sum256([]byte(plaintext))
+	if !bytes.Equal(hash, want[:]) {
+		t.Fatalf("hash = %x, want sha256 %x", hash, want)
+	}
+	if !bytes.Equal(auth.HashToken(plaintext), want[:]) {
+		t.Fatalf("HashToken mismatch")
+	}
+
+	plaintext2, _, err := auth.MintToken()
+	if err != nil {
+		t.Fatalf("second MintToken error: %v", err)
+	}
+	if plaintext == plaintext2 {
+		t.Fatal("MintToken produced duplicate tokens")
+	}
+}
+
+func TestCreateUserAndCreateTokenStoresOnlyHash(t *testing.T) {
+	ctx := context.Background()
+	store := newMemStore()
+
+	user, err := auth.CreateUser(ctx, store, "alice", false)
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	if user.ID == "" || user.Username != "alice" || user.Admin {
+		t.Fatalf("unexpected user: %+v", user)
+	}
+
+	// Duplicate username (case-insensitive) fails with storage.ErrAlreadyExists.
+	if _, err := auth.CreateUser(ctx, store, "ALICE", false); !errors.Is(err, storage.ErrAlreadyExists) {
+		t.Fatalf("duplicate CreateUser err = %v, want ErrAlreadyExists", err)
+	}
+
+	plaintext, tok, err := auth.CreateToken(ctx, store, "alice", "cli", 24*time.Hour)
+	if err != nil {
+		t.Fatalf("CreateToken: %v", err)
+	}
+	if !strings.HasPrefix(plaintext, auth.TokenPrefix) {
+		t.Fatalf("plaintext %q missing prefix", plaintext)
+	}
+	if tok.ExpireTime == nil {
+		t.Fatal("expected non-nil ExpireTime")
+	}
+
+	// Verify the database never received the plaintext and stored the 32-byte SHA-256 hash.
+	stored, err := store.ListTokensForUser(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("ListTokensForUser: %v", err)
+	}
+	if len(stored) != 1 {
+		t.Fatalf("stored token count = %d, want 1", len(stored))
+	}
+	if len(stored[0].Hash) != 32 {
+		t.Fatalf("stored hash len = %d, want 32", len(stored[0].Hash))
+	}
+	if string(stored[0].Hash) == plaintext {
+		t.Fatal("stored token hash must not equal plaintext")
+	}
+	if !bytes.Equal(stored[0].Hash, auth.HashToken(plaintext)) {
+		t.Fatal("stored token hash does not equal HashToken(plaintext)")
+	}
+	if stored[0].Note != "cli" {
+		t.Fatalf("stored note = %q, want cli", stored[0].Note)
+	}
+
+	// Unknown user and negative expiry return errors.
+	if _, _, err := auth.CreateToken(ctx, store, "nobody", "", 0); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("unknown user err = %v, want ErrNotFound", err)
+	}
+	if _, _, err := auth.CreateToken(ctx, store, "alice", "", -time.Minute); err == nil {
+		t.Fatal("expected error for negative expiry duration")
+	}
+}
