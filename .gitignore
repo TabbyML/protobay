@@ -1,0 +1,8 @@
+.pm/
+.worktrees/
+bin/
+*.db
+*.db-shm
+*.db-wal
+.env
+coverage.out
