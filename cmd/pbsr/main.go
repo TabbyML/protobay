@@ -23,7 +23,9 @@ import (
 	"github.com/icycodes/protobuf-registry/internal/storage"
 	"github.com/icycodes/protobuf-registry/internal/storage/blobfs"
 	"github.com/icycodes/protobuf-registry/internal/storage/blobs3"
+	"github.com/icycodes/protobuf-registry/internal/storage/postgres"
 	"github.com/icycodes/protobuf-registry/internal/storage/sqlite"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // version is the binary version, overridable at build time with
@@ -49,13 +51,34 @@ type cli struct {
 
 func defaultCLI() cli {
 	return cli{
-		openMeta:  openSQLite,
+		openMeta:  openMetadataStore,
 		openBlobs: openBlobStore,
 	}
 }
 
-func openSQLite(ctx context.Context, cfg config.Storage) (storage.MetadataStore, error) {
-	return sqlite.Open(ctx, sqlitePath(cfg))
+// openMetadataStore opens the metadata store selected by storage.metadata.backend.
+func openMetadataStore(ctx context.Context, cfg config.Storage) (storage.MetadataStore, error) {
+	switch cfg.Metadata.Backend {
+	case "", "sqlite":
+		return sqlite.Open(ctx, sqlitePath(cfg))
+	case "postgres":
+		return postgres.Open(ctx, cfg.Metadata.DSN)
+	default:
+		return nil, fmt.Errorf("unknown storage.metadata.backend %q", cfg.Metadata.Backend)
+	}
+}
+
+// metadataStoreLabel describes the configured metadata store for CLI output:
+// "sqlite <path>" or "postgres <host>/<db>". It never includes credentials.
+func metadataStoreLabel(cfg config.Storage) string {
+	if cfg.Metadata.Backend != "postgres" {
+		return "sqlite " + sqlitePath(cfg)
+	}
+	pc, err := pgconn.ParseConfig(cfg.Metadata.DSN)
+	if err != nil {
+		return "postgres (unparsable dsn)"
+	}
+	return "postgres " + pc.Host + "/" + pc.Database
 }
 
 func openBlobStore(cfg config.Storage) (storage.BlobStore, error) {
@@ -131,7 +154,7 @@ func (c cli) runServe(ctx context.Context, args []string, stderr io.Writer) int 
 
 	openMeta := c.openMeta
 	if openMeta == nil {
-		openMeta = openSQLite
+		openMeta = openMetadataStore
 	}
 	meta, err := openMeta(ctx, cfg.Storage)
 	if err != nil {
@@ -181,7 +204,7 @@ func (c cli) runMigrate(ctx context.Context, args []string, stdout, stderr io.Wr
 	}
 	openMeta := c.openMeta
 	if openMeta == nil {
-		openMeta = openSQLite
+		openMeta = openMetadataStore
 	}
 	meta, err := openMeta(ctx, cfg.Storage)
 	if err != nil {
@@ -192,7 +215,7 @@ func (c cli) runMigrate(ctx context.Context, args []string, stdout, stderr io.Wr
 		fmt.Fprintf(stderr, "pbsr: migrate: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "migrated %s\n", sqlitePath(cfg.Storage))
+	fmt.Fprintf(stdout, "migrated %s\n", metadataStoreLabel(cfg.Storage))
 	return 0
 }
 

@@ -151,7 +151,7 @@ func (s *Store) DeleteOwner(ctx context.Context, id string) error {
 // ListOwners pages owners ordered by create_time (ties broken by id), optionally
 // filtered by kind and a case-insensitive name substring.
 func (s *Store) ListOwners(ctx context.Context, q storage.ListOwnersQuery) ([]storage.Owner, string, error) {
-	limit, offset, err := pageBounds(q.Page)
+	limit, offset, err := storage.PageBounds(q.Page)
 	if err != nil {
 		return nil, "", err
 	}
@@ -184,7 +184,7 @@ func (s *Store) ListOwners(ctx context.Context, q storage.ListOwnersQuery) ([]st
 	if err := rows.Err(); err != nil {
 		return nil, "", err
 	}
-	next := nextPageToken(limit, offset, len(out))
+	next := storage.NextPageToken(limit, offset, len(out))
 	if len(out) > limit {
 		out = out[:limit]
 	}

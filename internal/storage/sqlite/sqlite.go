@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql"
 	"embed"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -25,11 +24,6 @@ import (
 
 //go:embed migrations/*.sql
 var migrationFS embed.FS
-
-const (
-	defaultPageSize = 50
-	maxPageSize     = 250
-)
 
 var _ storage.MetadataStore = (*Store)(nil)
 
@@ -263,38 +257,6 @@ func fromNullMicros(v sql.NullInt64) *time.Time {
 // nullString maps "" to NULL (used for optional user references).
 func nullString(s string) sql.NullString {
 	return sql.NullString{String: s, Valid: s != ""}
-}
-
-// pageBounds returns LIMIT and OFFSET for p. Size 0 => 50; sizes above 250 are capped.
-func pageBounds(p storage.Page) (limit, offset int, err error) {
-	limit = p.Size
-	if limit <= 0 {
-		limit = defaultPageSize
-	}
-	if limit > maxPageSize {
-		limit = maxPageSize
-	}
-	if p.Token == "" {
-		return limit, 0, nil
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(p.Token)
-	if err != nil {
-		return 0, 0, fmt.Errorf("sqlite: invalid page token %q", p.Token)
-	}
-	offset, err = strconv.Atoi(string(raw))
-	if err != nil || offset < 0 {
-		return 0, 0, fmt.Errorf("sqlite: invalid page token %q", p.Token)
-	}
-	return limit, offset, nil
-}
-
-// nextPageToken returns the token for the page after offset when more rows exist.
-// Callers query limit+1 rows; got is the number of rows returned.
-func nextPageToken(limit, offset, got int) string {
-	if got <= limit {
-		return ""
-	}
-	return base64.RawURLEncoding.EncodeToString([]byte(strconv.Itoa(offset + limit)))
 }
 
 // orderDir returns the SQL sort direction.

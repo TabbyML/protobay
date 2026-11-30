@@ -354,3 +354,107 @@ func TestValidateBlobsConfig(t *testing.T) {
 		t.Errorf("Validate rejected empty data_dir when blobs=s3 and sqlite_path is set: %v", err)
 	}
 }
+
+// T012:
+func TestDefaultMetadataBackendIsSQLite(t *testing.T) {
+	cfg := Default()
+	if got, want := cfg.Storage.Metadata.Backend, "sqlite"; got != want {
+		t.Errorf("storage.metadata.backend = %q, want %q", got, want)
+	}
+	if cfg.Storage.Metadata.DSN != "" {
+		t.Errorf("storage.metadata.dsn = %q, want empty", cfg.Storage.Metadata.DSN)
+	}
+}
+
+func TestPhase1StorageConfigKeepsSQLiteMetadata(t *testing.T) {
+	path := writeConfig(t, `
+storage:
+  data_dir: "/tmp/pbsr-data"
+  sqlite_path: "/tmp/pbsr-data/custom.db"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Storage.Metadata.Backend != "sqlite" || cfg.Storage.Metadata.DSN != "" {
+		t.Errorf("storage.metadata = %+v, want sqlite with empty dsn", cfg.Storage.Metadata)
+	}
+	if cfg.Storage.DataDir != "/tmp/pbsr-data" || cfg.Storage.SQLitePath != "/tmp/pbsr-data/custom.db" {
+		t.Errorf("storage = %+v", cfg.Storage)
+	}
+}
+
+func TestLoadMetadataPostgresFromYAML(t *testing.T) {
+	path := writeConfig(t, `
+storage:
+  metadata:
+    backend: "postgres"
+    dsn: "postgres://pbsr:secret@db.internal:5432/pbsr?pool_max_conns=8"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got, want := cfg.Storage.Metadata.Backend, "postgres"; got != want {
+		t.Errorf("storage.metadata.backend = %q, want %q", got, want)
+	}
+	if got, want := cfg.Storage.Metadata.DSN, "postgres://pbsr:secret@db.internal:5432/pbsr?pool_max_conns=8"; got != want {
+		t.Errorf("storage.metadata.dsn = %q, want %q", got, want)
+	}
+}
+
+func TestEnvOverridesMetadata(t *testing.T) {
+	path := writeConfig(t, `
+storage:
+  metadata:
+    backend: "sqlite"
+    dsn: "postgres://yaml/db"
+`)
+	t.Setenv("PBSR_STORAGE_METADATA_BACKEND", "postgres")
+	t.Setenv("PBSR_STORAGE_METADATA_DSN", "postgres://env:pw@127.0.0.1:5432/pbsr")
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Storage.Metadata.Backend != "postgres" || cfg.Storage.Metadata.DSN != "postgres://env:pw@127.0.0.1:5432/pbsr" {
+		t.Errorf("storage.metadata = %+v, want env overrides", cfg.Storage.Metadata)
+	}
+}
+
+func TestValidateMetadataConfig(t *testing.T) {
+	noDSN := Default()
+	noDSN.Storage.Metadata.Backend = "postgres"
+	if err := noDSN.Validate(); err == nil {
+		t.Error("Validate accepted backend=postgres without dsn")
+	}
+
+	badBackend := Default()
+	badBackend.Storage.Metadata.Backend = "mysql"
+	if err := badBackend.Validate(); err == nil {
+		t.Error("Validate accepted unknown metadata backend=mysql")
+	}
+
+	emptyBackend := Default()
+	emptyBackend.Storage.Metadata.Backend = ""
+	if err := emptyBackend.Validate(); err == nil {
+		t.Error("Validate accepted empty metadata backend")
+	}
+
+	// data_dir may be empty only when neither blobs (fs) nor metadata (sqlite without path) need it.
+	pgS3NoDataDir := Default()
+	pgS3NoDataDir.Storage.DataDir = ""
+	pgS3NoDataDir.Storage.Blobs.Backend = "s3"
+	pgS3NoDataDir.Storage.Blobs.S3.Bucket = "b"
+	pgS3NoDataDir.Storage.Metadata.Backend = "postgres"
+	pgS3NoDataDir.Storage.Metadata.DSN = "postgres://localhost/pbsr"
+	if err := pgS3NoDataDir.Validate(); err != nil {
+		t.Errorf("Validate rejected empty data_dir with postgres + s3: %v", err)
+	}
+
+	pgFSNoDataDir := pgS3NoDataDir
+	pgFSNoDataDir.Storage.Blobs.Backend = "fs"
+	if err := pgFSNoDataDir.Validate(); err == nil {
+		t.Error("Validate accepted empty data_dir with postgres + fs blobs")
+	}
+}
