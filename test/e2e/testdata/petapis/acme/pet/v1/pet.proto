@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package acme.pet.v1;
+
+import "acme/base/v1/money.proto";
+import "google/protobuf/timestamp.proto";
+
+// Pet is an animal for sale.
+message Pet {
+  string pet_id = 1;
+  string name = 2;
+  acme.base.v1.Money price = 3;
+  google.protobuf.Timestamp create_time = 4;
+}
+
+message GetPetRequest {
+  string pet_id = 1;
+}
+
+message GetPetResponse {
+  Pet pet = 1;
+}
+
+service PetStoreService {
+  rpc GetPet(GetPetRequest) returns (GetPetResponse);
+}
