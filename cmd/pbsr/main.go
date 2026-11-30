@@ -14,6 +14,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/icycodes/protobuf-registry/internal/auth"
+	"github.com/icycodes/protobuf-registry/internal/compiler"
 	"github.com/icycodes/protobuf-registry/internal/config"
 	"github.com/icycodes/protobuf-registry/internal/connectapi"
 	"github.com/icycodes/protobuf-registry/internal/registry"
@@ -207,6 +208,7 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 		PublicHost:         cfg.Server.PublicHost,
 		AllowAnonymousRead: cfg.Auth.AllowAnonymousRead,
 		ValidateOnUpload:   cfg.Registry.ValidateOnUpload,
+		Compiler:           compiler.New(),
 	})
 	connectapi.Register(
 		srv,

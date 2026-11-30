@@ -40,4 +40,8 @@ func Register(mux Mux, deps Dependencies, opts ...connect.HandlerOption) {
 		mux.Handle(modulev1connect.NewUploadServiceHandler(NewUploadHandler(deps.Registry, deps.Logger), opts...))
 		mux.Handle(modulev1connect.NewModuleServiceHandler(NewModuleHandler(deps.Registry, deps.Logger), opts...))
 	}
+	// T007: buf.registry.module.v1.FileDescriptorSetService
+	if deps.Registry != nil {
+		mux.Handle(modulev1connect.NewFileDescriptorSetServiceHandler(NewFileDescriptorSetHandler(deps.Registry, deps.Logger), opts...))
+	}
 }
