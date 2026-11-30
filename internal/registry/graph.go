@@ -26,7 +26,9 @@ type Graph struct {
 func (s *Service) PublicHost() string { return s.opts.PublicHost }
 
 // GetGraph resolves each ref to a commit and returns the graph of those commits
-// and their transitive dependencies. Read access is checked for the referenced resources.
+// and their transitive dependencies. Read access is checked for the referenced
+// resources and for the module of every transitive dependency commit, so a
+// readable module cannot expose commits of a dependency the caller cannot read.
 func (s *Service) GetGraph(ctx context.Context, refs []ResourceRefInput) (Graph, error) {
 	if len(refs) == 0 {
 		return Graph{}, invalidArgumentf("at least one resource ref is required")
@@ -35,6 +37,8 @@ func (s *Service) GetGraph(ctx context.Context, refs []ResourceRefInput) (Graph,
 		g     Graph
 		seen  = make(map[string]struct{})
 		roots []storage.Commit
+		// readableModuleIDs caches modules whose read access was already checked.
+		readableModuleIDs = make(map[string]struct{})
 	)
 	add := func(c storage.Commit) {
 		if _, ok := seen[c.ID]; ok {
@@ -48,6 +52,7 @@ func (s *Service) GetGraph(ctx context.Context, refs []ResourceRefInput) (Graph,
 		if err != nil {
 			return Graph{}, err
 		}
+		readableModuleIDs[c.ModuleID] = struct{}{}
 		roots = append(roots, c)
 		add(c)
 	}
@@ -59,6 +64,16 @@ func (s *Service) GetGraph(ctx context.Context, refs []ResourceRefInput) (Graph,
 			c, err := s.meta.GetCommit(ctx, dep.CommitID)
 			if err != nil {
 				return Graph{}, fmt.Errorf("dep commit %s: %w", dep.CommitID, err)
+			}
+			if _, ok := readableModuleIDs[c.ModuleID]; !ok {
+				m, err := s.meta.GetModuleByID(ctx, c.ModuleID)
+				if err != nil {
+					return Graph{}, fmt.Errorf("module of dep commit %s: %w", c.ID, err)
+				}
+				if err := s.CheckModuleRead(ctx, m); err != nil {
+					return Graph{}, err
+				}
+				readableModuleIDs[c.ModuleID] = struct{}{}
 			}
 			add(c)
 		}

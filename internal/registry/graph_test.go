@@ -102,3 +102,35 @@ func TestGetGraphAuthz(t *testing.T) {
 	_, err = f.svc.GetGraph(anonCtx(), nil)
 	assertErrIs(t, err, ErrInvalidArgument)
 }
+
+// TestGetGraphPrivateDepAuthz covers a public module depending on a private
+// module: the private dep commit must not leak to callers who cannot read it.
+func TestGetGraphPrivateDepAuthz(t *testing.T) {
+	f := newFixture(t)
+	f.createModule(t, f.alice, "alice", "secret", storage.VisibilityPrivate)
+	f.createModule(t, f.alice, "alice", "open", storage.VisibilityPublic)
+	secret := f.upload(t, f.alice, UploadInput{Contents: []UploadContent{content("alice", "secret", protoFile("secret/secret.proto", "secret"))}})[0]
+	open := f.upload(t, f.alice, UploadInput{
+		Contents:     []UploadContent{content("alice", "open", protoFile("open/open.proto", "open", "secret/secret.proto"))},
+		DepCommitIDs: []string{secret.ID},
+	})[0]
+
+	for _, ref := range []ResourceRefInput{{Owner: "alice", Module: "open"}, {ID: open.ID}} {
+		_, err := f.svc.GetGraph(anonCtx(), []ResourceRefInput{ref})
+		assertErrIs(t, err, ErrUnauthenticated)
+		_, err = f.svc.GetGraph(ctxFor(f.bob), []ResourceRefInput{ref})
+		assertErrIs(t, err, ErrPermissionDenied)
+		for _, u := range []storage.User{f.alice, f.admin} {
+			g, err := f.svc.GetGraph(ctxFor(u), []ResourceRefInput{ref})
+			if err != nil {
+				t.Fatalf("%s: %v", u.Username, err)
+			}
+			if ids := graphIDs(g); !slices.Equal(ids, []string{open.ID, secret.ID}) {
+				t.Fatalf("%s: commits = %v", u.Username, ids)
+			}
+			if want := []GraphEdge{{FromCommitID: open.ID, ToCommitID: secret.ID}}; !slices.Equal(g.Edges, want) {
+				t.Fatalf("%s: edges = %+v, want %+v", u.Username, g.Edges, want)
+			}
+		}
+	}
+}

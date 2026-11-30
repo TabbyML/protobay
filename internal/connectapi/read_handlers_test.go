@@ -212,6 +212,52 @@ func TestGraphServiceGetGraph(t *testing.T) {
 	wantCode(t, err, connect.CodeInvalidArgument)
 }
 
+// TestGraphServiceGetGraphPrivateDep covers a public module depending on a
+// private module: the private dep commit must not leak via GetGraph.
+func TestGraphServiceGetGraphPrivateDep(t *testing.T) {
+	ctx := context.Background()
+	f := newReadFixture(t)
+	modules := modulev1connect.NewModuleServiceClient(f.client, f.url)
+	uploads := modulev1connect.NewUploadServiceClient(f.client, f.url)
+	graphs := modulev1connect.NewGraphServiceClient(f.client, f.url)
+	if _, err := modules.CreateModules(ctx, withToken(&modulev1.CreateModulesRequest{Values: []*modulev1.CreateModulesRequest_Value{{
+		OwnerRef: ownerNameRef("alice"), Name: "open", Visibility: modulev1.ModuleVisibility_MODULE_VISIBILITY_PUBLIC,
+	}}}, f.alice)); err != nil {
+		t.Fatalf("CreateModules: %v", err)
+	}
+	up, err := uploads.Upload(ctx, withToken(&modulev1.UploadRequest{
+		Contents: []*modulev1.UploadRequest_Content{{ModuleRef: moduleNameRef("alice", "open"), Files: []*modulev1.File{
+			{Path: "open/open.proto", Content: []byte("syntax = \"proto3\";\nimport \"s/s.proto\";\n")},
+		}}},
+		DepCommitIds: []string{f.secret.GetId()},
+	}, f.alice))
+	if err != nil {
+		t.Fatalf("Upload: %v", err)
+	}
+	open := up.Msg.GetCommits()[0]
+	req := func(token string) *connect.Request[modulev1.GetGraphRequest] {
+		return withToken(&modulev1.GetGraphRequest{ResourceRefs: []*modulev1.ResourceRef{resourceNameRef("alice", "open", "", false)}}, token)
+	}
+
+	_, err = graphs.GetGraph(ctx, req(""))
+	wantCode(t, err, connect.CodeUnauthenticated)
+	_, err = graphs.GetGraph(ctx, req(f.bob))
+	wantCode(t, err, connect.CodePermissionDenied)
+	for _, token := range []string{f.alice, f.admin} {
+		resp, err := graphs.GetGraph(ctx, req(token))
+		if err != nil {
+			t.Fatalf("GetGraph: %v", err)
+		}
+		g := resp.Msg.GetGraph()
+		if len(g.GetCommits()) != 2 || g.GetCommits()[0].GetId() != open.GetId() || g.GetCommits()[1].GetId() != f.secret.GetId() {
+			t.Fatalf("graph commits = %v", g.GetCommits())
+		}
+		if len(g.GetEdges()) != 1 || g.GetEdges()[0].GetFromNode().GetCommitId() != open.GetId() || g.GetEdges()[0].GetToNode().GetCommitId() != f.secret.GetId() {
+			t.Fatalf("graph edges = %v", g.GetEdges())
+		}
+	}
+}
+
 func TestDownloadServiceDownload(t *testing.T) {
 	ctx := context.Background()
 	f := newReadFixture(t)
