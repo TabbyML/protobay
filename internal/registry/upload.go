@@ -305,7 +305,12 @@ func (pl *uploadPlanner) detectDirectDeps() error {
 		d := pl.depByModule[moduleID]
 		return d.name.Owner + "/" + d.name.Module
 	}
+	// Only .proto files form the import namespace; every module may carry its
+	// own LICENSE and README.md, so those paths never conflict.
 	addPath := func(path, moduleID string) error {
+		if !strings.HasSuffix(path, ".proto") {
+			return nil
+		}
 		if other, ok := pathOwner[path]; ok && other != moduleID {
 			return invalidArgumentf("file %q is provided by both %s and %s", path, moduleLabel(other), moduleLabel(moduleID))
 		}

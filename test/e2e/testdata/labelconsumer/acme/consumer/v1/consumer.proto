@@ -1,0 +1,9 @@
+syntax = "proto3";
+
+package acme.consumer.v1;
+
+import "acme/base/v1/money.proto";
+
+message Invoice {
+  acme.base.v1.Money total = 1;
+}

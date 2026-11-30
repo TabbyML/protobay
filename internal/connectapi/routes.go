@@ -60,4 +60,8 @@ func Register(mux Mux, deps Dependencies, opts ...connect.HandlerOption) {
 	if deps.Registry != nil {
 		mux.Handle(modulev1connect.NewFileDescriptorSetServiceHandler(NewFileDescriptorSetHandler(deps.Registry, deps.Logger), opts...))
 	}
+	// T008: buf.registry.owner.v1.UserService (GetCurrentUser, used by `buf registry whoami`)
+	if deps.Meta != nil {
+		mux.Handle(ownerv1connect.NewUserServiceHandler(NewUserHandler(deps.Meta, deps.Logger), opts...))
+	}
 }

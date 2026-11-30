@@ -1,0 +1,7 @@
+syntax = "proto3";
+
+package acme.wstypes.v1;
+
+message Widget {
+  string widget_id = 1;
+}

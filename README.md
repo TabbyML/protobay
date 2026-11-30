@@ -223,6 +223,19 @@ All persistent state lives under `storage.data_dir`:
 To back up, either stop the server and copy the whole data directory, or take a consistent
 database snapshot with `sqlite3 pbsr.db ".backup backup.db"` and copy `blobs/` separately.
 
+## Development
+
+```sh
+make test          # unit tests (go test ./...)
+make vet
+make install-buf   # installs the pinned buf CLI (v1.75.0)
+make e2e           # go test -tags e2e -v ./test/e2e/...
+```
+
+The e2e suite builds `pbsr`, starts it with TLS on a random `localhost:<port>` using a
+throwaway CA, and drives the real `buf` CLI (`$BUF_BIN`, else `buf` on `PATH`) with an
+isolated `HOME`, netrc, and cache. It skips when `buf` is not installed.
+
 ## Architecture
 
 ```

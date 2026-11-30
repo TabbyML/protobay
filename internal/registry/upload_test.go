@@ -349,6 +349,35 @@ func TestUploadDepConflicts(t *testing.T) {
 	}
 }
 
+// buf pushes a module whose LICENSE/README.md share paths with its deps' and
+// with other contents in a workspace push; only .proto paths may conflict.
+func TestUploadDocAndLicensePathsDoNotConflict(t *testing.T) {
+	f := newFixture(t)
+	f.createModule(t, f.alice, "alice", "base", storage.VisibilityPublic)
+	f.createModule(t, f.alice, "alice", "app", storage.VisibilityPublic)
+	f.createModule(t, f.alice, "alice", "tool", storage.VisibilityPublic)
+	base := f.upload(t, f.alice, UploadInput{Contents: []UploadContent{content("alice", "base",
+		file("base/b.proto", "syntax = \"proto3\";\npackage base;\nmessage B {}\n"), licenseFile, readmeFile)}})[0]
+
+	commits, err := f.svc.Upload(ctxFor(f.alice), UploadInput{
+		Contents: []UploadContent{
+			content("alice", "app",
+				file("app/a.proto", "syntax = \"proto3\";\npackage app;\nimport \"base/b.proto\";\nmessage A { base.B b = 1; }\n"),
+				licenseFile, file("README.md", "# app\n")),
+			content("alice", "tool",
+				file("tool/t.proto", "syntax = \"proto3\";\npackage tool;\n"),
+				licenseFile, file("README.md", "# tool\n")),
+		},
+		DepCommitIDs: []string{base.ID},
+	})
+	if err != nil {
+		t.Fatalf("Upload with shared LICENSE/README.md paths: %v", err)
+	}
+	if len(commits) != 2 {
+		t.Fatalf("got %d commits, want 2", len(commits))
+	}
+}
+
 func TestUploadWellKnownImportAccepted(t *testing.T) {
 	f := newFixture(t)
 	f.createModule(t, f.alice, "alice", "weather", storage.VisibilityPublic)
