@@ -1,0 +1,26 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{if eq .PageTitle .Site}}{{.Site}}{{else}}{{.PageTitle}} · {{.Site}}{{end}}</title>
+<link rel="stylesheet" href="{{asset "app.css"}}">
+<script src="{{asset "app.js"}}" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="container topbar-inner">
+    <a class="brand" href="/">{{.Site}}</a>
+    <span class="host">{{host}}</span>
+  </div>
+</header>
+<main class="container">
+{{template "content" .Data}}
+</main>
+<footer class="container footer">
+  Served by <a href="/">{{.Site}}</a> · read-only public view · use the <code>buf</code> CLI with an access token for private modules
+</footer>
+</body>
+</html>
+{{end}}

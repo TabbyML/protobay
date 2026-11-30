@@ -1,0 +1,40 @@
+{{define "content"}}
+{{template "module_header" .Header}}
+<div class="grid">
+  <section>
+    {{if .Commit}}
+    <p class="meta">
+      Label <a href="/{{seg .Header.Owner}}/{{seg .Header.Name}}/labels/{{seg .Header.DefaultLabel}}"><code>{{.Header.DefaultLabel}}</code></a>
+      → commit <a href="/{{seg .Header.Owner}}/{{seg .Header.Name}}/files/{{.Commit.ID}}"><code>{{shortID .Commit.ID}}</code></a>
+      · <span class="digest" title="{{b5 .Commit.B5Digest}}">{{shortB5 .Commit.B5Digest}}</span>
+      · {{fmtTime .Commit.CreateTime}}
+      {{range .Labels}}<span class="badge">{{.}}</span>{{end}}
+    </p>
+    {{if .Doc}}
+    <h2>{{.DocName}}</h2>
+    <pre class="doc" id="module-doc">{{.Doc}}</pre>
+    {{end}}
+    <h2>Files <span class="muted">({{.FileCount}})</span></h2>
+    {{template "tree" .Tree}}
+    {{if .License}}
+    <h2>LICENSE</h2>
+    <pre class="doc" id="module-license">{{.License}}</pre>
+    {{end}}
+    {{else}}
+    <p class="empty">This module has no commits on its default label <code>{{.Header.DefaultLabel}}</code> yet. Push one with <code>buf push</code>.</p>
+    {{end}}
+  </section>
+  <aside>
+    <h2>Use this module</h2>
+    <h3>Depend on it (<code>buf.yaml</code>)</h3>
+    {{template "copyblock" .BufYAMLDep}}
+    <p class="muted">Then run <code>buf dep update</code>.</p>
+    <h3>Export the sources</h3>
+    {{template "copyblock" .ExportCmd}}
+    <h3>Push to it</h3>
+    {{template "copyblock" .PushYAML}}
+    {{template "copyblock" "buf push"}}
+    <p class="muted">Pushing requires <code>buf registry login {{host}}</code>.</p>
+  </aside>
+</div>
+{{end}}

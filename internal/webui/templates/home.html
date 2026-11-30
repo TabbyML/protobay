@@ -1,0 +1,26 @@
+{{define "content"}}
+<section class="hero">
+  <h1>Protobuf module registry</h1>
+  <p class="muted">Browse public modules, generated API docs and dependency graphs.</p>
+</section>
+<div class="grid">
+  <section>
+    <h2>Recent modules</h2>
+    {{template "module_list" .Modules}}
+  </section>
+  <aside>
+    <h2>Organizations</h2>
+    {{if .Organizations}}
+    <ul class="plain" id="org-list">
+      {{range .Organizations}}<li><a href="/{{seg .Name}}">{{.Name}}</a>{{if .Description}} <span class="muted">— {{.Description}}</span>{{end}}</li>{{end}}
+    </ul>
+    {{else}}<p class="muted">No organizations.</p>{{end}}
+    <h2>Users</h2>
+    {{if .Users}}
+    <ul class="plain" id="user-list">
+      {{range .Users}}<li><a href="/{{seg .Name}}">{{.Name}}</a></li>{{end}}
+    </ul>
+    {{else}}<p class="muted">No users.</p>{{end}}
+  </aside>
+</div>
+{{end}}

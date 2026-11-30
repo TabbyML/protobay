@@ -1,0 +1,23 @@
+{{define "content"}}
+{{template "module_header" .Header}}
+<h2>Labels</h2>
+{{if .Labels}}
+<table class="table" id="label-list">
+  <thead><tr><th>Label</th><th>Commit</th><th>Updated</th><th></th></tr></thead>
+  <tbody>
+  {{range .Labels}}
+  <tr>
+    <td><a href="/{{seg $.Header.Owner}}/{{seg $.Header.Name}}/labels/{{seg .Name}}">{{.Name}}</a>
+      {{if .Default}}<span class="badge">default</span>{{end}}
+      {{if .Archived}}<span class="badge warn">archived</span>{{end}}</td>
+    <td><a href="/{{seg $.Header.Owner}}/{{seg $.Header.Name}}/files/{{.CommitID}}"><code>{{shortID .CommitID}}</code></a></td>
+    <td>{{.Updated}}</td>
+    <td><a href="/{{seg $.Header.Owner}}/{{seg $.Header.Name}}/docs/{{seg .Name}}">docs</a></td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+<p class="empty">No labels.</p>
+{{end}}
+{{end}}
