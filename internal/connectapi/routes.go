@@ -6,6 +6,7 @@ import (
 
 	"buf.build/gen/go/bufbuild/buf/connectrpc/go/buf/alpha/registry/v1alpha1/registryv1alpha1connect"
 	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/module/v1/modulev1connect"
+	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/module/v1beta1/modulev1beta1connect"
 	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/owner/v1/ownerv1connect"
 	"connectrpc.com/connect"
 	"github.com/icycodes/protobuf-registry/internal/registry"
@@ -39,6 +40,21 @@ func Register(mux Mux, deps Dependencies, opts ...connect.HandlerOption) {
 		mux.Handle(ownerv1connect.NewOwnerServiceHandler(NewOwnerHandler(deps.Registry, deps.Logger), opts...))
 		mux.Handle(modulev1connect.NewUploadServiceHandler(NewUploadHandler(deps.Registry, deps.Logger), opts...))
 		mux.Handle(modulev1connect.NewModuleServiceHandler(NewModuleHandler(deps.Registry, deps.Logger), opts...))
+	}
+	// T006: buf.registry.module.v1.{Commit,Label,Graph,Download,Resource}Service and
+	// buf.registry.module.v1beta1.{Commit,Label,Graph,Download,Resource,Module}Service
+	if deps.Registry != nil {
+		mux.Handle(modulev1connect.NewCommitServiceHandler(NewCommitHandler(deps.Registry, deps.Logger), opts...))
+		mux.Handle(modulev1connect.NewLabelServiceHandler(NewLabelHandler(deps.Registry, deps.Logger), opts...))
+		mux.Handle(modulev1connect.NewGraphServiceHandler(NewGraphHandler(deps.Registry, deps.Logger), opts...))
+		mux.Handle(modulev1connect.NewDownloadServiceHandler(NewDownloadHandler(deps.Registry, deps.Logger), opts...))
+		mux.Handle(modulev1connect.NewResourceServiceHandler(NewResourceHandler(deps.Registry, deps.Logger), opts...))
+		mux.Handle(modulev1beta1connect.NewCommitServiceHandler(NewV1Beta1CommitHandler(deps.Registry, deps.Logger), opts...))
+		mux.Handle(modulev1beta1connect.NewLabelServiceHandler(NewV1Beta1LabelHandler(deps.Registry, deps.Logger), opts...))
+		mux.Handle(modulev1beta1connect.NewGraphServiceHandler(NewV1Beta1GraphHandler(deps.Registry, deps.Logger), opts...))
+		mux.Handle(modulev1beta1connect.NewDownloadServiceHandler(NewV1Beta1DownloadHandler(deps.Registry, deps.Logger), opts...))
+		mux.Handle(modulev1beta1connect.NewResourceServiceHandler(NewV1Beta1ResourceHandler(deps.Registry, deps.Logger), opts...))
+		mux.Handle(modulev1beta1connect.NewModuleServiceHandler(NewV1Beta1ModuleHandler(deps.Registry, deps.Logger), opts...))
 	}
 	// T007: buf.registry.module.v1.FileDescriptorSetService
 	if deps.Registry != nil {
