@@ -297,7 +297,7 @@ func (s *Service) CreateOrUpdateLabels(ctx context.Context, inputs []CreateOrUpd
 			if err != nil {
 				return err
 			}
-			if err := s.CheckModuleWrite(ctx, m); err != nil {
+			if err := checkModuleWrite(ctx, tx, m); err != nil {
 				return fmt.Errorf("label %s: %w", in.Label, err)
 			}
 			name := in.Label.Label
@@ -353,7 +353,7 @@ func (s *Service) setLabelsArchived(ctx context.Context, refs []ModuleLabelRefIn
 			if err != nil {
 				return err
 			}
-			if err := s.CheckModuleWrite(ctx, m); err != nil {
+			if err := checkModuleWrite(ctx, tx, m); err != nil {
 				return fmt.Errorf("label %s: %w", ref, err)
 			}
 			if l.ID == "" {

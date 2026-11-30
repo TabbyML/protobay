@@ -30,6 +30,7 @@ type registryServer struct {
 	alice  string // bearer tokens
 	bob    string
 	admin  string
+	meta   *sqlite.Store
 }
 
 func newRegistryServer(t *testing.T) *registryServer {
@@ -69,7 +70,7 @@ func newRegistryServer(t *testing.T) *registryServer {
 	Register(mux, Dependencies{Meta: meta, Registry: reg, Logger: logger}, connect.WithInterceptors(interceptor))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &registryServer{url: srv.URL, client: srv.Client(), alice: aliceToken, bob: bobToken, admin: testAdminToken}
+	return &registryServer{url: srv.URL, client: srv.Client(), alice: aliceToken, bob: bobToken, admin: testAdminToken, meta: meta}
 }
 
 func withToken[T any](msg *T, token string) *connect.Request[T] {

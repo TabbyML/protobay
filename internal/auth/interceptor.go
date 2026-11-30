@@ -192,7 +192,7 @@ func (i *interceptor) authenticateHeader(ctx context.Context, header http.Header
 		return Principal{}, connect.NewError(connect.CodeUnauthenticated, errors.New("multiple authorization headers"))
 	}
 
-	rawToken, ok := parseBearerHeader(vals[0])
+	rawToken, ok := ParseBearerHeader(vals[0])
 	if !ok {
 		return Principal{}, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid authorization header"))
 	}
@@ -208,9 +208,9 @@ func (i *interceptor) authenticateHeader(ctx context.Context, header http.Header
 	return p, nil
 }
 
-// parseBearerHeader extracts the token from an "Authorization: Bearer <token>"
+// ParseBearerHeader extracts the token from an "Authorization: Bearer <token>"
 // value. It rejects non-Bearer schemes, empty tokens, and embedded whitespace.
-func parseBearerHeader(v string) (string, bool) {
+func ParseBearerHeader(v string) (string, bool) {
 	scheme, token, ok := strings.Cut(v, " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
 		return "", false

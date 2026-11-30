@@ -17,6 +17,7 @@ import (
 	"github.com/icycodes/protobuf-registry/internal/compiler"
 	"github.com/icycodes/protobuf-registry/internal/config"
 	"github.com/icycodes/protobuf-registry/internal/connectapi"
+	"github.com/icycodes/protobuf-registry/internal/httpapi"
 	"github.com/icycodes/protobuf-registry/internal/registry"
 	"github.com/icycodes/protobuf-registry/internal/server"
 	"github.com/icycodes/protobuf-registry/internal/storage"
@@ -35,6 +36,7 @@ Commands:
   migrate  apply database migrations
   user     manage users (user create <name> [--admin])
   token    manage access tokens (token create --user <name> [--note s] [--expires 720h])
+  org      manage organizations (org create <name>, org member add|remove|list)
   version  print the version
 `
 
@@ -84,6 +86,8 @@ func (c cli) run(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		return c.runUser(ctx, args[1:], stdout, stderr)
 	case "token":
 		return c.runToken(ctx, args[1:], stdout, stderr)
+	case "org":
+		return c.runOrg(ctx, args[1:], stdout, stderr)
 	case "version":
 		fmt.Fprintln(stdout, version)
 		return 0
@@ -191,7 +195,7 @@ func blobRoot(cfg config.Storage) string {
 
 // wireServices bootstraps the admin user when auth.admin_token is set,
 // constructs the registry service, and registers ConnectRPC services with the
-// auth interceptor and request size limit.
+// auth interceptor and request size limit plus the /api/v1/ JSON API.
 func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, meta storage.MetadataStore, blobs storage.BlobStore, logger *slog.Logger) error {
 	if cfg.Auth.AdminToken != "" {
 		if _, err := auth.EnsureAdmin(ctx, meta, cfg.Auth.AdminUsername); err != nil {
@@ -199,7 +203,7 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 		}
 	}
 
-	authInterceptor := auth.NewInterceptor(meta, auth.Config{
+	authn := auth.NewAuthenticator(meta, auth.Config{
 		AdminToken:    cfg.Auth.AdminToken,
 		AdminUsername: cfg.Auth.AdminUsername,
 		Logger:        logger,
@@ -213,9 +217,10 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 	connectapi.Register(
 		srv,
 		connectapi.Dependencies{Meta: meta, Registry: reg, Logger: logger},
-		connect.WithInterceptors(authInterceptor),
+		connect.WithInterceptors(authn.Interceptor()),
 		connect.WithReadMaxBytes(int(cfg.Server.MaxRequestBytes)),
 	)
+	srv.Handle(httpapi.Prefix, httpapi.New(reg, authn, logger))
 	return nil
 }
 

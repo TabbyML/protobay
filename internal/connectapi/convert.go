@@ -105,24 +105,35 @@ func commitToProto(c storage.Commit) *modulev1.Commit {
 	}
 }
 
+// organizationToProto renders an organization owner (url is never stored).
+func organizationToProto(o storage.Owner) *ownerv1.Organization {
+	return &ownerv1.Organization{
+		Id:                 o.ID,
+		CreateTime:         timeToProto(o.CreateTime),
+		UpdateTime:         timeToProto(o.UpdateTime),
+		Name:               o.Name,
+		Description:        o.Description,
+		VerificationStatus: ownerv1.OrganizationVerificationStatus_ORGANIZATION_VERIFICATION_STATUS_UNVERIFIED,
+		Visibility:         ownerv1.OrganizationVisibility_ORGANIZATION_VISIBILITY_PUBLIC,
+	}
+}
+
+func organizationsToProto(orgs []storage.Owner) []*ownerv1.Organization {
+	out := make([]*ownerv1.Organization, len(orgs))
+	for i, o := range orgs {
+		out[i] = organizationToProto(o)
+	}
+	return out
+}
+
 func ownerToProto(o storage.Owner) *ownerv1.Owner {
-	createTime := timeToProto(o.CreateTime)
-	updateTime := timeToProto(o.UpdateTime)
 	if o.Kind == storage.OwnerKindOrganization {
-		return &ownerv1.Owner{Value: &ownerv1.Owner_Organization{Organization: &ownerv1.Organization{
-			Id:                 o.ID,
-			CreateTime:         createTime,
-			UpdateTime:         updateTime,
-			Name:               o.Name,
-			Description:        o.Description,
-			VerificationStatus: ownerv1.OrganizationVerificationStatus_ORGANIZATION_VERIFICATION_STATUS_UNVERIFIED,
-			Visibility:         ownerv1.OrganizationVisibility_ORGANIZATION_VISIBILITY_PUBLIC,
-		}}}
+		return &ownerv1.Owner{Value: &ownerv1.Owner_Organization{Organization: organizationToProto(o)}}
 	}
 	return &ownerv1.Owner{Value: &ownerv1.Owner_User{User: &ownerv1.User{
 		Id:                 o.ID,
-		CreateTime:         createTime,
-		UpdateTime:         updateTime,
+		CreateTime:         timeToProto(o.CreateTime),
+		UpdateTime:         timeToProto(o.UpdateTime),
 		Name:               o.Name,
 		Type:               ownerv1.UserType_USER_TYPE_STANDARD,
 		State:              ownerv1.UserState_USER_STATE_ACTIVE,

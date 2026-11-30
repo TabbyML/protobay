@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/module/v1/modulev1connect"
@@ -80,6 +81,43 @@ func TestServeMountsRegistryServices(t *testing.T) {
 	}}))
 	if err != nil || ownersResp.Msg.GetOwners()[0].GetOrganization().GetName() != "acme" {
 		t.Fatalf("GetOwners: %v, %v", ownersResp, err)
+	}
+
+	// T010: OrganizationService and the /api/v1/ membership JSON API are mounted.
+	orgs := ownerv1connect.NewOrganizationServiceClient(httpClient, baseURL)
+	orgsResp, err := orgs.GetOrganizations(ctx, connect.NewRequest(&ownerv1.GetOrganizationsRequest{OrganizationRefs: []*ownerv1.OrganizationRef{
+		{Value: &ownerv1.OrganizationRef_Name{Name: "acme"}},
+	}}))
+	if err != nil || orgsResp.Msg.GetOrganizations()[0].GetName() != "acme" {
+		t.Fatalf("GetOrganizations: %v, %v", orgsResp, err)
+	}
+	putReq, _ := http.NewRequestWithContext(ctx, http.MethodPut, baseURL+"/api/v1/orgs/acme/members/admin", strings.NewReader(`{"role":"owner"}`))
+	putResp, err := httpClient.Do(putReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = putResp.Body.Close()
+	if putResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("anonymous PUT member status = %d, want 401", putResp.StatusCode)
+	}
+	putReq, _ = http.NewRequestWithContext(ctx, http.MethodPut, baseURL+"/api/v1/orgs/acme/members/admin", strings.NewReader(`{"role":"owner"}`))
+	putReq.Header.Set("Authorization", "Bearer "+adminSecret)
+	putResp, err = httpClient.Do(putReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = putResp.Body.Close()
+	if putResp.StatusCode != http.StatusOK {
+		t.Fatalf("admin PUT member status = %d, want 200", putResp.StatusCode)
+	}
+	listResp, err := httpClient.Get(baseURL + "/api/v1/orgs/acme/members")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listBody, _ := io.ReadAll(listResp.Body)
+	_ = listResp.Body.Close()
+	if listResp.StatusCode != http.StatusOK || !strings.Contains(string(listBody), `"username":"admin"`) {
+		t.Fatalf("GET members = %d %s", listResp.StatusCode, listBody)
 	}
 
 	httpClient.CloseIdleConnections()
