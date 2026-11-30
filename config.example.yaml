@@ -35,12 +35,62 @@ server:
   max_request_bytes: 67108864
 
 storage:
-  # Directory holding blobs/ and the SQLite database. (env PBSR_STORAGE_DATA_DIR)
+  # Directory holding blobs/ (blobs.backend "fs") and the SQLite database
+  # (metadata.backend "sqlite"). Only required when one of those is in use.
+  # (env PBSR_STORAGE_DATA_DIR)
   data_dir: "./data"
 
   # SQLite database path. Empty means <data_dir>/pbsr.db.
   # (env PBSR_STORAGE_SQLITE_PATH)
   sqlite_path: ""
+
+  # Metadata store (users, tokens, organizations, modules, commits, labels).
+  metadata:
+    # One of sqlite, postgres. (env PBSR_STORAGE_METADATA_BACKEND)
+    backend: "sqlite"
+
+    # PostgreSQL DSN or URL; required when backend is "postgres". Pool knobs
+    # are pgx DSN parameters, e.g.
+    #   postgres://pbsr:secret@db:5432/pbsr?sslmode=require&pool_max_conns=10
+    # Migrations run automatically on open. Prefer the env var so the password
+    # does not live in a file. (env PBSR_STORAGE_METADATA_DSN)
+    dsn: ""
+
+  # Content-addressed blob store for module files.
+  blobs:
+    # One of fs (<data_dir>/blobs), s3 (AWS S3, Cloudflare R2, MinIO, ...).
+    # (env PBSR_STORAGE_BLOBS_BACKEND)
+    backend: "fs"
+
+    # Used when backend is "s3". Objects are stored as
+    # <prefix>shake256/<xx>/<digest>.
+    s3:
+      # Bucket name; required for s3. (env PBSR_STORAGE_BLOBS_S3_BUCKET)
+      bucket: ""
+
+      # Region. Use "auto" for Cloudflare R2. (env PBSR_STORAGE_BLOBS_S3_REGION)
+      region: "us-east-1"
+
+      # Custom endpoint for S3-compatible services; empty means AWS.
+      # e.g. http://127.0.0.1:9000 (MinIO),
+      #      https://<account>.r2.cloudflarestorage.com (R2)
+      # (env PBSR_STORAGE_BLOBS_S3_ENDPOINT)
+      endpoint: ""
+
+      # Path-style addressing (http://host/bucket/key). Required for MinIO.
+      # (env PBSR_STORAGE_BLOBS_S3_USE_PATH_STYLE)
+      use_path_style: false
+
+      # Optional key prefix; normalized to end with "/".
+      # (env PBSR_STORAGE_BLOBS_S3_PREFIX)
+      prefix: ""
+
+      # Static credentials. Set both or neither; when both are empty the AWS
+      # default credential chain (env, shared config, instance role) is used.
+      # Prefer the env vars for secrets.
+      # (env PBSR_STORAGE_BLOBS_S3_ACCESS_KEY_ID, PBSR_STORAGE_BLOBS_S3_SECRET_ACCESS_KEY)
+      access_key_id: ""
+      secret_access_key: ""
 
 auth:
   # Username of the bootstrap admin. When admin_token is set, the server ensures
@@ -53,12 +103,64 @@ auth:
   # live in a file. (env PBSR_ADMIN_TOKEN)
   admin_token: ""
 
-  # Allow unauthenticated reads of public modules. (env PBSR_AUTH_ALLOW_ANONYMOUS_READ)
+  # Allow unauthenticated reads of public modules. Also required for the Web
+  # UI, which only shows public content. (env PBSR_AUTH_ALLOW_ANONYMOUS_READ)
   allow_anonymous_read: true
+
+  # OAuth2 device authorization flow (RFC 8628) used by
+  # `buf registry login <host>`. Users approve the login on
+  # https://<public_host>/oauth2/device/verify with a password set by
+  # `pbsr user set-password` or via OIDC below.
+  device_flow:
+    # Mount /oauth2/device/*. (env PBSR_AUTH_DEVICE_FLOW_ENABLED)
+    enabled: true
+
+    # Lifetime of a device/user code pair. (env PBSR_AUTH_DEVICE_FLOW_CODE_TTL)
+    code_ttl: 10m
+
+    # Minimum interval between token polls advertised to clients.
+    # (env PBSR_AUTH_DEVICE_FLOW_POLL_INTERVAL)
+    poll_interval: 5s
+
+    # Lifetime of tokens issued by device login; 0s means they never expire.
+    # (env PBSR_AUTH_DEVICE_FLOW_TOKEN_TTL)
+    token_ttl: 2160h
+
+  # Optional OpenID Connect sign-in on the device verify page. Empty issuer
+  # disables it. The issuer must be https:// (http:// only for localhost).
+  oidc:
+    # Issuer URL; discovery is read from <issuer>/.well-known/openid-configuration.
+    # (env PBSR_AUTH_OIDC_ISSUER)
+    issuer: ""
+
+    # OAuth2 client credentials; required when issuer is set.
+    # (env PBSR_AUTH_OIDC_CLIENT_ID, PBSR_AUTH_OIDC_CLIENT_SECRET)
+    client_id: ""
+    client_secret: ""
+
+    # Callback URL registered with the provider. Empty means
+    # https://<public_host>/oauth2/device/oidc/callback.
+    # (env PBSR_AUTH_OIDC_REDIRECT_URL)
+    redirect_url: ""
+
+    # Userinfo claim mapped to a pbsr username. (env PBSR_AUTH_OIDC_USERNAME_CLAIM)
+    username_claim: "preferred_username"
+
+    # Create a pbsr user on first OIDC sign-in when none matches the claim.
+    # (env PBSR_AUTH_OIDC_AUTO_CREATE_USERS)
+    auto_create_users: false
 
 registry:
   # Compile uploaded modules and reject invalid ones. (env PBSR_REGISTRY_VALIDATE_ON_UPLOAD)
   validate_on_upload: false
+
+webui:
+  # Serve the read-only Web UI and API doc browser at "/". It shows public
+  # modules only. (env PBSR_WEBUI_ENABLED)
+  enabled: true
+
+  # Site title shown in the header and page titles. (env PBSR_WEBUI_TITLE)
+  title: "pbsr"
 
 log:
   # One of debug, info, warn, error. (env PBSR_LOG_LEVEL)

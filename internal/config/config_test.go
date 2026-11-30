@@ -1,10 +1,15 @@
 package config
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 func writeConfig(t *testing.T, contents string) string {
@@ -682,4 +687,75 @@ webui:
 	if _, err := Load(""); err == nil {
 		t.Fatal("Load accepted invalid PBSR_WEBUI_ENABLED")
 	}
+}
+
+// TestConfigExampleMatchesDefaults loads config.example.yaml (strictly, so a
+// misspelled key fails), checks that it documents every Config key, and that
+// every value it shows is the built-in default.
+func TestConfigExampleMatchesDefaults(t *testing.T) {
+	const examplePath = "../../config.example.yaml"
+	data, err := os.ReadFile(examplePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var strict Config
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&strict); err != nil {
+		t.Fatalf("decode %s strictly: %v", examplePath, err)
+	}
+
+	var tree map[string]any
+	if err := yaml.Unmarshal(data, &tree); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range yamlKeys(reflect.TypeFor[Config](), "") {
+		if !hasYAMLPath(tree, strings.Split(key, ".")) {
+			t.Errorf("%s does not document %s", examplePath, key)
+		}
+	}
+
+	for _, env := range os.Environ() {
+		if name, _, _ := strings.Cut(env, "="); strings.HasPrefix(name, "PBSR_") {
+			t.Setenv(name, "")
+			os.Unsetenv(name)
+		}
+	}
+	cfg, err := Load(examplePath)
+	if err != nil {
+		t.Fatalf("Load(%s): %v", examplePath, err)
+	}
+	if !reflect.DeepEqual(cfg, Default()) {
+		t.Fatalf("%s values differ from Default():\n got: %+v\nwant: %+v", examplePath, cfg, Default())
+	}
+}
+
+// yamlKeys lists the dotted yaml paths of every leaf field of struct type t.
+func yamlKeys(t reflect.Type, prefix string) []string {
+	var keys []string
+	for i := range t.NumField() {
+		f := t.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("yaml"), ",")
+		path := prefix + name
+		if f.Type.Kind() == reflect.Struct {
+			keys = append(keys, yamlKeys(f.Type, path+".")...)
+			continue
+		}
+		keys = append(keys, path)
+	}
+	return keys
+}
+
+// hasYAMLPath reports whether the decoded YAML mapping contains path.
+func hasYAMLPath(node map[string]any, path []string) bool {
+	v, ok := node[path[0]]
+	if !ok {
+		return false
+	}
+	if len(path) == 1 {
+		return true
+	}
+	child, ok := v.(map[string]any)
+	return ok && hasYAMLPath(child, path[1:])
 }
