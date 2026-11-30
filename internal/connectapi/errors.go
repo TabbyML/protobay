@@ -9,6 +9,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/icycodes/protobuf-registry/internal/auth"
+	"github.com/icycodes/protobuf-registry/internal/registry"
 	"github.com/icycodes/protobuf-registry/internal/storage"
 )
 
@@ -29,8 +30,10 @@ func toConnectError(ctx context.Context, logger *slog.Logger, err error) error {
 		return connect.NewError(connect.CodeNotFound, err)
 	case errors.Is(err, storage.ErrAlreadyExists):
 		return connect.NewError(connect.CodeAlreadyExists, err)
-	case errors.Is(err, storage.ErrInUse):
+	case errors.Is(err, storage.ErrInUse), errors.Is(err, registry.ErrFailedPrecondition):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
+	case errors.Is(err, registry.ErrInvalidArgument):
+		return connect.NewError(connect.CodeInvalidArgument, err)
 	case errors.Is(err, auth.ErrPermissionDenied):
 		return connect.NewError(connect.CodePermissionDenied, err)
 	case errors.Is(err, auth.ErrUnauthenticated):

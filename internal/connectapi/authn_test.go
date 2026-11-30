@@ -18,6 +18,7 @@ import (
 	registryv1alpha1 "buf.build/gen/go/bufbuild/buf/protocolbuffers/go/buf/alpha/registry/v1alpha1"
 	"connectrpc.com/connect"
 	"github.com/icycodes/protobuf-registry/internal/auth"
+	"github.com/icycodes/protobuf-registry/internal/registry"
 	"github.com/icycodes/protobuf-registry/internal/storage"
 )
 
@@ -262,6 +263,10 @@ func TestToConnectError(t *testing.T) {
 		{"not found", fmt.Errorf("wrap: %w", storage.ErrNotFound), connect.CodeNotFound},
 		{"already exists", fmt.Errorf("wrap: %w", storage.ErrAlreadyExists), connect.CodeAlreadyExists},
 		{"in use", fmt.Errorf("wrap: %w", storage.ErrInUse), connect.CodeFailedPrecondition},
+		{"registry failed precondition", fmt.Errorf("wrap: %w", registry.ErrFailedPrecondition), connect.CodeFailedPrecondition},
+		{"registry invalid argument", fmt.Errorf("wrap: %w", registry.ErrInvalidArgument), connect.CodeInvalidArgument},
+		{"registry permission denied", fmt.Errorf("wrap: %w", registry.ErrPermissionDenied), connect.CodePermissionDenied},
+		{"registry unauthenticated", fmt.Errorf("wrap: %w", registry.ErrUnauthenticated), connect.CodeUnauthenticated},
 		{"permission denied", fmt.Errorf("wrap: %w", auth.ErrPermissionDenied), connect.CodePermissionDenied},
 		{"unauthenticated", fmt.Errorf("wrap: %w", auth.ErrUnauthenticated), connect.CodeUnauthenticated},
 		{"canceled", context.Canceled, connect.CodeCanceled},

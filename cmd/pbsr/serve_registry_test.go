@@ -1,0 +1,90 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/module/v1/modulev1connect"
+	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/owner/v1/ownerv1connect"
+	modulev1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/module/v1"
+	ownerv1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/owner/v1"
+	"connectrpc.com/connect"
+)
+
+// TestServeMountsRegistryServices starts `pbsr serve` on real sqlite + blobfs
+// storage and exercises the T005 Module, Upload and Owner services.
+func TestServeMountsRegistryServices(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("allocate port: %v", err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "pbsr.yaml")
+	cfgYAML := fmt.Sprintf("server:\n  addr: %q\n  public_host: \"bsr.test\"\n  shutdown_timeout: 2s\nstorage:\n  data_dir: %q\n", addr, filepath.Join(dir, "data"))
+	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const adminSecret = "serve-registry-admin-token"
+	t.Setenv("PBSR_ADMIN_TOKEN", adminSecret)
+	t.Setenv("PBSR_STORAGE_SQLITE_PATH", "")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stderr bytes.Buffer
+	done := make(chan int, 1)
+	go func() { done <- defaultCLI().run(ctx, []string{"serve", "--config", cfgPath}, io.Discard, &stderr) }()
+
+	baseURL := "http://" + addr
+	httpClient := &http.Client{}
+	defer httpClient.CloseIdleConnections()
+	waitForReady(t, httpClient, baseURL+"/readyz")
+
+	authed := func(req connect.AnyRequest) {
+		req.Header().Set("Authorization", "Bearer "+adminSecret)
+	}
+
+	modules := modulev1connect.NewModuleServiceClient(httpClient, baseURL)
+	createReq := connect.NewRequest(&modulev1.CreateModulesRequest{Values: []*modulev1.CreateModulesRequest_Value{{
+		OwnerRef: &ownerv1.OwnerRef{Value: &ownerv1.OwnerRef_Name{Name: "acme"}},
+		Name:     "weather",
+	}}})
+	authed(createReq)
+	if _, err := modules.CreateModules(ctx, createReq); err != nil {
+		t.Fatalf("CreateModules: %v (stderr %s)", err, stderr.String())
+	}
+
+	uploads := modulev1connect.NewUploadServiceClient(httpClient, baseURL)
+	uploadReq := connect.NewRequest(&modulev1.UploadRequest{Contents: []*modulev1.UploadRequest_Content{{
+		ModuleRef: &modulev1.ModuleRef{Value: &modulev1.ModuleRef_Name_{Name: &modulev1.ModuleRef_Name{Owner: "acme", Module: "weather"}}},
+		Files:     []*modulev1.File{{Path: "weather.proto", Content: []byte("syntax = \"proto3\";\n")}},
+	}}})
+	authed(uploadReq)
+	up, err := uploads.Upload(ctx, uploadReq)
+	if err != nil || len(up.Msg.GetCommits()) != 1 {
+		t.Fatalf("Upload: %v, %v", up, err)
+	}
+
+	owners := ownerv1connect.NewOwnerServiceClient(httpClient, baseURL)
+	ownersResp, err := owners.GetOwners(ctx, connect.NewRequest(&ownerv1.GetOwnersRequest{OwnerRefs: []*ownerv1.OwnerRef{
+		{Value: &ownerv1.OwnerRef_Name{Name: "acme"}},
+	}}))
+	if err != nil || ownersResp.Msg.GetOwners()[0].GetOrganization().GetName() != "acme" {
+		t.Fatalf("GetOwners: %v, %v", ownersResp, err)
+	}
+
+	httpClient.CloseIdleConnections()
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("serve exit=%d stderr=%q", code, stderr.String())
+	}
+}

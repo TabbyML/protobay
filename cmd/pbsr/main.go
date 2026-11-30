@@ -16,6 +16,7 @@ import (
 	"github.com/icycodes/protobuf-registry/internal/auth"
 	"github.com/icycodes/protobuf-registry/internal/config"
 	"github.com/icycodes/protobuf-registry/internal/connectapi"
+	"github.com/icycodes/protobuf-registry/internal/registry"
 	"github.com/icycodes/protobuf-registry/internal/server"
 	"github.com/icycodes/protobuf-registry/internal/storage"
 	"github.com/icycodes/protobuf-registry/internal/storage/blobfs"
@@ -132,7 +133,7 @@ func (c cli) runServe(ctx context.Context, args []string, stderr io.Writer) int 
 	srv.AddReadinessCheck("metadata", meta.Ping)
 	srv.AddReadinessCheck("blobs", blobs.Ping)
 
-	if err := wireAuthServices(ctx, srv, cfg, meta, logger); err != nil {
+	if err := wireServices(ctx, srv, cfg, meta, blobs, logger); err != nil {
 		logger.Error("failed to initialize auth services", "error", err)
 		return 1
 	}
@@ -187,10 +188,10 @@ func blobRoot(cfg config.Storage) string {
 	return filepath.Join(cfg.DataDir, "blobs")
 }
 
-// wireAuthServices bootstraps the admin user when auth.admin_token is set and
-// registers ConnectRPC services with the auth interceptor and request size
-// limit.
-func wireAuthServices(ctx context.Context, srv *server.Server, cfg config.Config, meta storage.MetadataStore, logger *slog.Logger) error {
+// wireServices bootstraps the admin user when auth.admin_token is set,
+// constructs the registry service, and registers ConnectRPC services with the
+// auth interceptor and request size limit.
+func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, meta storage.MetadataStore, blobs storage.BlobStore, logger *slog.Logger) error {
 	if cfg.Auth.AdminToken != "" {
 		if _, err := auth.EnsureAdmin(ctx, meta, cfg.Auth.AdminUsername); err != nil {
 			return err
@@ -202,9 +203,14 @@ func wireAuthServices(ctx context.Context, srv *server.Server, cfg config.Config
 		AdminUsername: cfg.Auth.AdminUsername,
 		Logger:        logger,
 	})
+	reg := registry.New(meta, blobs, registry.Options{
+		PublicHost:         cfg.Server.PublicHost,
+		AllowAnonymousRead: cfg.Auth.AllowAnonymousRead,
+		ValidateOnUpload:   cfg.Registry.ValidateOnUpload,
+	})
 	connectapi.Register(
 		srv,
-		connectapi.Dependencies{Meta: meta, Logger: logger},
+		connectapi.Dependencies{Meta: meta, Registry: reg, Logger: logger},
 		connect.WithInterceptors(authInterceptor),
 		connect.WithReadMaxBytes(int(cfg.Server.MaxRequestBytes)),
 	)
