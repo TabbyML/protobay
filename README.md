@@ -4,8 +4,9 @@ A self-hosted [Buf Schema Registry](https://buf.build/docs/bsr) (BSR) server wri
 compatible with the official [`buf`](https://github.com/bufbuild/buf) CLI.
 
 `protobuf-registry` (binary name `pbsr`) provides the core BSR workflows — module
-push/pull, dependency resolution, and FileDescriptorSet generation — against your own
-infrastructure, while remaining a drop-in target for `buf` clients.
+push/pull, dependency resolution, FileDescriptorSet generation, organizations, browser-based
+`buf registry login`, and a built-in web UI with API docs — against your own infrastructure,
+while remaining a drop-in target for `buf` clients.
 
 - Repository: <https://github.com/icycodes/protobuf-registry>
 - License: Apache-2.0 (see [LICENSE](LICENSE))
@@ -14,27 +15,37 @@ infrastructure, while remaining a drop-in target for `buf` clients.
 
 - BSR-compatible ConnectRPC surface (Connect, gRPC, and gRPC-Web) for module upload,
   resolution, download, labels, graph traversal, and FileDescriptorSet generation.
-- Works with the official `buf` CLI: `buf registry login`, `buf push`, `buf dep update`,
-  `buf export`, and `buf breaking`.
+- Works with the official `buf` CLI: `buf registry login` (OAuth2 device flow or
+  `--token-stdin`), `buf push`, `buf dep update`, `buf export`, `buf build`, `buf breaking`,
+  and `buf registry organization create`.
 - B5 (SHAKE256) module digests computed byte-for-byte the same way as `buf`, so clients
   verify digests locally. Legacy v1beta1 B4 digests are synthesized on the server.
-- Pure-Go storage: SQLite metadata store (`modernc.org/sqlite`, no cgo) plus a
-  content-addressed filesystem blob store. Ships as a single static binary.
-- Bearer-token authentication with a bootstrap admin token; optional anonymous read
-  access to public modules.
+- Pluggable storage: SQLite (`modernc.org/sqlite`, no cgo) or PostgreSQL metadata store;
+  content-addressed blobs on the local filesystem or any S3-compatible object store
+  (AWS S3, Cloudflare R2, MinIO). Ships as a single static binary.
+- Organizations with `owner`/`member` roles: members read private org modules and push to
+  them. Managed with `pbsr org ...`, `buf registry organization ...`, or a small JSON API.
+- Bearer-token authentication with a bootstrap admin token; `pbsr token list|revoke` for
+  token lifecycle; optional anonymous read access to public modules.
+- Browser-based `buf registry login <host>` via the OAuth2 device flow, approved on a
+  built-in verify page with a local password or an optional OpenID Connect provider.
+- Embedded read-only web UI: owners, modules, commits, labels, a source browser, a
+  dependency graph, and API docs generated from your `.proto` files. No JavaScript
+  framework or external assets.
 - TLS, or plaintext h2c (HTTP/1.1 + unencrypted HTTP/2) for TLS-terminating reverse proxies.
 - `/healthz` and `/readyz` endpoints and graceful shutdown.
 
 ## Limitations
 
-- The OAuth2 device flow (`/oauth2/device/*`) is not implemented. Log in with
-  `buf registry login <host> --token-stdin`.
 - Cross-registry dependencies (for example `buf.build/googleapis`) are not supported; the
   v1beta1 `UploadService` used for legacy federation is not mounted.
 - B4 digests are synthesized by the server and are self-consistent only; they are not
   byte-compatible with buf.build's B4 values.
-- No organization membership in this version: organization-owned modules can only be
-  written by admins.
+- Organizations have two fixed roles (`owner`, `member`); no teams or custom roles.
+- The web UI is anonymous-only: it shows public modules and has no sign-in, so private
+  modules are browsable only through `buf` and the API.
+- The device verify page has no lockout beyond a fixed delay after a failed password; put
+  the registry behind a rate-limiting proxy if it is exposed to the internet.
 - No blob garbage collection. Orphaned blobs are harmless and can be cleaned manually.
 
 ## Requirements
@@ -65,17 +76,48 @@ PBSR_ADMIN_TOKEN=<token-from-above> ./bin/pbsr serve --config pbsr.yaml
 ```
 
 With no `--config`, the server runs on its built-in defaults (`:8080`, data in `./data`).
+Open <http://localhost:8080/> for the web UI.
 
 ### CLI commands
+
+All commands except `serve` and `version` talk to the metadata store directly (they do not
+need a running server), so run them with the same `--config`/`PBSR_*` settings as the server.
+Flags may appear before or after positional arguments.
 
 ```
 pbsr serve    [--config <path>]                              start the registry server
 pbsr migrate  [--config <path>]                              apply database migrations
+pbsr version                                                 print the version
+
 pbsr user create <name> [--admin] [--config <path>]          create a user
+pbsr user set-password <name> --password-stdin \
+     [--config <path>]                                       set the device-login password
+
 pbsr token create --user <name> [--note <text>] \
      [--expires <duration>] [--config <path>]                mint a token (printed once)
-pbsr version                                                 print the version
+pbsr token list --user <name> [--config <path>]              ID, NOTE, CREATED, EXPIRES, LAST_USED
+pbsr token revoke <token-id> [--user <name>] [--config <path>]
+                                                             delete a token (--user checks ownership)
+
+pbsr org create <name> [--owner <username>] \
+     [--description <text>] [--config <path>]                create an organization
+pbsr org member add <org> <username> \
+     [--role member|owner] [--config <path>]                 add or change a member (default member)
+pbsr org member remove <org> <username> [--config <path>]    remove a member
+pbsr org member list <org> [--config <path>]                 USERNAME, ROLE, ADDED
 ```
+
+Token lifecycle example:
+
+```sh
+./bin/pbsr token list --user alice --config pbsr.yaml
+# ID                                NOTE   CREATED               EXPIRES  LAST_USED
+# 01a22dc4efc473ff9b79651278fcdfe3  ci     2026-01-02T10:00:00Z  never    2026-01-03T08:15:00Z
+./bin/pbsr token revoke 01a22dc4efc473ff9b79651278fcdfe3 --user alice --config pbsr.yaml
+# revoked token 01a22dc4efc473ff9b79651278fcdfe3
+```
+
+A revoked token is rejected immediately; `buf` reports that the token is invalid.
 
 ### Health endpoints
 
@@ -128,7 +170,14 @@ SSL_CERT_FILE=/path/to/ca.pem buf push --create
        name: localhost:8080/acme/weather
    ```
 
-2. Log in. The token is the plaintext value printed by `pbsr token create`:
+2. Log in. Either use the browser-based device flow (see
+   [Device login](#device-login-passwords-and-oidc)):
+
+   ```sh
+   buf registry login localhost:8080
+   ```
+
+   or pass a token printed by `pbsr token create`:
 
    ```sh
    echo "$BSR_TOKEN" | buf registry login localhost:8080 --token-stdin
@@ -162,6 +211,167 @@ SSL_CERT_FILE=/path/to/ca.pem buf push --create
    buf breaking . --against-registry
    ```
 
+## Organizations and access control
+
+Every module belongs to an owner: a user or an organization. Owner names share one
+namespace, and these names are reserved: `api`, `oauth2`, `static`, `healthz`, `readyz`,
+`buf`, `admin-api`, `login`, `logout`, `settings`.
+
+| Who | Public module | Private module | Push / labels / create module |
+|---|---|---|---|
+| Anonymous | read if `auth.allow_anonymous_read` | — | — |
+| Any user | read | — | own user namespace only |
+| Org `member` | read | read org modules | org modules |
+| Org `owner` | read | read org modules | org modules, plus manage members and the org |
+| Admin | read | read all | everything |
+
+Create an organization and manage members with the CLI:
+
+```sh
+./bin/pbsr org create platform --owner alice --description "Platform team" --config pbsr.yaml
+./bin/pbsr org member add platform bob --config pbsr.yaml               # role member
+./bin/pbsr org member add platform carol --role owner --config pbsr.yaml
+./bin/pbsr org member list platform --config pbsr.yaml
+./bin/pbsr org member remove platform bob --config pbsr.yaml
+```
+
+Any signed-in user can also create an organization with `buf` and becomes its owner:
+
+```sh
+buf registry organization create localhost:8080/platform
+```
+
+Members then push org modules as usual (`name: localhost:8080/platform/<module>` in
+`buf.yaml`, `buf push --create`). Removing a member revokes their access immediately.
+
+### Membership JSON API
+
+Authenticated with `Authorization: Bearer <token>`. Reading requires read access; changes
+require an org owner or an admin. A non-admin cannot remove or demote the last owner.
+
+```sh
+# List members
+curl -H "Authorization: Bearer $TOKEN" https://registry.example.com/api/v1/orgs/platform/members
+# {"members":[{"username":"alice","user_id":"...","role":"owner","create_time":"..."}]}
+
+# Add or change a member (role "member" or "owner")
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"role":"member"}' https://registry.example.com/api/v1/orgs/platform/members/bob
+
+# Remove a member (204 No Content)
+curl -X DELETE -H "Authorization: Bearer $TOKEN" https://registry.example.com/api/v1/orgs/platform/members/bob
+```
+
+Errors are JSON, e.g. `{"code":"permission_denied","message":"..."}` with HTTP 400, 401,
+403, 404, 409, 412 or 500.
+
+## Device login, passwords, and OIDC
+
+`buf registry login <host>` (without `--token-stdin`) runs the OAuth2 device authorization
+flow against `/oauth2/device/*`: `buf` opens
+`https://<public_host>/oauth2/device/verify?user_code=XXXX-XXXX` in a browser (and prints
+the URL), the user signs in and approves, and `buf` stores the issued token in `~/.netrc`.
+Tokens issued this way are listed by `pbsr token list` with the note
+`device login: <client>` and expire after `auth.device_flow.token_ttl` (default 90 days).
+
+The verify page accepts a local password. Set one per user:
+
+```sh
+echo 'a long passphrase' | ./bin/pbsr user set-password alice --password-stdin --config pbsr.yaml
+```
+
+Passwords must be at least 8 characters and are stored as PBKDF2-SHA256 hashes
+(600,000 iterations). Disable the device flow with `auth.device_flow.enabled: false`.
+
+Optionally, add "Sign in with SSO" via any OpenID Connect provider:
+
+```yaml
+auth:
+  oidc:
+    issuer: "https://accounts.example.com"          # must be https://
+    client_id: "pbsr"
+    client_secret: ""                                # prefer PBSR_AUTH_OIDC_CLIENT_SECRET
+    redirect_url: ""                                 # default https://<public_host>/oauth2/device/oidc/callback
+    username_claim: "preferred_username"
+    auto_create_users: false
+```
+
+Register `https://<public_host>/oauth2/device/oidc/callback` as the redirect URI. The
+`username_claim` from the provider's userinfo endpoint is mapped to an existing pbsr user;
+with `auto_create_users: true`, unknown users are created on first sign-in.
+
+## Web UI
+
+When `webui.enabled` is `true` (the default), the server serves a read-only web UI at `/`:
+
+| Path | Page |
+|---|---|
+| `/` | organizations, users, and the most recently created public modules |
+| `/<owner>` | an owner's public modules (and members, for organizations) |
+| `/<owner>/<module>` | overview: README, license, file list, and a `buf.yaml` dependency snippet |
+| `/<owner>/<module>/commits`, `/labels`, `/labels/<label>` | commit and label history |
+| `/<owner>/<module>/files/<ref>/<path>` | source browser; append `?raw=1` for the raw file |
+| `/<owner>/<module>/docs/<ref>` | API docs: services, RPCs, messages, enums, and comments |
+| `/<owner>/<module>/deps/<ref>` | dependency graph (SVG) and dependency tree |
+
+`<ref>` is a label name or commit ID. The UI shows public modules only; a private module
+returns the same 404 page as a module that does not exist. With
+`auth.allow_anonymous_read: false` every page returns 401. Set `webui.title` to rename the
+site.
+
+## Storage backends
+
+### PostgreSQL
+
+SQLite is the default and needs no setup. To use PostgreSQL for metadata:
+
+```yaml
+storage:
+  metadata:
+    backend: "postgres"
+    dsn: ""   # prefer PBSR_STORAGE_METADATA_DSN
+```
+
+```sh
+export PBSR_STORAGE_METADATA_DSN='postgres://pbsr:secret@db.example.com:5432/pbsr?sslmode=require&pool_max_conns=10'
+./bin/pbsr migrate --config pbsr.yaml     # prints: migrated postgres db.example.com/pbsr
+```
+
+Migrations also run automatically when the server starts, and are safe with several
+replicas starting at once. Several replicas can share one database; writes are serialized
+in the database.
+
+### S3, Cloudflare R2, and MinIO
+
+Module files can be stored in any S3-compatible bucket instead of `<data_dir>/blobs`:
+
+```yaml
+storage:
+  blobs:
+    backend: "s3"
+    s3:
+      bucket: "pbsr-blobs"
+      region: "us-east-1"       # "auto" for Cloudflare R2
+      endpoint: ""              # empty for AWS; see below
+      use_path_style: false     # true for MinIO
+      prefix: ""                # optional, e.g. "registry/"
+      access_key_id: ""         # empty: AWS default credential chain
+      secret_access_key: ""     # prefer PBSR_STORAGE_BLOBS_S3_SECRET_ACCESS_KEY
+```
+
+- **AWS S3:** set `bucket` and `region`; credentials come from the default chain
+  (environment, shared config, instance/task role) unless keys are set.
+- **Cloudflare R2:** `region: "auto"`,
+  `endpoint: "https://<account-id>.r2.cloudflarestorage.com"`, plus an R2 API token's
+  access key ID and secret.
+- **MinIO:** `endpoint: "http://minio:9000"`, `use_path_style: true`, plus the access keys.
+
+The bucket must already exist. Objects are written as `<prefix>shake256/<xx>/<digest>`
+and are immutable. `/readyz` checks that the bucket is reachable.
+
+With PostgreSQL metadata and S3 blobs the server keeps no local state, so `storage.data_dir`
+is not used.
+
 ## Configuration
 
 `pbsr` reads an optional YAML file with `--config <path>` and overlays `PBSR_*` environment
@@ -180,10 +390,32 @@ A fully commented example lives in [`config.example.yaml`](config.example.yaml).
 | `server.max_request_bytes` | `67108864` | `PBSR_SERVER_MAX_REQUEST_BYTES` | Maximum request body size in bytes. |
 | `storage.data_dir` | `"./data"` | `PBSR_STORAGE_DATA_DIR` | Directory for the database and `blobs/`. |
 | `storage.sqlite_path` | `""` | `PBSR_STORAGE_SQLITE_PATH` | Database path; empty means `<data_dir>/pbsr.db`. |
+| `storage.metadata.backend` | `"sqlite"` | `PBSR_STORAGE_METADATA_BACKEND` | `sqlite` or `postgres`. |
+| `storage.metadata.dsn` | `""` | `PBSR_STORAGE_METADATA_DSN` | PostgreSQL DSN/URL; required for `postgres`. |
+| `storage.blobs.backend` | `"fs"` | `PBSR_STORAGE_BLOBS_BACKEND` | `fs` (`<data_dir>/blobs`) or `s3`. |
+| `storage.blobs.s3.bucket` | `""` | `PBSR_STORAGE_BLOBS_S3_BUCKET` | Bucket; required for `s3`. |
+| `storage.blobs.s3.region` | `"us-east-1"` | `PBSR_STORAGE_BLOBS_S3_REGION` | Region (`auto` for R2). |
+| `storage.blobs.s3.endpoint` | `""` | `PBSR_STORAGE_BLOBS_S3_ENDPOINT` | Custom endpoint for S3-compatible services. |
+| `storage.blobs.s3.use_path_style` | `false` | `PBSR_STORAGE_BLOBS_S3_USE_PATH_STYLE` | Path-style addressing (MinIO). |
+| `storage.blobs.s3.prefix` | `""` | `PBSR_STORAGE_BLOBS_S3_PREFIX` | Object key prefix. |
+| `storage.blobs.s3.access_key_id` | `""` | `PBSR_STORAGE_BLOBS_S3_ACCESS_KEY_ID` | Static access key; empty uses the AWS default chain. |
+| `storage.blobs.s3.secret_access_key` | `""` | `PBSR_STORAGE_BLOBS_S3_SECRET_ACCESS_KEY` | Static secret key; set together with the access key. |
 | `auth.admin_username` | `"admin"` | `PBSR_AUTH_ADMIN_USERNAME` | Bootstrap admin username. |
 | `auth.admin_token` | `""` | `PBSR_ADMIN_TOKEN` | Bootstrap admin token (compared in constant time, never stored). |
-| `auth.allow_anonymous_read` | `true` | `PBSR_AUTH_ALLOW_ANONYMOUS_READ` | Allow unauthenticated reads of public modules. |
+| `auth.allow_anonymous_read` | `true` | `PBSR_AUTH_ALLOW_ANONYMOUS_READ` | Allow unauthenticated reads of public modules (and the web UI). |
+| `auth.device_flow.enabled` | `true` | `PBSR_AUTH_DEVICE_FLOW_ENABLED` | Serve the OAuth2 device flow for `buf registry login`. |
+| `auth.device_flow.code_ttl` | `10m` | `PBSR_AUTH_DEVICE_FLOW_CODE_TTL` | Lifetime of a device/user code. |
+| `auth.device_flow.poll_interval` | `5s` | `PBSR_AUTH_DEVICE_FLOW_POLL_INTERVAL` | Minimum client polling interval. |
+| `auth.device_flow.token_ttl` | `2160h` | `PBSR_AUTH_DEVICE_FLOW_TOKEN_TTL` | Lifetime of device-login tokens; `0s` never expires. |
+| `auth.oidc.issuer` | `""` | `PBSR_AUTH_OIDC_ISSUER` | OIDC issuer URL; empty disables OIDC. |
+| `auth.oidc.client_id` | `""` | `PBSR_AUTH_OIDC_CLIENT_ID` | OIDC client ID. |
+| `auth.oidc.client_secret` | `""` | `PBSR_AUTH_OIDC_CLIENT_SECRET` | OIDC client secret. |
+| `auth.oidc.redirect_url` | `""` | `PBSR_AUTH_OIDC_REDIRECT_URL` | Callback URL; empty means `https://<public_host>/oauth2/device/oidc/callback`. |
+| `auth.oidc.username_claim` | `"preferred_username"` | `PBSR_AUTH_OIDC_USERNAME_CLAIM` | Userinfo claim mapped to the pbsr username. |
+| `auth.oidc.auto_create_users` | `false` | `PBSR_AUTH_OIDC_AUTO_CREATE_USERS` | Create unknown users on first OIDC sign-in. |
 | `registry.validate_on_upload` | `false` | `PBSR_REGISTRY_VALIDATE_ON_UPLOAD` | Compile uploaded modules and reject invalid ones. |
+| `webui.enabled` | `true` | `PBSR_WEBUI_ENABLED` | Serve the web UI at `/`. |
+| `webui.title` | `"pbsr"` | `PBSR_WEBUI_TITLE` | Web UI site title. |
 | `log.level` | `"info"` | `PBSR_LOG_LEVEL` | One of `debug`, `info`, `warn`, `error`. |
 | `log.format` | `"text"` | `PBSR_LOG_FORMAT` | One of `text`, `json`. |
 
@@ -215,7 +447,7 @@ the image's non-root user.
 
 ## Backup and restore
 
-All persistent state lives under `storage.data_dir`:
+With the default backends, all persistent state lives under `storage.data_dir`:
 
 - `pbsr.db` — SQLite database, plus `pbsr.db-wal` and `pbsr.db-shm` in WAL mode.
 - `blobs/` — content-addressed blob store for module files and synthesized v1 files.
@@ -223,36 +455,65 @@ All persistent state lives under `storage.data_dir`:
 To back up, either stop the server and copy the whole data directory, or take a consistent
 database snapshot with `sqlite3 pbsr.db ".backup backup.db"` and copy `blobs/` separately.
 
+With PostgreSQL, back up the database with `pg_dump`; with S3, rely on bucket versioning or
+replication. Blobs are immutable and content-addressed, so a blob backup taken after the
+database backup is always consistent with it.
+
 ## Development
 
 ```sh
+make build         # bin/pbsr
 make test          # unit tests (go test ./...)
-make vet
+make test-race     # unit tests with the race detector
+make vet           # go vet, including the e2e package
 make install-buf   # installs the pinned buf CLI (v1.75.0)
 make e2e           # go test -tags e2e -v ./test/e2e/...
+make docker-build  # build the container image
+make clean
 ```
 
 The e2e suite builds `pbsr`, starts it with TLS on a random `localhost:<port>` using a
 throwaway CA, and drives the real `buf` CLI (`$BUF_BIN`, else `buf` on `PATH`) with an
-isolated `HOME`, netrc, and cache. It skips when `buf` is not installed.
+isolated `HOME`, netrc, and cache. It covers push/dependency/export flows, organizations
+and RBAC, the membership API, token revocation, the OAuth2 device flow (including a real
+`buf registry login`), the web UI, and the S3 blob backend (against an in-process S3 mock).
+It skips when `buf` is not installed.
+
+PostgreSQL tests (the metadata store contract suite and an e2e variant) skip unless
+`PBSR_TEST_POSTGRES_DSN` is set. Each test creates and drops its own schema. With Docker:
+
+```sh
+make postgres-up                 # starts postgres:17 on 127.0.0.1:5432 and prints the DSN
+export PBSR_TEST_POSTGRES_DSN='postgres://pbsr:pbsr@127.0.0.1:5432/pbsr?sslmode=disable'
+make test-postgres e2e-postgres
+make postgres-down
+```
 
 ## Architecture
 
 ```
-cmd/pbsr/                 CLI entrypoint: serve | migrate | user create | token create | version
-internal/config/          Config struct, YAML loading, PBSR_* env overrides, defaults, Validate()
-internal/digest/          SHAKE256 manifest and B4/B5 digest computation
-internal/storage/         Storage interfaces, record types, and sentinel errors
-internal/storage/blobfs/  Content-addressed blob store on the local filesystem
-internal/storage/sqlite/  SQLite metadata store with embedded migrations
-internal/auth/            Principals, bearer interceptor, token minting/hashing, admin bootstrap
-internal/registry/        Domain service: upload, resolution, graph, download, labels
-internal/compiler/        protocompile wrapper producing FileDescriptorSets
-internal/connectapi/      ConnectRPC handlers and proto <-> registry translation
-internal/server/          HTTP server, TLS/h2c, health endpoints, graceful shutdown
-test/e2e/                 End-to-end tests driving the real buf CLI
+cmd/pbsr/                    CLI entrypoint: serve | migrate | user | token | org | version
+internal/config/             Config struct, YAML loading, PBSR_* env overrides, defaults, Validate()
+internal/digest/             SHAKE256 manifest and B4/B5 digest computation
+internal/storage/            Storage interfaces, record types, sentinel errors, pagination helpers
+internal/storage/blobfs/     Content-addressed blob store on the local filesystem
+internal/storage/blobs3/     S3-compatible blob store (+ s3mock, an in-memory S3 for tests)
+internal/storage/sqlite/     SQLite metadata store with embedded migrations
+internal/storage/postgres/   PostgreSQL metadata store with embedded migrations
+internal/storage/storetest/  Shared MetadataStore contract test suite
+internal/auth/               Principals, bearer interceptor, tokens, RBAC rules, admin bootstrap
+internal/registry/           Domain service: upload, resolution, graph, download, labels, orgs
+internal/compiler/           protocompile wrapper producing FileDescriptorSets
+internal/connectapi/         ConnectRPC handlers and proto <-> registry translation
+internal/httpapi/            JSON API (/api/v1/): organization membership
+internal/deviceflow/         OAuth2 device flow, verify page, passwords, OIDC
+internal/webui/              Embedded web UI and API doc generator
+internal/server/             HTTP server, TLS/h2c, health endpoints, graceful shutdown
+test/e2e/                    End-to-end tests driving the real buf CLI
 ```
 
-Data flows from `cmd/pbsr` into the Connect handlers (`connectapi`), which call the
-`registry` domain service; `registry` depends on `storage`, `digest`, `auth`, and
-`compiler`. `config` and `digest` are leaf packages with no internal dependencies.
+Data flows from `cmd/pbsr` into the Connect handlers (`connectapi`), the JSON API
+(`httpapi`) and the web UI (`webui`), which all call the `registry` domain service;
+`registry` depends on `storage`, `digest`, `auth`, and `compiler`. `deviceflow` talks to
+`storage` and `auth` directly. `config` and `digest` are leaf packages with no internal
+dependencies.

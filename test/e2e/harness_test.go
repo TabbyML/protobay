@@ -13,6 +13,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"io/fs"
 	"math/big"
 	"net"
@@ -48,6 +49,11 @@ type harness struct {
 	acmeToken  string
 	otherToken string
 
+	// pbsrBin and pbsrEnv run pbsr CLI subcommands against the server's
+	// configuration (same data directory / database as the running server).
+	pbsrBin string
+	pbsrEnv []string
+
 	serverLog *lockedBuffer
 	// workDir outlives individual subtests so fixtures copied in one
 	// scenario can be reused by later ones.
@@ -61,6 +67,8 @@ type bufProfile struct {
 	name string
 	h    *harness
 	home string
+	// extraEnv is appended to the isolated environment, e.g. BUF_TOKEN.
+	extraEnv []string
 }
 
 // lockedBuffer collects subprocess output that is written concurrently.
@@ -97,9 +105,22 @@ func lookupBuf(t *testing.T) string {
 	return bin
 }
 
+// harnessOptions customizes the pbsr server started by newHarnessWith.
+type harnessOptions struct {
+	// env holds extra PBSR_* variables appended after the harness defaults,
+	// e.g. to select the s3 blob backend or the postgres metadata backend.
+	env []string
+}
+
 // newHarness builds pbsr, provisions users and tokens, and starts the server
 // with TLS on a random localhost port. Everything lives under t.TempDir().
 func newHarness(t *testing.T) *harness {
+	t.Helper()
+	return newHarnessWith(t, harnessOptions{})
+}
+
+// newHarnessWith is newHarness with extra server configuration.
+func newHarnessWith(t *testing.T, opts harnessOptions) *harness {
 	t.Helper()
 	bufBin := lookupBuf(t)
 
@@ -135,22 +156,17 @@ func newHarness(t *testing.T) *harness {
 		"PBSR_AUTH_ALLOW_ANONYMOUS_READ=true",
 		"PBSR_REGISTRY_VALIDATE_ON_UPLOAD=true",
 		"PBSR_LOG_LEVEL=debug",
+		// Short poll interval so device-flow logins (buf polls at the
+		// server-advertised interval) finish quickly.
+		"PBSR_AUTH_DEVICE_FLOW_POLL_INTERVAL=1s",
 	)
-	pbsr := func(args ...string) string {
-		t.Helper()
-		cmd := exec.Command(pbsrBin, args...)
-		cmd.Env = serverEnv
-		var stdout, stderr bytes.Buffer
-		cmd.Stdout, cmd.Stderr = &stdout, &stderr
-		if err := cmd.Run(); err != nil {
-			t.Fatalf("pbsr %s: %v\nstdout:\n%s\nstderr:\n%s", strings.Join(args, " "), err, stdout.String(), stderr.String())
-		}
-		return strings.TrimSpace(stdout.String())
-	}
-	pbsr("user", "create", "acme")
-	pbsr("user", "create", "other")
-	h.acmeToken = pbsr("token", "create", "--user", "acme", "--note", "e2e")
-	h.otherToken = pbsr("token", "create", "--user", "other", "--note", "e2e")
+	serverEnv = append(serverEnv, opts.env...)
+	h.pbsrBin = pbsrBin
+	h.pbsrEnv = serverEnv
+	h.pbsr(t, "user", "create", "acme")
+	h.pbsr(t, "user", "create", "other")
+	h.acmeToken = h.pbsr(t, "token", "create", "--user", "acme", "--note", "e2e")
+	h.otherToken = h.pbsr(t, "token", "create", "--user", "other", "--note", "e2e")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	serve := exec.CommandContext(ctx, pbsrBin, "serve")
@@ -185,6 +201,45 @@ func newHarness(t *testing.T) *harness {
 
 	h.waitReady(t)
 	return h
+}
+
+// pbsrResult is the outcome of one pbsr CLI invocation.
+type pbsrResult struct {
+	args   []string
+	stdout string
+	stderr string
+	err    error
+}
+
+func (r pbsrResult) String() string {
+	return fmt.Sprintf("pbsr %s (err=%v)\nstdout:\n%s\nstderr:\n%s", strings.Join(r.args, " "), r.err, r.stdout, r.stderr)
+}
+
+// runPBSR executes a pbsr CLI subcommand with the server's environment and
+// optional stdin, and returns its result.
+func (h *harness) runPBSR(t *testing.T, stdin string, args ...string) pbsrResult {
+	t.Helper()
+	cmd := exec.Command(h.pbsrBin, args...)
+	cmd.Env = h.pbsrEnv
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	return pbsrResult{args: args, stdout: stdout.String(), stderr: stderr.String(), err: err}
+}
+
+// pbsr executes a pbsr CLI subcommand, fails the test on a non-zero exit,
+// and returns its trimmed stdout.
+func (h *harness) pbsr(t *testing.T, args ...string) string {
+	t.Helper()
+	res := h.runPBSR(t, "", args...)
+	if res.err != nil {
+		t.Fatalf("expected success: %s", res)
+	}
+	t.Logf("%s", res)
+	return strings.TrimSpace(res.stdout)
 }
 
 // waitReady polls /readyz over TLS until the server answers 200.
@@ -232,7 +287,7 @@ func (h *harness) newProfile(t *testing.T, name string) *bufProfile {
 // inherited from the developer except PATH, so ~/.netrc, BUF_TOKEN and the
 // buf cache are never consulted.
 func (p *bufProfile) env() []string {
-	return []string{
+	return append([]string{
 		"PATH=" + os.Getenv("PATH"),
 		"HOME=" + p.home,
 		"NETRC=" + filepath.Join(p.home, ".netrc"),
@@ -242,7 +297,7 @@ func (p *bufProfile) env() []string {
 		"SSL_CERT_FILE=" + p.h.caFile,
 		"BUF_LOG_FORMAT=text",
 		"NO_COLOR=1",
-	}
+	}, p.extraEnv...)
 }
 
 // bufResult is the outcome of one buf invocation.
@@ -303,6 +358,67 @@ func (p *bufProfile) login(t *testing.T, token string) {
 	if res.err != nil {
 		t.Fatalf("login failed: %s", res)
 	}
+}
+
+// httpResponse is a fully read HTTP response.
+type httpResponse struct {
+	status int
+	header http.Header
+	body   []byte
+}
+
+// httpDo sends method path to the server with an optional bearer token and
+// request body, and returns the fully read response.
+func (h *harness) httpDo(t *testing.T, method, path, token, contentType string, body []byte) httpResponse {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequest(method, h.baseURL+path, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	resp, err := h.httpClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("%s %s: read body: %v", method, path, err)
+	}
+	return httpResponse{status: resp.StatusCode, header: resp.Header, body: data}
+}
+
+// writeModuleDir creates a single-module buf workspace named
+// <host>/<owner>/<module> containing <owner>/<module>/v1/<module>.proto and
+// returns its directory.
+func (h *harness) writeModuleDir(t *testing.T, owner, module string) string {
+	t.Helper()
+	if err := os.MkdirAll(h.workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(h.workDir, owner+"-"+module+"-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "buf.yaml", fmt.Sprintf("version: v2\nmodules:\n  - path: .\n    name: %s/%s/%s\n", h.host, owner, module))
+	writeFile(t, dir, moduleProtoPath(owner, module), fmt.Sprintf(
+		"syntax = \"proto3\";\n\npackage %s.%s.v1;\n\n// Record is a %s/%s fixture message.\nmessage Record {\n  string id = 1;\n}\n",
+		owner, module, owner, module))
+	return dir
+}
+
+// moduleProtoPath is the proto file written by writeModuleDir.
+func moduleProtoPath(owner, module string) string {
+	return owner + "/" + module + "/v1/" + module + ".proto"
 }
 
 // copyTestdata copies testdata/<name> into a fresh directory under h.workDir. Files
