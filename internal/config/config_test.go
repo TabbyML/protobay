@@ -689,6 +689,48 @@ webui:
 	}
 }
 
+// T016:
+func TestWebUISessionConfig(t *testing.T) {
+	cfg := Default()
+	if time.Duration(cfg.WebUI.SessionTTL) != 12*time.Hour || cfg.WebUI.SessionSecret != "" {
+		t.Fatalf("default webui session = %s %q, want 12h and an empty secret", time.Duration(cfg.WebUI.SessionTTL), cfg.WebUI.SessionSecret)
+	}
+	secret := strings.Repeat("s", MinSessionSecretBytes)
+	path := writeConfig(t, "webui:\n  session_ttl: 30m\n  session_secret: \""+secret+"\"\n")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if time.Duration(cfg.WebUI.SessionTTL) != 30*time.Minute || cfg.WebUI.SessionSecret != secret {
+		t.Fatalf("yaml webui session = %+v", cfg.WebUI)
+	}
+	envSecret := strings.Repeat("e", 40)
+	t.Setenv("PBSR_WEBUI_SESSION_TTL", "2h")
+	t.Setenv("PBSR_WEBUI_SESSION_SECRET", envSecret)
+	if cfg, err = Load(path); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if time.Duration(cfg.WebUI.SessionTTL) != 2*time.Hour || cfg.WebUI.SessionSecret != envSecret {
+		t.Fatalf("env webui session = %+v", cfg.WebUI)
+	}
+	t.Setenv("PBSR_WEBUI_SESSION_TTL", "soon")
+	if _, err := Load(""); err == nil {
+		t.Fatal("Load accepted invalid PBSR_WEBUI_SESSION_TTL")
+	}
+
+	for name, mutate := range map[string]func(*Config){
+		"zero ttl":     func(c *Config) { c.WebUI.SessionTTL = 0 },
+		"negative ttl": func(c *Config) { c.WebUI.SessionTTL = Duration(-time.Minute) },
+		"short secret": func(c *Config) { c.WebUI.SessionSecret = strings.Repeat("s", MinSessionSecretBytes-1) },
+	} {
+		c := Default()
+		mutate(&c)
+		if err := c.Validate(); err == nil {
+			t.Errorf("Validate accepted %s", name)
+		}
+	}
+}
+
 // TestConfigExampleMatchesDefaults loads config.example.yaml (strictly, so a
 // misspelled key fails), checks that it documents every Config key, and that
 // every value it shows is the built-in default.

@@ -12,11 +12,14 @@ import (
 )
 
 // routes registers the internal mux (Go 1.22 patterns). Owner names cannot
-// contain "." and "static" is a reserved owner name, so these never shadow
-// Connect paths or each other.
+// contain "." and "static", "login" and "logout" are reserved owner names, so
+// these never shadow Connect paths or each other.
 func (h *Handler) routes() {
 	h.mux.HandleFunc("GET /static/{file}", h.serveStatic)
 	h.mux.HandleFunc("GET /{$}", h.homePage)
+	h.mux.HandleFunc("GET /login", h.loginPage)
+	h.mux.HandleFunc("POST /login", h.loginSubmit)
+	h.mux.HandleFunc("POST /logout", h.logoutSubmit)
 	h.mux.HandleFunc("GET /{owner}", h.ownerPage)
 	h.mux.HandleFunc("GET /{owner}/{module}", h.modulePage)
 	h.mux.HandleFunc("GET /{owner}/{module}/commits", h.commitsPage)

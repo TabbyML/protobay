@@ -30,8 +30,9 @@ while remaining a drop-in target for `buf` clients.
 - Browser-based `buf registry login <host>` via the OAuth2 device flow, approved on a
   built-in verify page with a local password or an optional OpenID Connect provider.
 - Embedded read-only web UI: owners, modules, commits, labels, a source browser, a
-  dependency graph, and API docs generated from your `.proto` files. No JavaScript
-  framework or external assets.
+  dependency graph, and API docs generated from your `.proto` files, with browser sign-in
+  (local password or API token) for private modules. No JavaScript framework or external
+  assets.
 - TLS, or plaintext h2c (HTTP/1.1 + unencrypted HTTP/2) for TLS-terminating reverse proxies.
 - `/healthz` and `/readyz` endpoints and graceful shutdown.
 
@@ -42,10 +43,14 @@ while remaining a drop-in target for `buf` clients.
 - B4 digests are synthesized by the server and are self-consistent only; they are not
   byte-compatible with buf.build's B4 values.
 - Organizations have two fixed roles (`owner`, `member`); no teams or custom roles.
-- The web UI is anonymous-only: it shows public modules and has no sign-in, so private
-  modules are browsable only through `buf` and the API.
-- The device verify page has no lockout beyond a fixed delay after a failed password; put
-  the registry behind a rate-limiting proxy if it is exposed to the internet.
+- Web UI sign-in supports local passwords and API tokens only; OpenID Connect sign-in is
+  available for `buf registry login` (device flow) but not yet for the web UI.
+- Web UI sessions are stateless signed cookies: sign-out revokes a session only in the
+  serving process, so with several replicas (or after a restart) a copied cookie stays
+  valid until it expires (`webui.session_ttl`). Deactivating the user ends all sessions.
+- The device verify page and the web UI sign-in page have no lockout beyond a fixed delay
+  after a failed attempt; put the registry behind a rate-limiting proxy if it is exposed to
+  the internet.
 - No blob garbage collection. Orphaned blobs are harmless and can be cleaned manually.
 
 ## Requirements
@@ -314,10 +319,28 @@ When `webui.enabled` is `true` (the default), the server serves a read-only web 
 | `/<owner>/<module>/docs/<ref>` | API docs: services, RPCs, messages, enums, and comments |
 | `/<owner>/<module>/deps/<ref>` | dependency graph (SVG) and dependency tree |
 
-`<ref>` is a label name or commit ID. The UI shows public modules only; a private module
-returns the same 404 page as a module that does not exist. With
-`auth.allow_anonymous_read: false` every page returns 401. Set `webui.title` to rename the
-site.
+`<ref>` is a label name or commit ID. Set `webui.title` to rename the site.
+
+### Signing in
+
+`/login` signs in with a username and local password (set with
+`pbsr user set-password <username>`) or with an API token (a `pbsr_` token or the bootstrap
+admin token). Signed-in users also see the private modules they can read — their own, their
+organizations', or all of them for admins — marked with a **Private** badge, including docs,
+files, commits, labels, and dependency graphs. Anonymous visitors and users without access
+get the same 404 page as for a module that does not exist, and private modules never appear
+in their listings. With `auth.allow_anonymous_read: false`, unauthenticated requests are
+redirected (303) to `/login`. `Authorization` headers are ignored on web UI pages; only the
+session cookie counts. Sign out with the button in the header.
+
+The session is a stateless `HttpOnly`, `SameSite=Lax` cookie (`Secure` when the server
+terminates TLS or the request arrived over TLS) holding the user ID and expiry, signed with
+HMAC-SHA256; it never contains a password or token. The user is re-checked on every request,
+so deactivating a user ends their sessions. Sign-in and sign-out forms are protected by signed
+CSRF tokens and `Sec-Fetch-Site` checks, and pages served to signed-in users are sent with
+`Cache-Control: no-store`. Sessions last `webui.session_ttl`. Set `webui.session_secret`
+(at least 32 bytes, for example `openssl rand -hex 32`) so sessions survive restarts and are
+accepted by every replica; when empty, a random key is generated at startup.
 
 ## Storage backends
 
@@ -416,6 +439,8 @@ A fully commented example lives in [`config.example.yaml`](config.example.yaml).
 | `registry.validate_on_upload` | `false` | `PBSR_REGISTRY_VALIDATE_ON_UPLOAD` | Compile uploaded modules and reject invalid ones. |
 | `webui.enabled` | `true` | `PBSR_WEBUI_ENABLED` | Serve the web UI at `/`. |
 | `webui.title` | `"pbsr"` | `PBSR_WEBUI_TITLE` | Web UI site title. |
+| `webui.session_ttl` | `"12h"` | `PBSR_WEBUI_SESSION_TTL` | Lifetime of a web UI sign-in session. |
+| `webui.session_secret` | `""` | `PBSR_WEBUI_SESSION_SECRET` | Key (≥ 32 bytes) signing web UI session cookies; empty = random per start. |
 | `log.level` | `"info"` | `PBSR_LOG_LEVEL` | One of `debug`, `info`, `warn`, `error`. |
 | `log.format` | `"text"` | `PBSR_LOG_FORMAT` | One of `text`, `json`. |
 

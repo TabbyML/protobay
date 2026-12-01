@@ -7,8 +7,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -144,5 +147,55 @@ func TestServeWebUIDisabled(t *testing.T) {
 	status, _, body := getBody(t, client, baseURL+"/")
 	if status != http.StatusNotFound || strings.Contains(body, "<html") {
 		t.Fatalf("GET / with webui disabled = %d %q", status, body)
+	}
+}
+
+// TestServeWebUISignIn checks `pbsr serve` wires browser sign-in: the
+// bootstrap admin token pasted on /login yields a session that can browse a
+// private module, with anonymous reads disabled.
+func TestServeWebUISignIn(t *testing.T) {
+	secret := strings.Repeat("x", 32)
+	baseURL, client, stop := startServeForWebUI(t, "auth:\n  allow_anonymous_read: false\nwebui:\n  session_ttl: 1h\n  session_secret: \""+secret+"\"\n")
+	defer stop()
+	modules := modulev1connect.NewModuleServiceClient(client, baseURL)
+	createReq := connect.NewRequest(&modulev1.CreateModulesRequest{Values: []*modulev1.CreateModulesRequest_Value{
+		{OwnerRef: &ownerv1.OwnerRef{Value: &ownerv1.OwnerRef_Name{Name: "admin"}}, Name: "vault", Description: "Vault API", Visibility: modulev1.ModuleVisibility_MODULE_VISIBILITY_PRIVATE},
+	}})
+	createReq.Header().Set("Authorization", "Bearer serve-webui-admin-token")
+	if _, err := modules.CreateModules(context.Background(), createReq); err != nil {
+		t.Fatalf("CreateModules: %v", err)
+	}
+
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := browser.Get(baseURL + "/admin/vault")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login?next=%2Fadmin%2Fvault" {
+		t.Fatalf("anonymous GET /admin/vault = %d %q, want 303 to sign-in", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	status, _, body := getBody(t, browser, baseURL+"/login?next=%2Fadmin%2Fvault")
+	m := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindStringSubmatch(body)
+	if status != http.StatusOK || m == nil || !strings.Contains(body, `name="token"`) {
+		t.Fatalf("GET /login = %d\n%s", status, body)
+	}
+	resp, err = browser.PostForm(baseURL+"/login", url.Values{"csrf_token": {m[1]}, "next": {"/admin/vault"}, "token": {"serve-webui-admin-token"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/admin/vault" {
+		t.Fatalf("POST /login = %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if c := resp.Header.Get("Set-Cookie"); !strings.Contains(c, "Max-Age=3600") || !strings.Contains(c, "HttpOnly") {
+		t.Fatalf("session cookie = %q", resp.Header.Values("Set-Cookie"))
+	}
+	if status, _, body := getBody(t, browser, baseURL+"/admin/vault"); status != http.StatusOK || !strings.Contains(body, "Vault API") || !strings.Contains(body, "Signed in as") {
+		t.Fatalf("signed-in GET /admin/vault = %d\n%s", status, body)
 	}
 }
