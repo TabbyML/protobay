@@ -47,6 +47,11 @@ h4 { font-size: 1rem; margin: 0 0 .4rem; }
 .topbar-inner { display: flex; align-items: center; justify-content: space-between; height: 52px; }
 .brand { font-weight: 700; font-size: 1.1rem; color: var(--fg); }
 .host { color: var(--muted); font-family: var(--mono); font-size: 13px; }
+.topbar-inner .host { margin-right: auto; margin-left: 12px; }
+.account { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.viewer { color: var(--muted); }
+.viewer strong { color: var(--fg); }
+.inline-form { display: inline; margin: 0; }
 .footer { color: var(--muted); font-size: 13px; padding: 32px 16px; border-top: 1px solid var(--border); margin-top: 48px; }
 .muted { color: var(--muted); }
 .hero { padding: 24px 0 8px; }
@@ -86,6 +91,8 @@ h4 { font-size: 1rem; margin: 0 0 .4rem; }
   display: inline-block; padding: 4px 12px; border: 1px solid var(--border); border-radius: 6px;
   background: var(--bg-alt); color: var(--fg); font-size: 13px;
 }
+button.button { cursor: pointer; font: inherit; font-size: 13px; }
+.button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .meta { color: var(--muted); }
 .digest { font-family: var(--mono); font-size: 12px; }
 pre.doc {
@@ -136,3 +143,12 @@ pre.doc {
 .oneof, .nested { margin: .6rem 0 0; font-size: 14px; }
 .error-page { padding: 64px 0; text-align: center; }
 .error-page .status { font-size: 3rem; font-weight: 700; color: var(--muted); margin: 0; }
+.auth { max-width: 380px; margin: 48px auto; }
+.auth-form { display: grid; gap: 6px; margin: 16px 0; }
+.auth-form label { font-weight: 600; font-size: 14px; margin-top: 8px; }
+.auth-form input {
+  padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--bg); color: var(--fg); font: inherit;
+}
+.auth-form .button { margin-top: 12px; padding: 6px 12px; justify-self: start; }
+.alert { border: 1px solid var(--danger); color: var(--danger); border-radius: 6px; padding: 8px 12px; }

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/icycodes/protobuf-registry/internal/auth"
 	"github.com/icycodes/protobuf-registry/internal/compiler"
 	"github.com/icycodes/protobuf-registry/internal/registry"
 	"github.com/icycodes/protobuf-registry/internal/storage"
@@ -728,13 +729,16 @@ func (h *Handler) docsPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	entry, ok := h.docs.Get(c.ID)
+	// Docs link to dependency modules the builder could read, so entries are
+	// per principal: one user's cached doc never reaches another user.
+	cacheKey := c.ID + "|" + auth.FromContext(ctx).UserID
+	entry, ok := h.docs.Get(cacheKey)
 	if !ok {
 		if entry, err = h.buildDoc(ctx, c); err != nil {
 			h.fail(w, r, err)
 			return
 		}
-		h.docs.Add(c.ID, entry)
+		h.docs.Add(cacheKey, entry)
 	}
 	h.render(w, r, http.StatusOK, "docs", hdr.Owner+"/"+hdr.Name+" · docs", docsData{Header: hdr, CommitID: c.ID, Doc: entry.doc})
 }

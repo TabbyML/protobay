@@ -155,12 +155,22 @@ registry:
   validate_on_upload: false
 
 webui:
-  # Serve the read-only Web UI and API doc browser at "/". It shows public
-  # modules only. (env PBSR_WEBUI_ENABLED)
+  # Serve the read-only Web UI and API doc browser at "/". Anonymous visitors
+  # see public modules; users who sign in at /login (password or API token)
+  # also see the private modules they can read. (env PBSR_WEBUI_ENABLED)
   enabled: true
 
   # Site title shown in the header and page titles. (env PBSR_WEBUI_TITLE)
   title: "pbsr"
+
+  # Lifetime of a browser sign-in session. (env PBSR_WEBUI_SESSION_TTL)
+  session_ttl: "12h"
+
+  # HMAC key (at least 32 bytes) signing session cookies and CSRF tokens.
+  # Empty generates a random key at startup, so sessions end when the server
+  # restarts; set the same value on every replica behind a load balancer.
+  # (env PBSR_WEBUI_SESSION_SECRET)
+  session_secret: ""
 
 log:
   # One of debug, info, warn, error. (env PBSR_LOG_LEVEL)

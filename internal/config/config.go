@@ -123,7 +123,15 @@ type Registry struct {
 type WebUI struct {
 	Enabled bool   `yaml:"enabled"`
 	Title   string `yaml:"title"`
+	// T016: SessionTTL is the lifetime of a browser sign-in session cookie.
+	SessionTTL Duration `yaml:"session_ttl"`
+	// T016: SessionSecret is the HMAC key for session and CSRF tokens; empty
+	// generates a random key at startup (sessions end on restart).
+	SessionSecret string `yaml:"session_secret"`
 }
+
+// T016: MinSessionSecretBytes is the minimum length of webui.session_secret.
+const MinSessionSecretBytes = 32
 
 type Log struct {
 	Level  string `yaml:"level"`
@@ -176,6 +184,8 @@ func Default() Config {
 		WebUI: WebUI{
 			Enabled: true,
 			Title:   "pbsr",
+			// T016:
+			SessionTTL: Duration(12 * time.Hour),
 		},
 	}
 }
@@ -278,6 +288,13 @@ func (c Config) Validate() error {
 			}
 		}
 	}
+	// T016:
+	if c.WebUI.SessionTTL <= 0 {
+		return errors.New("config: webui.session_ttl must be positive")
+	}
+	if c.WebUI.SessionSecret != "" && len(c.WebUI.SessionSecret) < MinSessionSecretBytes {
+		return fmt.Errorf("config: webui.session_secret must be at least %d bytes", MinSessionSecretBytes)
+	}
 	switch c.Log.Level {
 	case "debug", "info", "warn", "error":
 	default:
@@ -323,6 +340,8 @@ func applyEnv(cfg *Config) error {
 	envString(&cfg.Log.Format, "PBSR_LOG_FORMAT")
 	// T014:
 	envString(&cfg.WebUI.Title, "PBSR_WEBUI_TITLE")
+	// T016:
+	envString(&cfg.WebUI.SessionSecret, "PBSR_WEBUI_SESSION_SECRET")
 
 	for _, override := range []error{
 		envBool(&cfg.Server.H2C, "PBSR_SERVER_H2C"),
@@ -340,6 +359,8 @@ func applyEnv(cfg *Config) error {
 		envBool(&cfg.Auth.OIDC.AutoCreateUsers, "PBSR_AUTH_OIDC_AUTO_CREATE_USERS"),
 		// T014:
 		envBool(&cfg.WebUI.Enabled, "PBSR_WEBUI_ENABLED"),
+		// T016:
+		envDuration(&cfg.WebUI.SessionTTL, "PBSR_WEBUI_SESSION_TTL"),
 	} {
 		if override != nil {
 			return override

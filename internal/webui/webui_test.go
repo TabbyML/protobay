@@ -7,10 +7,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/icycodes/protobuf-registry/internal/auth"
 	"github.com/icycodes/protobuf-registry/internal/digest"
@@ -191,10 +193,26 @@ func newTestEnv(t *testing.T) *testEnv {
 	upload(registry.UploadInput{Contents: []registry.UploadContent{content("secret", file("acme/secret/v1/secret.proto", secretProto))}})
 	upload(registry.UploadInput{Contents: []registry.UploadContent{content("xss", file(evilPath, "syntax = \"proto3\";\npackage evil;\n"))}})
 
-	env.handler = New(env.reg, meta, Options{Title: "Test Registry", PublicHost: testHost, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err := meta.SetUserPasswordHash(ctx, alice.ID, testPasswordHash(t, alicePassword), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	env.handler = env.newHandler(env.reg, Options{})
 	env.server = httptest.NewServer(env.handler)
 	t.Cleanup(env.server.Close)
 	return env
+}
+
+// newHandler returns a Web UI handler over reg with the test defaults: token
+// sign-in through an authenticator that also accepts testBootstrapToken, and
+// no delay after failed sign-ins.
+func (e *testEnv) newHandler(reg *registry.Service, opts Options) *Handler {
+	opts.Title = "Test Registry"
+	opts.PublicHost = testHost
+	opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	opts.Authenticator = auth.NewAuthenticator(e.meta, auth.Config{AdminToken: testBootstrapToken, AdminUsername: "admin"})
+	h := New(reg, e.meta, opts)
+	h.signInFailDelay = 0
+	return h
 }
 
 type response struct {
@@ -520,19 +538,32 @@ func TestTemplatesHaveNoInlineScriptsOrStyles(t *testing.T) {
 	}
 }
 
-func TestAnonymousReadDisabledRenders401(t *testing.T) {
+func TestAnonymousReadDisabledRedirectsToLogin(t *testing.T) {
 	env := newTestEnv(t)
 	reg := registry.New(env.meta, env.blobs, registry.Options{PublicHost: testHost, AllowAnonymousRead: false})
-	srv := httptest.NewServer(New(reg, env.meta, Options{PublicHost: testHost, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}))
+	srv := httptest.NewServer(env.newHandler(reg, Options{}))
 	defer srv.Close()
-	for _, p := range []string{"/", "/acme", "/acme/weather", "/acme/weather/docs/main", "/acme/secret", "/nobody"} {
-		r := do(t, srv.URL, http.MethodGet, p, "Authorization", "Bearer "+env.adminTok)
-		wantPage(t, r, p, http.StatusUnauthorized, "Sign-in required", "buf registry login bsr.example.com")
+	anon := newBrowser(t, srv.URL)
+	for _, p := range []string{"/", "/acme", "/acme/weather", "/acme/weather/docs/main", "/acme/secret", "/nobody", "/acme/weather/files/main?raw=1"} {
+		r := anon.get(t, p, "Authorization", "Bearer "+env.adminTok)
+		if r.status != http.StatusSeeOther || r.header.Get("Location") != "/login?next="+url.QueryEscape(p) {
+			t.Fatalf("GET %s = %d Location=%q, want 303 to sign-in", p, r.status, r.header.Get("Location"))
+		}
 		wantAbsent(t, r, p, "Weather forecasts", "acme/weather")
 	}
-	if r := do(t, srv.URL, http.MethodGet, "/static/app.css"); r.status != http.StatusOK {
+	if r := anon.get(t, "/static/app.css"); r.status != http.StatusOK {
 		t.Fatalf("static with anonymous read disabled = %d", r.status)
 	}
+	wantPage(t, anon.get(t, "/login?next=%2Facme%2Fsecret"), "/login", http.StatusOK, `name="next" value="/acme/secret"`)
+
+	alice := newBrowser(t, srv.URL)
+	if r := alice.signIn(t, "/acme/secret", "username", "alice", "password", alicePassword); r.header.Get("Location") != "/acme/secret" {
+		t.Fatalf("sign-in redirect = %q, want /acme/secret", r.header.Get("Location"))
+	}
+	wantPage(t, alice.get(t, "/"), "/", http.StatusOK, "acme/weather", "acme/secret")
+	wantPage(t, alice.get(t, "/acme/weather/docs/main"), "docs", http.StatusOK, "WeatherService")
+	wantPage(t, alice.get(t, "/acme/secret"), "/acme/secret", http.StatusOK, "Hidden module")
+	wantPage(t, alice.get(t, "/nobody"), "/nobody", http.StatusNotFound, "Not found")
 }
 
 // TestMountedAlongsideOtherRoutes registers "/" next to Connect-style, health,

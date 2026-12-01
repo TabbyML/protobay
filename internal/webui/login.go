@@ -1,0 +1,247 @@
+package webui
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/icycodes/protobuf-registry/internal/auth"
+	"github.com/icycodes/protobuf-registry/internal/deviceflow"
+	"github.com/icycodes/protobuf-registry/internal/storage"
+)
+
+const (
+	// defaultSignInFailDelay matches the device verify page's delay after a failed sign-in.
+	defaultSignInFailDelay = 500 * time.Millisecond
+	// maxAuthFormBytes bounds POST /login and POST /logout bodies.
+	maxAuthFormBytes = 64 << 10
+
+	msgInvalidCredentials = "Invalid username, password or token."
+	msgCSRFRejected       = "Your sign-in form expired or was not submitted from this site. Please try again."
+	msgCrossSite          = "Cross-site request rejected."
+)
+
+var errInvalidCredentials = errors.New("webui: invalid credentials")
+
+// loginData is the data of login.html.
+type loginData struct {
+	CSRFToken   string
+	Next        string
+	Username    string
+	Error       string
+	TokenSignIn bool
+	// SignedInAs is set when the visitor already has a session.
+	SignedInAs string
+}
+
+// crossSite reports whether the browser marked r as a cross-site request.
+func crossSite(r *http.Request) bool {
+	return strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site")
+}
+
+// safeNext returns next when it is a same-origin absolute path, else "/".
+func safeNext(next string) string {
+	if next == "" || next[0] != '/' || strings.HasPrefix(next, "//") || strings.ContainsAny(next, "\\\r\n\t") {
+		return "/"
+	}
+	u, err := url.Parse(next)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil {
+		return "/"
+	}
+	return next
+}
+
+func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request) {
+	data := loginData{Next: safeNext(r.URL.Query().Get("next"))}
+	if v := viewerFrom(r.Context()); v.Username != "" {
+		data.SignedInAs = v.Username
+	}
+	h.renderLogin(w, r, http.StatusOK, data)
+}
+
+// renderLogin renders the sign-in form with a CSRF token bound to the login
+// CSRF cookie, setting a fresh cookie when the request has none.
+func (h *Handler) renderLogin(w http.ResponseWriter, r *http.Request, status int, data loginData) {
+	if data.SignedInAs == "" {
+		value := ""
+		if c, err := r.Cookie(loginCSRFCookieName); err == nil && len(c.Value) == loginCSRFValueLen {
+			value = c.Value
+		} else {
+			var err error
+			if value, err = randomToken(sessionNonceBytes); err != nil {
+				h.logger.Error("webui login csrf", "error", err)
+				h.renderError(w, r, http.StatusInternalServerError)
+				return
+			}
+			h.setCookie(w, r, loginCSRFCookieName, value, loginCSRFTTL)
+		}
+		data.CSRFToken = h.sessions.loginCSRFToken(value)
+	}
+	data.TokenSignIn = h.opts.Authenticator != nil
+	h.render(w, r, status, "login", "Sign in", data)
+}
+
+// loginCSRFValueLen is the base64url length of a login CSRF cookie value.
+var loginCSRFValueLen = base64.RawURLEncoding.EncodedLen(sessionNonceBytes)
+
+func (h *Handler) loginSubmit(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if crossSite(r) {
+		h.renderLogin(w, r, http.StatusForbidden, loginData{Next: "/", Error: msgCrossSite})
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxAuthFormBytes)
+	if err := r.ParseForm(); err != nil {
+		h.renderLogin(w, r, http.StatusBadRequest, loginData{Next: "/", Error: "Invalid form submission."})
+		return
+	}
+	data := loginData{Next: safeNext(r.PostForm.Get("next")), Username: strings.TrimSpace(r.PostForm.Get("username"))}
+	c, err := r.Cookie(loginCSRFCookieName)
+	if err != nil || c.Value == "" || !h.sessions.validMAC(purposeLoginCSRF, c.Value, r.PostForm.Get("csrf_token")) {
+		data.Error = msgCSRFRejected
+		h.renderLogin(w, r, http.StatusForbidden, data)
+		return
+	}
+
+	method := "password"
+	token := strings.TrimSpace(r.PostForm.Get("token"))
+	var userID string
+	if token != "" {
+		method = "token"
+		userID, err = h.verifyToken(ctx, token)
+	} else {
+		userID, err = h.verifyPassword(ctx, data.Username, r.PostForm.Get("password"))
+	}
+	if err != nil {
+		if !errors.Is(err, errInvalidCredentials) {
+			h.logger.Error("webui sign-in failed", "method", method, "error", err)
+			h.renderError(w, r, http.StatusInternalServerError)
+			return
+		}
+		h.logger.Info("webui sign-in rejected", "method", method)
+		sleepContext(ctx, h.signInFailDelay)
+		data.Error = msgInvalidCredentials
+		h.renderLogin(w, r, http.StatusUnauthorized, data)
+		return
+	}
+
+	value, s, err := h.sessions.issue(userID)
+	if err != nil {
+		h.logger.Error("webui issue session", "error", err)
+		h.renderError(w, r, http.StatusInternalServerError)
+		return
+	}
+	h.setCookie(w, r, sessionCookieName, value, s.ExpiresAt.Sub(s.IssuedAt))
+	h.clearCookie(w, r, loginCSRFCookieName)
+	h.logger.Info("webui sign-in", "method", method, "user_id", userID)
+	h.redirect(w, r, data.Next)
+}
+
+// verifyToken resolves a pasted API token (pbsr_… or the bootstrap admin
+// token) through the bearer-token authenticator. The token itself never
+// reaches the cookie.
+func (h *Handler) verifyToken(ctx context.Context, token string) (string, error) {
+	if h.opts.Authenticator == nil {
+		return "", errInvalidCredentials
+	}
+	p, err := h.opts.Authenticator.Authenticate(ctx, token)
+	if errors.Is(err, auth.ErrUnauthenticated) {
+		return "", errInvalidCredentials
+	}
+	if err != nil {
+		return "", err
+	}
+	return p.UserID, nil
+}
+
+// verifyPassword checks a username and password against the PBKDF2-SHA256
+// hash set with `pbsr user set-password`. Unknown users and users without a
+// password still run one PBKDF2 derivation so timing does not reveal them.
+func (h *Handler) verifyPassword(ctx context.Context, username, password string) (string, error) {
+	if username == "" || password == "" {
+		return "", errInvalidCredentials
+	}
+	user, err := h.meta.GetUserByUsername(ctx, username)
+	if errors.Is(err, storage.ErrNotFound) {
+		deviceflow.VerifyPassword(dummyPasswordHash(), password)
+		return "", errInvalidCredentials
+	}
+	if err != nil {
+		return "", err
+	}
+	hash, err := h.meta.GetUserPasswordHash(ctx, user.ID)
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return "", err
+	}
+	if hash == "" {
+		deviceflow.VerifyPassword(dummyPasswordHash(), password)
+		return "", errInvalidCredentials
+	}
+	if !deviceflow.VerifyPassword(hash, password) || user.Deactivated {
+		return "", errInvalidCredentials
+	}
+	return user.ID, nil
+}
+
+// dummyPasswordHash is a valid hash of a random password, computed once.
+var dummyPasswordHash = sync.OnceValue(func() string {
+	pw, err := randomToken(24)
+	if err != nil {
+		return ""
+	}
+	hash, err := deviceflow.HashPassword(pw)
+	if err != nil {
+		return ""
+	}
+	return hash
+})
+
+func (h *Handler) logoutSubmit(w http.ResponseWriter, r *http.Request) {
+	if crossSite(r) {
+		h.renderError(w, r, http.StatusForbidden)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxAuthFormBytes)
+	if err := r.ParseForm(); err != nil {
+		h.renderError(w, r, http.StatusBadRequest)
+		return
+	}
+	v := viewerFrom(r.Context())
+	if v.Username == "" {
+		// No valid session: nothing to protect, just drop any stale cookie.
+		h.clearCookie(w, r, sessionCookieName)
+		h.redirect(w, r, "/")
+		return
+	}
+	if !h.sessions.validMAC(purposeLogoutCSRF, v.session.Nonce, r.PostForm.Get("csrf_token")) {
+		h.renderError(w, r, http.StatusForbidden)
+		return
+	}
+	h.sessions.revoke(v.session)
+	h.clearCookie(w, r, sessionCookieName)
+	h.logger.Info("webui sign-out", "user_id", v.session.UserID)
+	h.redirect(w, r, "/")
+}
+
+// redirect answers with 303 See Other to a same-origin path.
+func (h *Handler) redirect(w http.ResponseWriter, r *http.Request, to string) {
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+func sleepContext(ctx context.Context, d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	}
+}

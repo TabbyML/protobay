@@ -3,10 +3,6 @@
   <p class="status">{{.Status}}</p>
   <h1>{{.Heading}}</h1>
   <p>{{.Message}}</p>
-  {{if eq .Status 401}}
-  <p>With an access token you can still use the registry from the command line, for example
-    <code>buf registry login {{.Host}}</code> followed by <code>buf export {{.Host}}/&lt;owner&gt;/&lt;module&gt;</code>.</p>
-  {{end}}
   <p><a href="/">Back to the directory</a></p>
 </section>
 {{end}}

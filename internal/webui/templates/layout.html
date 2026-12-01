@@ -13,13 +13,24 @@
   <div class="container topbar-inner">
     <a class="brand" href="/">{{.Site}}</a>
     <span class="host">{{host}}</span>
+    <nav class="account" aria-label="Account">
+      {{if .Viewer.Username}}
+      <span class="viewer">Signed in as <strong id="viewer-name">{{.Viewer.Username}}</strong></span>
+      <form method="post" action="/logout" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{.Viewer.CSRFToken}}">
+        <button type="submit" class="button">Sign out</button>
+      </form>
+      {{else}}
+      <a class="button" href="/login">Sign in</a>
+      {{end}}
+    </nav>
   </div>
 </header>
 <main class="container">
 {{template "content" .Data}}
 </main>
 <footer class="container footer">
-  Served by <a href="/">{{.Site}}</a> · read-only public view · use the <code>buf</code> CLI with an access token for private modules
+  Served by <a href="/">{{.Site}}</a> · read-only view · use the <code>buf</code> CLI with an access token to push modules
 </footer>
 </body>
 </html>

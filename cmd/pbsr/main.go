@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/icycodes/protobuf-registry/internal/auth"
@@ -279,6 +280,11 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 			Title:      cfg.WebUI.Title,
 			PublicHost: cfg.Server.PublicHost,
 			Logger:     logger,
+			// T016: browser sign-in (password or API token) and session cookies.
+			Authenticator: authn,
+			SessionTTL:    time.Duration(cfg.WebUI.SessionTTL),
+			SessionSecret: []byte(cfg.WebUI.SessionSecret),
+			SecureCookies: cfg.Server.TLS.CertFile != "",
 		}))
 	}
 	return nil

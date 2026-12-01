@@ -2,9 +2,11 @@
 // directory, module pages, file/source viewer, commits and labels, dependency
 // graph and generated Protobuf API docs.
 //
-// Every request runs as the anonymous principal through registry.Service, so
-// module visibility and auth.allow_anonymous_read are enforced by the registry.
-// The handler is mounted on the server mux only at "/" and routes internally.
+// Every request runs through registry.Service as the principal of its signed
+// browser session cookie (see /login), or as the anonymous principal, so module
+// visibility and auth.allow_anonymous_read are enforced by the registry.
+// Authorization headers are ignored on these browser routes. The handler is
+// mounted on the server mux only at "/" and routes internally.
 package webui
 
 import (
@@ -18,8 +20,10 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/icycodes/protobuf-registry/internal/auth"
 	"github.com/icycodes/protobuf-registry/internal/registry"
@@ -40,6 +44,16 @@ type Options struct {
 	Title      string // site title; "" = "pbsr"
 	PublicHost string // registry host used in buf CLI snippets
 	Logger     *slog.Logger
+	// Authenticator verifies API tokens pasted into the sign-in form; nil
+	// disables token sign-in (password sign-in stays available).
+	Authenticator *auth.Authenticator
+	// SessionTTL is the browser session lifetime; 0 = 12h.
+	SessionTTL time.Duration
+	// SessionSecret keys session and CSRF HMACs; empty = random per process.
+	SessionSecret []byte
+	// SecureCookies sets the Secure cookie attribute (the server terminates
+	// TLS). It is also set for requests that arrive over TLS.
+	SecureCookies bool
 }
 
 // Handler serves the Web UI.
@@ -52,6 +66,9 @@ type Handler struct {
 	pages  map[string]*template.Template
 	assets map[string]staticAsset
 	docs   *lruCache[*docEntry]
+
+	sessions        *sessionManager
+	signInFailDelay time.Duration
 }
 
 // staticAsset is an embedded static file with its content-hash version.
@@ -76,6 +93,9 @@ func New(reg *registry.Service, meta storage.MetadataStore, opts Options) *Handl
 		logger: opts.Logger,
 		mux:    http.NewServeMux(),
 		docs:   newLRUCache[*docEntry](docCacheSize),
+
+		sessions:        newSessionManager(opts.SessionSecret, opts.SessionTTL),
+		signInFailDelay: defaultSignInFailDelay,
 	}
 	h.assets = loadAssets()
 	h.pages = parsePages(h.templateFuncs())
@@ -128,25 +148,47 @@ func parsePages(funcs template.FuncMap) map[string]*template.Template {
 	return pages
 }
 
-// ServeHTTP sets security headers, forces the anonymous principal and dispatches.
+// ServeHTTP sets security headers, resolves the principal from the session
+// cookie (never from Authorization headers) and dispatches.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hdr := w.Header()
 	hdr.Set("Content-Security-Policy", contentSecurityPolicy)
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Set("X-Frame-Options", "DENY")
 	hdr.Set("Referrer-Policy", "same-origin")
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		hdr.Set("Allow", "GET, HEAD")
+	authPath := r.URL.Path == "/login" || r.URL.Path == "/logout"
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && (r.Method != http.MethodPost || !authPath) {
+		if authPath {
+			hdr.Set("Allow", "GET, HEAD, POST")
+		} else {
+			hdr.Set("Allow", "GET, HEAD")
+		}
 		h.renderError(w, r, http.StatusMethodNotAllowed)
 		return
 	}
-	// Phase 2 UI is anonymous-only: never act on credentials a caller may send.
-	ctx := auth.WithPrincipal(r.Context(), auth.Principal{})
-	r = r.WithContext(ctx)
-	if !strings.HasPrefix(r.URL.Path, "/static/") {
+	if strings.HasPrefix(r.URL.Path, "/static/") {
+		h.mux.ServeHTTP(w, r)
+		return
+	}
+	hdr.Add("Vary", "Cookie")
+	p, v, clear, err := h.sessionPrincipal(r)
+	if err != nil {
+		h.logger.Error("webui session lookup failed", "error", err)
+		h.renderError(w, r, http.StatusInternalServerError)
+		return
+	}
+	if clear {
+		h.clearCookie(w, r, sessionCookieName)
+	}
+	if p.Authenticated() {
+		// Pages of signed-in users may show private modules: never cache them.
+		hdr.Set("Cache-Control", "no-store")
+	}
+	r = r.WithContext(withViewer(auth.WithPrincipal(r.Context(), p), v))
+	if !authPath {
 		if err := h.checkBrowsable(r); err != nil {
 			if errors.Is(err, registry.ErrUnauthenticated) {
-				h.renderError(w, r, http.StatusUnauthorized)
+				h.redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()))
 				return
 			}
 			h.fail(w, r, err)
@@ -156,9 +198,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mux.ServeHTTP(w, r)
 }
 
-// checkBrowsable returns registry.ErrUnauthenticated when anonymous reads are
-// disabled. The registry's anonymous-read gate runs before any lookup, so a
-// 401 here never depends on the requested resource.
+// checkBrowsable returns registry.ErrUnauthenticated for anonymous requests
+// when anonymous reads are disabled. The registry's anonymous-read gate runs
+// before any lookup, so the sign-in redirect never depends on the resource.
 func (h *Handler) checkBrowsable(r *http.Request) error {
 	_, _, err := h.reg.ListOrganizations(r.Context(), registry.ListOrganizationsInput{Page: storage.Page{Size: 1}})
 	return err
@@ -169,7 +211,6 @@ type errorPage struct {
 	Status  int
 	Heading string
 	Message string
-	Host    string
 }
 
 // fail renders the error page matching err. Called after checkBrowsable, so an
@@ -189,14 +230,17 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func (h *Handler) renderError(w http.ResponseWriter, r *http.Request, status int) {
-	p := errorPage{Status: status, Host: h.opts.PublicHost}
+	p := errorPage{Status: status}
 	switch status {
-	case http.StatusUnauthorized:
-		p.Heading = "Sign-in required"
-		p.Message = "This registry does not allow anonymous browsing. Use the buf CLI or the API with an access token."
+	case http.StatusBadRequest:
+		p.Heading = "Bad request"
+		p.Message = "The request could not be read."
+	case http.StatusForbidden:
+		p.Heading = "Request rejected"
+		p.Message = "The request could not be verified as coming from this site. Reload the page and try again."
 	case http.StatusNotFound:
 		p.Heading = "Not found"
-		p.Message = "The page you requested does not exist or is not public."
+		p.Message = "The page you requested does not exist or you do not have access to it."
 	case http.StatusMethodNotAllowed:
 		p.Heading = "Method not allowed"
 		p.Message = "The Web UI is read-only."
@@ -211,7 +255,11 @@ func (h *Handler) renderError(w http.ResponseWriter, r *http.Request, status int
 type layoutData struct {
 	Site      string
 	PageTitle string
-	Data      any
+	// Viewer is the signed-in user shown in the nav bar. Error pages always
+	// get the zero (anonymous) viewer so their bodies never depend on who
+	// asked: a private module's 404 is byte-identical for everyone.
+	Viewer viewer
+	Data   any
 }
 
 // render executes page into a buffer first so template errors never produce
@@ -221,8 +269,12 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, pag
 	if !ok {
 		panic(fmt.Sprintf("webui: unknown page template %q", page))
 	}
+	ld := layoutData{Site: h.opts.Title, PageTitle: title, Data: data}
+	if page != "error" {
+		ld.Viewer = viewerFrom(r.Context())
+	}
 	var buf bytes.Buffer
-	if err := t.ExecuteTemplate(&buf, "layout", layoutData{Site: h.opts.Title, PageTitle: title, Data: data}); err != nil {
+	if err := t.ExecuteTemplate(&buf, "layout", ld); err != nil {
 		h.logger.Error("webui render failed", "page", page, "error", err)
 		if page != "error" {
 			h.renderError(w, r, http.StatusInternalServerError)
@@ -232,7 +284,11 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, pag
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
+	if page == "login" {
+		w.Header().Set("Cache-Control", "no-store")
+	} else if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
 	w.WriteHeader(status)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(buf.Bytes())
