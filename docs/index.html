@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>protobay — a self-hosted Buf Schema Registry</title>
+  <meta name="description" content="protobay is a self-hosted Buf Schema Registry (BSR) in a single Go binary, compatible with the official buf CLI. SQLite or PostgreSQL, local filesystem or S3/R2/MinIO, and an embedded web UI with generated API docs and dependency graphs.">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="protobay">
+  <meta property="og:title" content="protobay — a self-hosted Buf Schema Registry">
+  <meta property="og:description" content="A self-hosted Buf Schema Registry, in one Go binary. Drop-in for the official buf CLI.">
+  <meta property="og:url" content="https://icycodes.github.io/protobay/">
+  <meta property="og:image" content="https://icycodes.github.io/protobay/assets/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="protobay — a self-hosted Buf Schema Registry, in one Go binary">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="protobay — a self-hosted Buf Schema Registry">
+  <meta name="twitter:description" content="A self-hosted Buf Schema Registry, in one Go binary. Drop-in for the official buf CLI.">
+  <meta name="twitter:image" content="https://icycodes.github.io/protobay/assets/og.png">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <nav class="nav" aria-label="Primary">
+      <a class="brand" href="#top">protobay</a>
+      <div class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#quickstart">Quickstart</a>
+        <a class="nav-gh" href="https://github.com/icycodes/protobay">GitHub <span aria-hidden="true">★</span></a>
+      </div>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <h1>A self-hosted Buf Schema Registry, in one Go binary.</h1>
+      <p class="lede">
+        Drop-in for the official <code>buf</code> CLI. SQLite or PostgreSQL. Local filesystem
+        or S3/R2/MinIO. An embedded web UI with generated API docs and dependency graphs.
+      </p>
+      <p class="cta">
+        <a class="btn btn-primary" href="#quickstart">Get started</a>
+        <a class="btn" href="https://github.com/icycodes/protobay">GitHub</a>
+      </p>
+      <p class="badges">
+        <span>Apache-2.0</span><span class="dot" aria-hidden="true">·</span>
+        <span>Go</span><span class="dot" aria-hidden="true">·</span>
+        <span>no cgo</span><span class="dot" aria-hidden="true">·</span>
+        <span>single static binary</span>
+      </p>
+    </section>
+
+    <section id="features" aria-labelledby="features-h">
+      <h2 id="features-h">What you get</h2>
+      <div class="cards">
+        <article class="card">
+          <h3>Drop-in <code>buf</code> CLI compatibility</h3>
+          <p>
+            Works with the official CLI: <code>buf registry login</code> (device flow or
+            <code>--token-stdin</code>), <code>buf push</code>, <code>buf dep update</code>,
+            <code>buf export</code>, <code>buf breaking</code>, and
+            <code>buf registry organization create</code>.
+          </p>
+        </article>
+        <article class="card">
+          <h3>One binary, minimal deps</h3>
+          <p>
+            A single static Go binary. SQLite by default (<code>modernc.org/sqlite</code>, no
+            cgo), or PostgreSQL for metadata. No runtime services required to start.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Built-in web UI + API docs</h3>
+          <p>
+            Owners, modules, commits, labels, a source browser, dependency graphs, and API docs
+            generated from your <code>.proto</code> files. No JavaScript framework or external
+            assets.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Real access control</h3>
+          <p>
+            Users, organizations with <code>owner</code>/<code>member</code> roles, bearer
+            tokens, browser device login, optional OIDC SSO, and private modules.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <section id="quickstart" aria-labelledby="quickstart-h">
+      <h2 id="quickstart-h">Quickstart</h2>
+      <p>
+        Build the binary, prepare a database, create an admin user and token, then start the
+        server.
+      </p>
+      <div class="code">
+        <button type="button" class="copy" aria-label="Copy quickstart commands">Copy</button>
+        <pre><code>git clone https://github.com/icycodes/protobay.git
+cd protobay
+
+make build                       # produces bin/protobay (or: go build -o bin/protobay ./cmd/protobay)
+
+cp config.example.yaml protobay.yaml
+./bin/protobay migrate --config protobay.yaml                       # apply DB migrations
+./bin/protobay user create admin --admin --config protobay.yaml     # create the admin user
+./bin/protobay token create --user admin --config protobay.yaml     # prints the token once</code></pre>
+      </div>
+      <p>Start the server, passing the token as the bootstrap admin token:</p>
+      <div class="code">
+        <button type="button" class="copy" aria-label="Copy serve command">Copy</button>
+        <pre><code>PROTOBAY_ADMIN_TOKEN=&lt;token-from-above&gt; ./bin/protobay serve --config protobay.yaml</code></pre>
+      </div>
+      <p class="note">
+        With no <code>--config</code>, the server runs on its built-in defaults
+        (<code>:8080</code>, data in <code>./data</code>). Open
+        <code>http://localhost:8080/</code> for the web UI.
+      </p>
+      <p>Prefer containers? The image runs as a non-root user and migrates on first start:</p>
+      <div class="code">
+        <button type="button" class="copy" aria-label="Copy Docker command">Copy</button>
+        <pre><code>make docker-build &amp;&amp; docker run --rm -p 8080:8080 -v protobay-data:/data -e PROTOBAY_ADMIN_TOKEN=secret protobay:latest</code></pre>
+      </div>
+
+      <h3>Point <code>buf</code> at it</h3>
+      <p>Name your module in <code>buf.yaml</code> using <code>&lt;public_host&gt;/&lt;owner&gt;/&lt;module&gt;</code>:</p>
+      <div class="code">
+        <button type="button" class="copy" aria-label="Copy buf.yaml snippet">Copy</button>
+        <pre><code>version: v2
+modules:
+  - path: proto
+    name: localhost:8080/acme/weather</code></pre>
+      </div>
+      <div class="code">
+        <button type="button" class="copy" aria-label="Copy buf login and push commands">Copy</button>
+        <pre><code>buf registry login localhost:8080
+buf push --create --create-visibility public</code></pre>
+      </div>
+    </section>
+
+    <section id="screenshots" aria-labelledby="screenshots-h">
+      <h2 id="screenshots-h">The web UI</h2>
+      <p>
+        The embedded read-only UI ships with the server. Screenshots below are from a running
+        instance.
+      </p>
+      <figure class="shot shot-large">
+        <img src="assets/module.png" width="1440" height="945"
+             alt="protobay module overview page for acme/weather showing the README, license, file list, and a buf.yaml dependency snippet.">
+        <figcaption>
+          Module overview: README, license, file list, and a <code>buf.yaml</code> dependency
+          snippet.
+        </figcaption>
+      </figure>
+      <div class="shot-grid">
+        <figure class="shot">
+          <img src="assets/home.png" width="1440" height="900"
+               alt="protobay home page listing organizations, users, and the most recently created public modules.">
+          <figcaption>Home: organizations, users, and recently created public modules.</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="assets/docs.png" width="1440" height="2170"
+               alt="Generated API documentation page listing services, RPCs, messages, enums, and their comments.">
+          <figcaption>Generated API docs: services, RPCs, messages, enums, and comments.</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="assets/deps.png" width="1440" height="938"
+               alt="Module dependency page showing an SVG dependency graph and a dependency tree.">
+          <figcaption>Dependency graph (SVG) and dependency tree.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="buf-cli" aria-labelledby="buf-cli-h">
+      <h2 id="buf-cli-h">Works with the <code>buf</code> CLI</h2>
+      <p>
+        The registry speaks the BSR ConnectRPC surface over Connect, gRPC, and gRPC-Web, so the
+        real <code>buf</code> CLI drives it without a plugin.
+      </p>
+
+      <h3>Name the module</h3>
+      <p>
+        The name is <code>&lt;public_host&gt;/&lt;owner&gt;/&lt;module&gt;</code>. The host must
+        match <code>server.public_host</code> exactly, or digest verification breaks.
+      </p>
+      <div class="code">
+        <button type="button" class="copy" aria-label="Copy buf.yaml module name">Copy</button>
+        <pre><code>version: v2
+modules:
+  - path: proto
+    name: localhost:8080/acme/weather</code></pre>
+      </div>
+
+      <h3>Log in</h3>
+      <p>
+        Browser-based device flow, or <code>--token-stdin</code> with a token from
+        <code>protobay token create</code>. The token is stored in <code>~/.netrc</code>.
+      </p>
+      <div class="code">
+        <button type="button" class="copy" aria-label="Copy buf registry login">Copy</button>
+        <pre><code>buf registry login localhost:8080</code></pre>
+      </div>
+
+      <h3>Push a module</h3>
+      <p>
+        <code>--create</code> creates the module on first push. Visibility defaults to private,
+        so pass <code>--create-visibility public</code> for a public module.
+      </p>
+      <div class="code">
+        <button type="button" class="copy" aria-label="Copy buf push command">Copy</button>
+        <pre><code>buf push --create --create-visibility public</code></pre>
+      </div>
+
+      <h3>Resolve deps and check breaking changes</h3>
+      <p>
+        Pin dependencies in <code>buf.lock</code>, then check for breaking changes against the
+        registry's default label.
+      </p>
+      <div class="code">
+        <button type="button" class="copy" aria-label="Copy buf dep update and breaking commands">Copy</button>
+        <pre><code>buf dep update
+buf breaking . --against-registry</code></pre>
+      </div>
+    </section>
+
+    <section id="details" aria-labelledby="details-h">
+      <h2 id="details-h">Features in depth</h2>
+
+      <h3>Protocol and digests</h3>
+      <ul>
+        <li>BSR-compatible ConnectRPC surface over Connect, gRPC, and gRPC-Web.</li>
+        <li>B5 (SHAKE256) module digests computed byte-for-byte the same way as <code>buf</code>, so clients verify digests locally.</li>
+        <li>FileDescriptorSet generation by compiling uploaded modules.</li>
+      </ul>
+
+      <h3>Storage</h3>
+      <ul>
+        <li>Metadata in SQLite (default, no cgo) or PostgreSQL.</li>
+        <li>Content-addressed blobs on the local filesystem or any S3-compatible store (AWS S3, Cloudflare R2, MinIO).</li>
+        <li>PostgreSQL plus S3 keeps no local state, so replicas are stateless.</li>
+      </ul>
+
+      <h3>Auth and access</h3>
+      <ul>
+        <li>Bearer-token authentication with a bootstrap admin token.</li>
+        <li>OAuth2 device flow for browser-based <code>buf registry login</code>; optional OpenID Connect SSO.</li>
+        <li>Organizations with <code>owner</code>/<code>member</code> roles and private modules.</li>
+        <li>Optional anonymous read access to public modules.</li>
+      </ul>
+
+      <h3>Web UI</h3>
+      <ul>
+        <li>Owners, modules, commits, labels, and a source browser.</li>
+        <li>Dependency graph and generated API docs from your <code>.proto</code> files.</li>
+        <li>Browser sign-in with a local password or API token for private modules.</li>
+      </ul>
+
+      <h3>Operations</h3>
+      <ul>
+        <li>TLS directly, or plaintext h2c behind a TLS-terminating reverse proxy.</li>
+        <li><code>/healthz</code> and <code>/readyz</code> endpoints, and graceful shutdown.</li>
+        <li>Docker image; migrations run automatically on startup.</li>
+        <li>Backup and restore: copy the data directory, or snapshot the database and copy blobs separately.</li>
+      </ul>
+    </section>
+
+    <section id="compare" aria-labelledby="compare-h">
+      <h2 id="compare-h">How protobay compares</h2>
+      <div class="table-wrap">
+        <table>
+          <caption class="visually-hidden">Comparison of protobay and the hosted buf.build registry</caption>
+          <thead>
+            <tr>
+              <th scope="col">Aspect</th>
+              <th scope="col">protobay</th>
+              <th scope="col">buf.build</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Hosting</th>
+              <td>Self-hosted, on your infrastructure</td>
+              <td>Hosted, managed BSR</td>
+            </tr>
+            <tr>
+              <th scope="row">License</th>
+              <td>Apache-2.0, open source</td>
+              <td>Proprietary service</td>
+            </tr>
+            <tr>
+              <th scope="row">Works with the <code>buf</code> CLI</th>
+              <td>Yes</td>
+              <td>Yes</td>
+            </tr>
+            <tr>
+              <th scope="row">Storage you control</th>
+              <td>SQLite or PostgreSQL; your local FS or S3/R2/MinIO</td>
+              <td>Managed by the service</td>
+            </tr>
+            <tr>
+              <th scope="row">Web UI</th>
+              <td>Included, embedded (read-only)</td>
+              <td>Hosted</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">
+        protobay is an independent project and is not affiliated with Buf Technologies.
+      </p>
+    </section>
+
+    <section id="limitations" aria-labelledby="limitations-h">
+      <h2 id="limitations-h">Limitations</h2>
+      <p>Known and deliberate limits — worth reading before you deploy.</p>
+      <ul>
+        <li>
+          <strong>B4 digests are synthesized.</strong> They are self-consistent only and are not
+          byte-compatible with buf.build's B4 values. Modern <code>buf</code> does not upload
+          the workspace <code>buf.yaml</code>/<code>buf.lock</code>, so the server cannot
+          reconstruct buf.build's exact B4 inputs; the digest it generates is meaningful only
+          within this registry.
+        </li>
+        <li>
+          <strong>No cross-registry dependencies.</strong> External modules such as
+          <code>buf.build/googleapis</code> are not supported. The v1 push protocol carries no
+          registry host for a dependency, so an external module cannot be named; only the legacy
+          v1beta1 reference has a <code>registry</code> field, and the v1beta1
+          <code>UploadService</code> is not mounted. Federation is out of scope.
+        </li>
+        <li>
+          <strong>Two fixed roles.</strong> Organizations have <code>owner</code> and
+          <code>member</code> only — no teams or custom roles.
+        </li>
+        <li>
+          <strong>Web UI OIDC is not supported.</strong> The web UI signs in with a local
+          password or an API token. OpenID Connect is available for
+          <code>buf registry login</code> (device flow) but not yet for the web UI.
+        </li>
+        <li>
+          <strong>Best-effort web UI sign-out.</strong> Sessions are stateless signed cookies:
+          sign-out revokes a session only in the serving process, so with several replicas (or
+          after a restart) a copied cookie stays valid until it expires. Deactivating the user
+          ends all sessions.
+        </li>
+        <li>
+          <strong>No built-in login throttling.</strong> The device verify page and the web UI
+          sign-in page have no lockout beyond a fixed delay after a failed attempt. Put the
+          registry behind a rate-limiting proxy if it is exposed to the internet.
+        </li>
+        <li>
+          <strong>No blob garbage collection.</strong> Orphaned blobs are harmless and can be
+          cleaned manually.
+        </li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p class="foot-links">
+      <a href="https://github.com/icycodes/protobay">GitHub repo</a>
+      <span aria-hidden="true">·</span>
+      <a href="https://github.com/icycodes/protobay/issues">Issues</a>
+      <span aria-hidden="true">·</span>
+      <a href="https://github.com/icycodes/protobay#readme">README</a>
+    </p>
+    <p>
+      Licensed under Apache-2.0. Built with Go. Independent project, not affiliated with Buf
+      Technologies.
+    </p>
+  </footer>
+
+  <script>
+    (function () {
+      function fallback(text, done) {
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "absolute";
+        ta.style.left = "-9999px";
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); } catch (e) {}
+        document.body.removeChild(ta);
+        done();
+      }
+      document.querySelectorAll(".copy").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var code = btn.parentElement.querySelector("code");
+          if (!code) return;
+          var text = code.innerText;
+          var done = function () {
+            var prev = btn.textContent;
+            btn.textContent = "Copied";
+            btn.classList.add("copied");
+            setTimeout(function () {
+              btn.textContent = prev;
+              btn.classList.remove("copied");
+            }, 1500);
+          };
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(done, function () { fallback(text, done); });
+          } else {
+            fallback(text, done);
+          }
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
