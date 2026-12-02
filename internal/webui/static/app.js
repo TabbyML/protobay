@@ -1,4 +1,4 @@
-// pbsr Web UI: copy-to-clipboard, file tree toggles, client-side filtering.
+// protobay Web UI: copy-to-clipboard, file tree toggles, client-side filtering.
 // Loaded as an external deferred script (CSP: default-src 'self').
 (function () {
   "use strict";

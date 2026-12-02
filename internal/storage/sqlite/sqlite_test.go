@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 // baseTime is a fixed, microsecond-aligned timestamp for deterministic tests.
@@ -18,7 +18,7 @@ var baseTime = time.Date(2026, 1, 2, 3, 4, 5, 123456000, time.UTC)
 
 func openTestStore(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "pbsr.db"))
+	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "protobay.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -81,7 +81,7 @@ func countRows(t *testing.T, s *Store, table string) int {
 
 func TestOpenAppliesMigrationsAndIsIdempotent(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "nested", "pbsr.db")
+	path := filepath.Join(t.TempDir(), "nested", "protobay.db")
 	s, err := Open(ctx, path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -137,7 +137,7 @@ func TestPragmas(t *testing.T) {
 }
 
 func TestPingAndClose(t *testing.T) {
-	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "pbsr.db"))
+	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "protobay.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 func TestCreateModulesDefaultsAndDuplicate(t *testing.T) {

@@ -25,9 +25,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/registry"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/registry"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 //go:embed templates/*.html static/*
@@ -41,7 +41,7 @@ const docCacheSize = 128
 
 // Options configures the Web UI.
 type Options struct {
-	Title      string // site title; "" = "pbsr"
+	Title      string // site title; "" = "protobay"
 	PublicHost string // registry host used in buf CLI snippets
 	Logger     *slog.Logger
 	// Authenticator verifies API tokens pasted into the sign-in form; nil
@@ -81,7 +81,7 @@ type staticAsset struct {
 // New returns the Web UI handler. Mount it on the server mux at "/" only.
 func New(reg *registry.Service, meta storage.MetadataStore, opts Options) *Handler {
 	if opts.Title == "" {
-		opts.Title = "pbsr"
+		opts.Title = "protobay"
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()

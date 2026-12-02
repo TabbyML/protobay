@@ -1,4 +1,4 @@
-// Package httpapi serves the pbsr JSON API mounted at /api/v1/ (organization
+// Package httpapi serves the protobay JSON API mounted at /api/v1/ (organization
 // membership management). Requests authenticate with the same bearer tokens as
 // the Connect API.
 package httpapi
@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/registry"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/registry"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 // Prefix is the server mux pattern the handler is mounted under.

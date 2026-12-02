@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 func graphIDs(g Graph) []string {

@@ -7,17 +7,17 @@ import (
 	"io"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/config"
-	"github.com/icycodes/protobuf-registry/internal/httpapi"
-	"github.com/icycodes/protobuf-registry/internal/registry"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/config"
+	"github.com/icycodes/protobay/internal/httpapi"
+	"github.com/icycodes/protobay/internal/registry"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 const orgUsage = `Usage:
-  pbsr org create <name> [--owner <username>] [--description <text>] [--config <path>]
-  pbsr org member add <org> <username> [--role member|owner] [--config <path>]
-  pbsr org member remove <org> <username> [--config <path>]
-  pbsr org member list <org> [--config <path>]
+  protobay org create <name> [--owner <username>] [--description <text>] [--config <path>]
+  protobay org member add <org> <username> [--role member|owner] [--config <path>]
+  protobay org member remove <org> <username> [--config <path>]
+  protobay org member list <org> [--config <path>]
 `
 
 func (c cli) runOrg(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -51,16 +51,16 @@ func (c cli) runOrg(ctx context.Context, args []string, stdout, stderr io.Writer
 func (c cli) openMetaForCLI(ctx context.Context, configPath string, stderr io.Writer) (storage.MetadataStore, int) {
 	cfg, err := config.Load(configPath)
 	if err != nil {
-		fmt.Fprintf(stderr, "pbsr: %v\n", err)
+		fmt.Fprintf(stderr, "protobay: %v\n", err)
 		return nil, 1
 	}
 	if c.openMeta == nil {
-		fmt.Fprintln(stderr, "pbsr: metadata store backend is not configured")
+		fmt.Fprintln(stderr, "protobay: metadata store backend is not configured")
 		return nil, 1
 	}
 	meta, err := c.openMeta(ctx, cfg.Storage)
 	if err != nil {
-		fmt.Fprintf(stderr, "pbsr: open metadata store: %v\n", err)
+		fmt.Fprintf(stderr, "protobay: open metadata store: %v\n", err)
 		return nil, 1
 	}
 	return meta, 0
@@ -89,7 +89,7 @@ func (c cli) runOrgCreate(ctx context.Context, args []string, stdout, stderr io.
 
 	org, err := registry.AdminCreateOrganization(ctx, meta, pos[0], *description, *owner)
 	if err != nil {
-		fmt.Fprintf(stderr, "pbsr: %v\n", err)
+		fmt.Fprintf(stderr, "protobay: %v\n", err)
 		return 1
 	}
 	if *owner != "" {
@@ -115,7 +115,7 @@ func (c cli) runOrgMemberAdd(ctx context.Context, args []string, stdout, stderr 
 	}
 	role, ok := httpapi.ParseRole(*roleStr)
 	if !ok {
-		fmt.Fprintf(stderr, "pbsr: invalid --role %q: must be member or owner\n", *roleStr)
+		fmt.Fprintf(stderr, "protobay: invalid --role %q: must be member or owner\n", *roleStr)
 		return 2
 	}
 
@@ -127,7 +127,7 @@ func (c cli) runOrgMemberAdd(ctx context.Context, args []string, stdout, stderr 
 
 	m, err := registry.AdminPutOrgMember(ctx, meta, pos[0], pos[1], role)
 	if err != nil {
-		fmt.Fprintf(stderr, "pbsr: %v\n", err)
+		fmt.Fprintf(stderr, "protobay: %v\n", err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "%s is now %s of %s\n", m.Username, httpapi.RoleName(m.Role), pos[0])
@@ -154,7 +154,7 @@ func (c cli) runOrgMemberRemove(ctx context.Context, args []string, stdout, stde
 	defer meta.Close()
 
 	if err := registry.AdminRemoveOrgMember(ctx, meta, pos[0], pos[1]); err != nil {
-		fmt.Fprintf(stderr, "pbsr: %v\n", err)
+		fmt.Fprintf(stderr, "protobay: %v\n", err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "removed %s from %s\n", pos[1], pos[0])
@@ -182,7 +182,7 @@ func (c cli) runOrgMemberList(ctx context.Context, args []string, stdout, stderr
 
 	members, err := registry.AdminListOrgMembers(ctx, meta, pos[0])
 	if err != nil {
-		fmt.Fprintf(stderr, "pbsr: %v\n", err)
+		fmt.Fprintf(stderr, "protobay: %v\n", err)
 		return 1
 	}
 	fmt.Fprintln(stdout, "USERNAME\tROLE\tADDED")

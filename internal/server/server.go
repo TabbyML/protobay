@@ -1,4 +1,4 @@
-// Package server hosts the pbsr HTTP server: transport selection (TLS or h2c),
+// Package server hosts the protobay HTTP server: transport selection (TLS or h2c),
 // the shared mux, health endpoints, and graceful shutdown.
 package server
 
@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/config"
+	"github.com/icycodes/protobay/internal/config"
 )
 
 // Server owns the HTTP mux, transport configuration, and health endpoints.

@@ -10,18 +10,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 const (
 	// TokenPrefix is prepended to all minted personal access tokens.
-	TokenPrefix = "pbsr_"
+	TokenPrefix = "protobay_"
 
 	tokenRandomBytes = 32
 )
 
 // MintToken generates a cryptographically random bearer token with format
-// "pbsr_" + 43-char raw base64url(32 random bytes) and returns the plaintext
+// "protobay_" + 43-char raw base64url(32 random bytes) and returns the plaintext
 // alongside its 32-byte SHA-256 hash. Only the hash should be persisted.
 func MintToken() (plaintext string, hash []byte, err error) {
 	raw := make([]byte, tokenRandomBytes)

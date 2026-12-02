@@ -1,3 +1,3 @@
 # acme/base
 
-Shared money types used by the pbsr end-to-end tests.
+Shared money types used by the protobay end-to-end tests.

@@ -14,7 +14,7 @@ import (
 
 func writeConfig(t *testing.T, contents string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "pbsr.yaml")
+	path := filepath.Join(t.TempDir(), "protobay.yaml")
 	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
@@ -90,8 +90,8 @@ server:
   shutdown_timeout: 30s
   max_request_bytes: 1024
 storage:
-  data_dir: "/tmp/pbsr-data"
-  sqlite_path: "/tmp/pbsr-data/custom.db"
+  data_dir: "/tmp/protobay-data"
+  sqlite_path: "/tmp/protobay-data/custom.db"
 auth:
   allow_anonymous_read: false
 log:
@@ -119,10 +119,10 @@ log:
 	if got, want := cfg.Server.MaxRequestBytes, int64(1024); got != want {
 		t.Errorf("server.max_request_bytes = %d, want %d", got, want)
 	}
-	if got, want := cfg.Storage.DataDir, "/tmp/pbsr-data"; got != want {
+	if got, want := cfg.Storage.DataDir, "/tmp/protobay-data"; got != want {
 		t.Errorf("storage.data_dir = %q, want %q", got, want)
 	}
-	if got, want := cfg.Storage.SQLitePath, "/tmp/pbsr-data/custom.db"; got != want {
+	if got, want := cfg.Storage.SQLitePath, "/tmp/protobay-data/custom.db"; got != want {
 		t.Errorf("storage.sqlite_path = %q, want %q", got, want)
 	}
 	if cfg.Auth.AllowAnonymousRead {
@@ -142,7 +142,7 @@ log:
 
 func TestEnvOverridesFile(t *testing.T) {
 	path := writeConfig(t, "server:\n  addr: \":9090\"\n")
-	t.Setenv("PBSR_SERVER_ADDR", "127.0.0.1:1234")
+	t.Setenv("PROTOBAY_SERVER_ADDR", "127.0.0.1:1234")
 
 	cfg, err := Load(path)
 	if err != nil {
@@ -154,11 +154,11 @@ func TestEnvOverridesFile(t *testing.T) {
 }
 
 func TestEnvOverridesDefaults(t *testing.T) {
-	t.Setenv("PBSR_SERVER_H2C", "false")
-	t.Setenv("PBSR_SERVER_MAX_REQUEST_BYTES", "4096")
-	t.Setenv("PBSR_SERVER_SHUTDOWN_TIMEOUT", "3s")
-	t.Setenv("PBSR_STORAGE_DATA_DIR", "/var/lib/pbsr")
-	t.Setenv("PBSR_ADMIN_TOKEN", "secret-token")
+	t.Setenv("PROTOBAY_SERVER_H2C", "false")
+	t.Setenv("PROTOBAY_SERVER_MAX_REQUEST_BYTES", "4096")
+	t.Setenv("PROTOBAY_SERVER_SHUTDOWN_TIMEOUT", "3s")
+	t.Setenv("PROTOBAY_STORAGE_DATA_DIR", "/var/lib/protobay")
+	t.Setenv("PROTOBAY_ADMIN_TOKEN", "secret-token")
 
 	cfg, err := Load("")
 	if err != nil {
@@ -173,7 +173,7 @@ func TestEnvOverridesDefaults(t *testing.T) {
 	if got, want := time.Duration(cfg.Server.ShutdownTimeout), 3*time.Second; got != want {
 		t.Errorf("server.shutdown_timeout = %s, want %s", got, want)
 	}
-	if got, want := cfg.Storage.DataDir, "/var/lib/pbsr"; got != want {
+	if got, want := cfg.Storage.DataDir, "/var/lib/protobay"; got != want {
 		t.Errorf("storage.data_dir = %q, want %q", got, want)
 	}
 	if got, want := cfg.Auth.AdminToken, "secret-token"; got != want {
@@ -228,7 +228,7 @@ func TestLoadBlobsS3FromYAML(t *testing.T) {
 	path := writeConfig(t, `
 storage:
   data_dir: ""
-  sqlite_path: "/var/lib/pbsr/pbsr.db"
+  sqlite_path: "/var/lib/protobay/protobay.db"
   blobs:
     backend: "s3"
     s3:
@@ -271,14 +271,14 @@ storage:
       access_key_id: "YAMLKEY"
       secret_access_key: "YAMLSECRET"
 `)
-	t.Setenv("PBSR_STORAGE_BLOBS_BACKEND", "s3")
-	t.Setenv("PBSR_STORAGE_BLOBS_S3_BUCKET", "from-env")
-	t.Setenv("PBSR_STORAGE_BLOBS_S3_REGION", "ap-southeast-1")
-	t.Setenv("PBSR_STORAGE_BLOBS_S3_ENDPOINT", "http://127.0.0.1:9000")
-	t.Setenv("PBSR_STORAGE_BLOBS_S3_USE_PATH_STYLE", "true")
-	t.Setenv("PBSR_STORAGE_BLOBS_S3_PREFIX", "env-prefix/")
-	t.Setenv("PBSR_STORAGE_BLOBS_S3_ACCESS_KEY_ID", "ENVKEY")
-	t.Setenv("PBSR_STORAGE_BLOBS_S3_SECRET_ACCESS_KEY", "ENVSECRET")
+	t.Setenv("PROTOBAY_STORAGE_BLOBS_BACKEND", "s3")
+	t.Setenv("PROTOBAY_STORAGE_BLOBS_S3_BUCKET", "from-env")
+	t.Setenv("PROTOBAY_STORAGE_BLOBS_S3_REGION", "ap-southeast-1")
+	t.Setenv("PROTOBAY_STORAGE_BLOBS_S3_ENDPOINT", "http://127.0.0.1:9000")
+	t.Setenv("PROTOBAY_STORAGE_BLOBS_S3_USE_PATH_STYLE", "true")
+	t.Setenv("PROTOBAY_STORAGE_BLOBS_S3_PREFIX", "env-prefix/")
+	t.Setenv("PROTOBAY_STORAGE_BLOBS_S3_ACCESS_KEY_ID", "ENVKEY")
+	t.Setenv("PROTOBAY_STORAGE_BLOBS_S3_SECRET_ACCESS_KEY", "ENVSECRET")
 
 	cfg, err := Load(path)
 	if err != nil {
@@ -297,9 +297,9 @@ storage:
 }
 
 func TestEnvInvalidBlobsUsePathStyle(t *testing.T) {
-	t.Setenv("PBSR_STORAGE_BLOBS_S3_USE_PATH_STYLE", "not-a-bool")
+	t.Setenv("PROTOBAY_STORAGE_BLOBS_S3_USE_PATH_STYLE", "not-a-bool")
 	if _, err := Load(""); err == nil {
-		t.Fatal("Load accepted invalid PBSR_STORAGE_BLOBS_S3_USE_PATH_STYLE")
+		t.Fatal("Load accepted invalid PROTOBAY_STORAGE_BLOBS_S3_USE_PATH_STYLE")
 	}
 }
 
@@ -337,7 +337,7 @@ func TestValidateBlobsConfig(t *testing.T) {
 	// data_dir empty allowed only when blobs=s3 and sqlite_path is set
 	fsNoDataDir := Default()
 	fsNoDataDir.Storage.DataDir = ""
-	fsNoDataDir.Storage.SQLitePath = "/tmp/pbsr.db"
+	fsNoDataDir.Storage.SQLitePath = "/tmp/protobay.db"
 	if err := fsNoDataDir.Validate(); err == nil {
 		t.Error("Validate accepted empty data_dir with blobs.backend=fs")
 	}
@@ -352,7 +352,7 @@ func TestValidateBlobsConfig(t *testing.T) {
 
 	s3WithSQLiteNoDataDir := Default()
 	s3WithSQLiteNoDataDir.Storage.DataDir = ""
-	s3WithSQLiteNoDataDir.Storage.SQLitePath = "/tmp/pbsr.db"
+	s3WithSQLiteNoDataDir.Storage.SQLitePath = "/tmp/protobay.db"
 	s3WithSQLiteNoDataDir.Storage.Blobs.Backend = "s3"
 	s3WithSQLiteNoDataDir.Storage.Blobs.S3.Bucket = "b"
 	if err := s3WithSQLiteNoDataDir.Validate(); err != nil {
@@ -374,8 +374,8 @@ func TestDefaultMetadataBackendIsSQLite(t *testing.T) {
 func TestPhase1StorageConfigKeepsSQLiteMetadata(t *testing.T) {
 	path := writeConfig(t, `
 storage:
-  data_dir: "/tmp/pbsr-data"
-  sqlite_path: "/tmp/pbsr-data/custom.db"
+  data_dir: "/tmp/protobay-data"
+  sqlite_path: "/tmp/protobay-data/custom.db"
 `)
 	cfg, err := Load(path)
 	if err != nil {
@@ -384,7 +384,7 @@ storage:
 	if cfg.Storage.Metadata.Backend != "sqlite" || cfg.Storage.Metadata.DSN != "" {
 		t.Errorf("storage.metadata = %+v, want sqlite with empty dsn", cfg.Storage.Metadata)
 	}
-	if cfg.Storage.DataDir != "/tmp/pbsr-data" || cfg.Storage.SQLitePath != "/tmp/pbsr-data/custom.db" {
+	if cfg.Storage.DataDir != "/tmp/protobay-data" || cfg.Storage.SQLitePath != "/tmp/protobay-data/custom.db" {
 		t.Errorf("storage = %+v", cfg.Storage)
 	}
 }
@@ -394,7 +394,7 @@ func TestLoadMetadataPostgresFromYAML(t *testing.T) {
 storage:
   metadata:
     backend: "postgres"
-    dsn: "postgres://pbsr:secret@db.internal:5432/pbsr?pool_max_conns=8"
+    dsn: "postgres://protobay:secret@db.internal:5432/protobay?pool_max_conns=8"
 `)
 	cfg, err := Load(path)
 	if err != nil {
@@ -403,7 +403,7 @@ storage:
 	if got, want := cfg.Storage.Metadata.Backend, "postgres"; got != want {
 		t.Errorf("storage.metadata.backend = %q, want %q", got, want)
 	}
-	if got, want := cfg.Storage.Metadata.DSN, "postgres://pbsr:secret@db.internal:5432/pbsr?pool_max_conns=8"; got != want {
+	if got, want := cfg.Storage.Metadata.DSN, "postgres://protobay:secret@db.internal:5432/protobay?pool_max_conns=8"; got != want {
 		t.Errorf("storage.metadata.dsn = %q, want %q", got, want)
 	}
 }
@@ -415,14 +415,14 @@ storage:
     backend: "sqlite"
     dsn: "postgres://yaml/db"
 `)
-	t.Setenv("PBSR_STORAGE_METADATA_BACKEND", "postgres")
-	t.Setenv("PBSR_STORAGE_METADATA_DSN", "postgres://env:pw@127.0.0.1:5432/pbsr")
+	t.Setenv("PROTOBAY_STORAGE_METADATA_BACKEND", "postgres")
+	t.Setenv("PROTOBAY_STORAGE_METADATA_DSN", "postgres://env:pw@127.0.0.1:5432/protobay")
 
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.Storage.Metadata.Backend != "postgres" || cfg.Storage.Metadata.DSN != "postgres://env:pw@127.0.0.1:5432/pbsr" {
+	if cfg.Storage.Metadata.Backend != "postgres" || cfg.Storage.Metadata.DSN != "postgres://env:pw@127.0.0.1:5432/protobay" {
 		t.Errorf("storage.metadata = %+v, want env overrides", cfg.Storage.Metadata)
 	}
 }
@@ -452,7 +452,7 @@ func TestValidateMetadataConfig(t *testing.T) {
 	pgS3NoDataDir.Storage.Blobs.Backend = "s3"
 	pgS3NoDataDir.Storage.Blobs.S3.Bucket = "b"
 	pgS3NoDataDir.Storage.Metadata.Backend = "postgres"
-	pgS3NoDataDir.Storage.Metadata.DSN = "postgres://localhost/pbsr"
+	pgS3NoDataDir.Storage.Metadata.DSN = "postgres://localhost/protobay"
 	if err := pgS3NoDataDir.Validate(); err != nil {
 		t.Errorf("Validate rejected empty data_dir with postgres + s3: %v", err)
 	}
@@ -500,7 +500,7 @@ auth:
     token_ttl: 0s
   oidc:
     issuer: "https://idp.example.com"
-    client_id: "pbsr-client"
+    client_id: "protobay-client"
     client_secret: "super-secret"
     redirect_url: "https://bsr.example.com/oauth2/device/oidc/callback"
     username_claim: "nickname"
@@ -521,7 +521,7 @@ auth:
 	}
 	oidc := cfg.Auth.OIDC
 	if oidc.Issuer != "https://idp.example.com" ||
-		oidc.ClientID != "pbsr-client" ||
+		oidc.ClientID != "protobay-client" ||
 		oidc.ClientSecret != "super-secret" ||
 		oidc.RedirectURL != "https://bsr.example.com/oauth2/device/oidc/callback" ||
 		oidc.UsernameClaim != "nickname" ||
@@ -531,16 +531,16 @@ auth:
 }
 
 func TestEnvOverridesDeviceFlowAndOIDC(t *testing.T) {
-	t.Setenv("PBSR_AUTH_DEVICE_FLOW_ENABLED", "false")
-	t.Setenv("PBSR_AUTH_DEVICE_FLOW_CODE_TTL", "15m")
-	t.Setenv("PBSR_AUTH_DEVICE_FLOW_POLL_INTERVAL", "3s")
-	t.Setenv("PBSR_AUTH_DEVICE_FLOW_TOKEN_TTL", "720h")
-	t.Setenv("PBSR_AUTH_OIDC_ISSUER", "http://127.0.0.1:8081")
-	t.Setenv("PBSR_AUTH_OIDC_CLIENT_ID", "env-client")
-	t.Setenv("PBSR_AUTH_OIDC_CLIENT_SECRET", "env-secret")
-	t.Setenv("PBSR_AUTH_OIDC_REDIRECT_URL", "http://127.0.0.1:8080/oauth2/device/oidc/callback")
-	t.Setenv("PBSR_AUTH_OIDC_USERNAME_CLAIM", "sub")
-	t.Setenv("PBSR_AUTH_OIDC_AUTO_CREATE_USERS", "true")
+	t.Setenv("PROTOBAY_AUTH_DEVICE_FLOW_ENABLED", "false")
+	t.Setenv("PROTOBAY_AUTH_DEVICE_FLOW_CODE_TTL", "15m")
+	t.Setenv("PROTOBAY_AUTH_DEVICE_FLOW_POLL_INTERVAL", "3s")
+	t.Setenv("PROTOBAY_AUTH_DEVICE_FLOW_TOKEN_TTL", "720h")
+	t.Setenv("PROTOBAY_AUTH_OIDC_ISSUER", "http://127.0.0.1:8081")
+	t.Setenv("PROTOBAY_AUTH_OIDC_CLIENT_ID", "env-client")
+	t.Setenv("PROTOBAY_AUTH_OIDC_CLIENT_SECRET", "env-secret")
+	t.Setenv("PROTOBAY_AUTH_OIDC_REDIRECT_URL", "http://127.0.0.1:8080/oauth2/device/oidc/callback")
+	t.Setenv("PROTOBAY_AUTH_OIDC_USERNAME_CLAIM", "sub")
+	t.Setenv("PROTOBAY_AUTH_OIDC_AUTO_CREATE_USERS", "true")
 
 	cfg, err := Load("")
 	if err != nil {
@@ -656,8 +656,8 @@ func TestValidateDeviceFlowAndOIDC(t *testing.T) {
 // T014:
 func TestWebUIConfig(t *testing.T) {
 	cfg := Default()
-	if !cfg.WebUI.Enabled || cfg.WebUI.Title != "pbsr" {
-		t.Fatalf("default webui = %+v, want enabled with title pbsr", cfg.WebUI)
+	if !cfg.WebUI.Enabled || cfg.WebUI.Title != "protobay" {
+		t.Fatalf("default webui = %+v, want enabled with title protobay", cfg.WebUI)
 	}
 
 	path := writeConfig(t, `
@@ -673,8 +673,8 @@ webui:
 		t.Fatalf("yaml webui = %+v", cfg.WebUI)
 	}
 
-	t.Setenv("PBSR_WEBUI_ENABLED", "true")
-	t.Setenv("PBSR_WEBUI_TITLE", "Env Registry")
+	t.Setenv("PROTOBAY_WEBUI_ENABLED", "true")
+	t.Setenv("PROTOBAY_WEBUI_TITLE", "Env Registry")
 	cfg, err = Load(path)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -683,9 +683,9 @@ webui:
 		t.Fatalf("env webui = %+v", cfg.WebUI)
 	}
 
-	t.Setenv("PBSR_WEBUI_ENABLED", "not-a-bool")
+	t.Setenv("PROTOBAY_WEBUI_ENABLED", "not-a-bool")
 	if _, err := Load(""); err == nil {
-		t.Fatal("Load accepted invalid PBSR_WEBUI_ENABLED")
+		t.Fatal("Load accepted invalid PROTOBAY_WEBUI_ENABLED")
 	}
 }
 
@@ -705,17 +705,17 @@ func TestWebUISessionConfig(t *testing.T) {
 		t.Fatalf("yaml webui session = %+v", cfg.WebUI)
 	}
 	envSecret := strings.Repeat("e", 40)
-	t.Setenv("PBSR_WEBUI_SESSION_TTL", "2h")
-	t.Setenv("PBSR_WEBUI_SESSION_SECRET", envSecret)
+	t.Setenv("PROTOBAY_WEBUI_SESSION_TTL", "2h")
+	t.Setenv("PROTOBAY_WEBUI_SESSION_SECRET", envSecret)
 	if cfg, err = Load(path); err != nil {
 		t.Fatalf("Load: %v", err)
 	}
 	if time.Duration(cfg.WebUI.SessionTTL) != 2*time.Hour || cfg.WebUI.SessionSecret != envSecret {
 		t.Fatalf("env webui session = %+v", cfg.WebUI)
 	}
-	t.Setenv("PBSR_WEBUI_SESSION_TTL", "soon")
+	t.Setenv("PROTOBAY_WEBUI_SESSION_TTL", "soon")
 	if _, err := Load(""); err == nil {
-		t.Fatal("Load accepted invalid PBSR_WEBUI_SESSION_TTL")
+		t.Fatal("Load accepted invalid PROTOBAY_WEBUI_SESSION_TTL")
 	}
 
 	for name, mutate := range map[string]func(*Config){
@@ -759,7 +759,7 @@ func TestConfigExampleMatchesDefaults(t *testing.T) {
 	}
 
 	for _, env := range os.Environ() {
-		if name, _, _ := strings.Cut(env, "="); strings.HasPrefix(name, "PBSR_") {
+		if name, _, _ := strings.Cut(env, "="); strings.HasPrefix(name, "PROTOBAY_") {
 			t.Setenv(name, "")
 			os.Unsetenv(name)
 		}

@@ -36,7 +36,7 @@ import (
 const bufInstallHint = "buf CLI not found; install the pinned version with " +
 	"`go install github.com/bufbuild/buf/cmd/buf@v1.75.0` or set $BUF_BIN"
 
-// harness owns one running pbsr server and the credentials minted for it.
+// harness owns one running protobay server and the credentials minted for it.
 type harness struct {
 	bufBin string
 	// host is the port-qualified public host buf dials, e.g. "localhost:41234".
@@ -49,10 +49,10 @@ type harness struct {
 	acmeToken  string
 	otherToken string
 
-	// pbsrBin and pbsrEnv run pbsr CLI subcommands against the server's
+	// protobayBin and protobayEnv run protobay CLI subcommands against the server's
 	// configuration (same data directory / database as the running server).
-	pbsrBin string
-	pbsrEnv []string
+	protobayBin string
+	protobayEnv []string
 
 	serverLog *lockedBuffer
 	// workDir outlives individual subtests so fixtures copied in one
@@ -105,14 +105,14 @@ func lookupBuf(t *testing.T) string {
 	return bin
 }
 
-// harnessOptions customizes the pbsr server started by newHarnessWith.
+// harnessOptions customizes the protobay server started by newHarnessWith.
 type harnessOptions struct {
-	// env holds extra PBSR_* variables appended after the harness defaults,
+	// env holds extra PROTOBAY_* variables appended after the harness defaults,
 	// e.g. to select the s3 blob backend or the postgres metadata backend.
 	env []string
 }
 
-// newHarness builds pbsr, provisions users and tokens, and starts the server
+// newHarness builds protobay, provisions users and tokens, and starts the server
 // with TLS on a random localhost port. Everything lives under t.TempDir().
 func newHarness(t *testing.T) *harness {
 	t.Helper()
@@ -127,7 +127,7 @@ func newHarnessWith(t *testing.T, opts harnessOptions) *harness {
 	root := t.TempDir()
 	h := &harness{
 		bufBin:     bufBin,
-		adminToken: "pbsr_e2e_admin_token",
+		adminToken: "protobay_e2e_admin_token",
 		serverLog:  &lockedBuffer{},
 		workDir:    filepath.Join(root, "work"),
 	}
@@ -139,50 +139,50 @@ func newHarnessWith(t *testing.T, opts harnessOptions) *harness {
 	h.host = fmt.Sprintf("localhost:%d", port)
 	h.baseURL = "https://" + h.host
 
-	pbsrBin := filepath.Join(root, "bin", "pbsr")
-	build := exec.Command("go", "build", "-o", pbsrBin, "github.com/icycodes/protobuf-registry/cmd/pbsr")
+	protobayBin := filepath.Join(root, "bin", "protobay")
+	build := exec.Command("go", "build", "-o", protobayBin, "github.com/icycodes/protobay/cmd/protobay")
 	build.Dir = repoRoot(t)
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build pbsr: %v\n%s", err, out)
+		t.Fatalf("go build protobay: %v\n%s", err, out)
 	}
 
 	serverEnv := append(os.Environ(),
-		"PBSR_SERVER_ADDR="+fmt.Sprintf("127.0.0.1:%d", port),
-		"PBSR_SERVER_PUBLIC_HOST="+h.host,
-		"PBSR_SERVER_TLS_CERT_FILE="+certFile,
-		"PBSR_SERVER_TLS_KEY_FILE="+keyFile,
-		"PBSR_STORAGE_DATA_DIR="+filepath.Join(root, "data"),
-		"PBSR_ADMIN_TOKEN="+h.adminToken,
-		"PBSR_AUTH_ALLOW_ANONYMOUS_READ=true",
-		"PBSR_REGISTRY_VALIDATE_ON_UPLOAD=true",
-		"PBSR_LOG_LEVEL=debug",
+		"PROTOBAY_SERVER_ADDR="+fmt.Sprintf("127.0.0.1:%d", port),
+		"PROTOBAY_SERVER_PUBLIC_HOST="+h.host,
+		"PROTOBAY_SERVER_TLS_CERT_FILE="+certFile,
+		"PROTOBAY_SERVER_TLS_KEY_FILE="+keyFile,
+		"PROTOBAY_STORAGE_DATA_DIR="+filepath.Join(root, "data"),
+		"PROTOBAY_ADMIN_TOKEN="+h.adminToken,
+		"PROTOBAY_AUTH_ALLOW_ANONYMOUS_READ=true",
+		"PROTOBAY_REGISTRY_VALIDATE_ON_UPLOAD=true",
+		"PROTOBAY_LOG_LEVEL=debug",
 		// Short poll interval so device-flow logins (buf polls at the
 		// server-advertised interval) finish quickly.
-		"PBSR_AUTH_DEVICE_FLOW_POLL_INTERVAL=1s",
+		"PROTOBAY_AUTH_DEVICE_FLOW_POLL_INTERVAL=1s",
 	)
 	serverEnv = append(serverEnv, opts.env...)
-	h.pbsrBin = pbsrBin
-	h.pbsrEnv = serverEnv
-	h.pbsr(t, "user", "create", "acme")
-	h.pbsr(t, "user", "create", "other")
-	h.acmeToken = h.pbsr(t, "token", "create", "--user", "acme", "--note", "e2e")
-	h.otherToken = h.pbsr(t, "token", "create", "--user", "other", "--note", "e2e")
+	h.protobayBin = protobayBin
+	h.protobayEnv = serverEnv
+	h.protobay(t, "user", "create", "acme")
+	h.protobay(t, "user", "create", "other")
+	h.acmeToken = h.protobay(t, "token", "create", "--user", "acme", "--note", "e2e")
+	h.otherToken = h.protobay(t, "token", "create", "--user", "other", "--note", "e2e")
 
 	ctx, cancel := context.WithCancel(context.Background())
-	serve := exec.CommandContext(ctx, pbsrBin, "serve")
+	serve := exec.CommandContext(ctx, protobayBin, "serve")
 	serve.Env = serverEnv
 	serve.Stdout = h.serverLog
 	serve.Stderr = h.serverLog
 	serve.Cancel = func() error { return serve.Process.Signal(os.Interrupt) }
 	serve.WaitDelay = 10 * time.Second
 	if err := serve.Start(); err != nil {
-		t.Fatalf("start pbsr serve: %v", err)
+		t.Fatalf("start protobay serve: %v", err)
 	}
 	t.Cleanup(func() {
 		cancel()
 		_ = serve.Wait()
 		if t.Failed() {
-			t.Logf("pbsr server log:\n%s", h.serverLog.String())
+			t.Logf("protobay server log:\n%s", h.serverLog.String())
 		}
 	})
 
@@ -203,38 +203,38 @@ func newHarnessWith(t *testing.T, opts harnessOptions) *harness {
 	return h
 }
 
-// pbsrResult is the outcome of one pbsr CLI invocation.
-type pbsrResult struct {
+// protobayResult is the outcome of one protobay CLI invocation.
+type protobayResult struct {
 	args   []string
 	stdout string
 	stderr string
 	err    error
 }
 
-func (r pbsrResult) String() string {
-	return fmt.Sprintf("pbsr %s (err=%v)\nstdout:\n%s\nstderr:\n%s", strings.Join(r.args, " "), r.err, r.stdout, r.stderr)
+func (r protobayResult) String() string {
+	return fmt.Sprintf("protobay %s (err=%v)\nstdout:\n%s\nstderr:\n%s", strings.Join(r.args, " "), r.err, r.stdout, r.stderr)
 }
 
-// runPBSR executes a pbsr CLI subcommand with the server's environment and
+// runProtobay executes a protobay CLI subcommand with the server's environment and
 // optional stdin, and returns its result.
-func (h *harness) runPBSR(t *testing.T, stdin string, args ...string) pbsrResult {
+func (h *harness) runProtobay(t *testing.T, stdin string, args ...string) protobayResult {
 	t.Helper()
-	cmd := exec.Command(h.pbsrBin, args...)
-	cmd.Env = h.pbsrEnv
+	cmd := exec.Command(h.protobayBin, args...)
+	cmd.Env = h.protobayEnv
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
-	return pbsrResult{args: args, stdout: stdout.String(), stderr: stderr.String(), err: err}
+	return protobayResult{args: args, stdout: stdout.String(), stderr: stderr.String(), err: err}
 }
 
-// pbsr executes a pbsr CLI subcommand, fails the test on a non-zero exit,
+// protobay executes a protobay CLI subcommand, fails the test on a non-zero exit,
 // and returns its trimmed stdout.
-func (h *harness) pbsr(t *testing.T, args ...string) string {
+func (h *harness) protobay(t *testing.T, args ...string) string {
 	t.Helper()
-	res := h.runPBSR(t, "", args...)
+	res := h.runProtobay(t, "", args...)
 	if res.err != nil {
 		t.Fatalf("expected success: %s", res)
 	}
@@ -255,7 +255,7 @@ func (h *harness) waitReady(t *testing.T) {
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("pbsr not ready at %s: last error %v\nserver log:\n%s", h.baseURL, err, h.serverLog.String())
+			t.Fatalf("protobay not ready at %s: last error %v\nserver log:\n%s", h.baseURL, err, h.serverLog.String())
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -529,7 +529,7 @@ func writeTLSFiles(t *testing.T, dir string) (certFile, keyFile, caFile string) 
 	}
 	caTmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "pbsr e2e test CA"},
+		Subject:               pkix.Name{CommonName: "protobay e2e test CA"},
 		NotBefore:             now.Add(-time.Hour),
 		NotAfter:              now.Add(24 * time.Hour),
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,

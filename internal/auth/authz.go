@@ -3,7 +3,7 @@ package auth
 import (
 	"errors"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 var (

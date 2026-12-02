@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 // memStore is a thread-safe in-memory fake implementing the owner/user/token

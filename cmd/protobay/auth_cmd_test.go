@@ -23,11 +23,11 @@ import (
 	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/owner/v1/ownerv1connect"
 	ownerv1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/owner/v1"
 	"connectrpc.com/connect"
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/config"
-	"github.com/icycodes/protobuf-registry/internal/deviceflow"
-	"github.com/icycodes/protobuf-registry/internal/storage"
-	"github.com/icycodes/protobuf-registry/internal/storage/sqlite"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/config"
+	"github.com/icycodes/protobay/internal/deviceflow"
+	"github.com/icycodes/protobay/internal/storage"
+	"github.com/icycodes/protobay/internal/storage/sqlite"
 )
 
 type cliMemStore struct {
@@ -137,7 +137,7 @@ func TestUserCreateTokenCreateAndServeAuthnFlow(t *testing.T) {
 		},
 	}
 
-	// 1. pbsr user create alice
+	// 1. protobay user create alice
 	var out, errOut bytes.Buffer
 	if code := c.run(context.Background(), []string{"user", "create", "alice"}, &out, &errOut); code != 0 {
 		t.Fatalf("user create alice exit=%d stderr=%q", code, errOut.String())
@@ -146,7 +146,7 @@ func TestUserCreateTokenCreateAndServeAuthnFlow(t *testing.T) {
 		t.Fatalf("unexpected stdout: %q", out.String())
 	}
 
-	// 2. pbsr user create bob --admin (flag after positional argument)
+	// 2. protobay user create bob --admin (flag after positional argument)
 	out.Reset()
 	errOut.Reset()
 	if code := c.run(context.Background(), []string{"user", "create", "bob", "--admin"}, &out, &errOut); code != 0 {
@@ -157,7 +157,7 @@ func TestUserCreateTokenCreateAndServeAuthnFlow(t *testing.T) {
 		t.Fatalf("expected bob to be admin, user=%+v err=%v", bob, err)
 	}
 
-	// 3. pbsr token create --user alice --note laptop --expires 24h
+	// 3. protobay token create --user alice --note laptop --expires 24h
 	out.Reset()
 	errOut.Reset()
 	if code := c.run(context.Background(), []string{"token", "create", "--user", "alice", "--note", "laptop", "--expires", "24h"}, &out, &errOut); code != 0 {
@@ -168,7 +168,7 @@ func TestUserCreateTokenCreateAndServeAuthnFlow(t *testing.T) {
 		t.Fatalf("printed token %q missing prefix %q", aliceToken, auth.TokenPrefix)
 	}
 
-	// 4. Start `pbsr serve` with PBSR_ADMIN_TOKEN and verify GetCurrentUser via minted token + admin token.
+	// 4. Start `protobay serve` with PROTOBAY_ADMIN_TOKEN and verify GetCurrentUser via minted token + admin token.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("allocate port: %v", err)
@@ -177,14 +177,14 @@ func TestUserCreateTokenCreateAndServeAuthnFlow(t *testing.T) {
 	_ = ln.Close()
 
 	tmpDir := t.TempDir()
-	cfgPath := filepath.Join(tmpDir, "pbsr.yaml")
+	cfgPath := filepath.Join(tmpDir, "protobay.yaml")
 	cfgYAML := fmt.Sprintf("server:\n  addr: %q\n  shutdown_timeout: 2s\nstorage:\n  data_dir: %q\nauth:\n  admin_username: \"superadmin\"\n", addr, filepath.Join(tmpDir, "data"))
 	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
 
 	const adminSecret = "cli-bootstrap-admin-token"
-	t.Setenv("PBSR_ADMIN_TOKEN", adminSecret)
+	t.Setenv("PROTOBAY_ADMIN_TOKEN", adminSecret)
 
 	srvCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -287,8 +287,8 @@ func waitForReady(t *testing.T, client *http.Client, url string) {
 
 func TestUserSetPasswordAndTokenListRevokeCLI(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfgPath := filepath.Join(tmpDir, "pbsr.yaml")
-	dbPath := filepath.Join(tmpDir, "pbsr.db")
+	cfgPath := filepath.Join(tmpDir, "protobay.yaml")
+	dbPath := filepath.Join(tmpDir, "protobay.db")
 	cfgYAML := fmt.Sprintf("storage:\n  data_dir: %q\n  sqlite_path: %q\n", filepath.Join(tmpDir, "data"), dbPath)
 	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
@@ -458,7 +458,7 @@ func TestServeDeviceFlowEndToEndAndTokenRevocation(t *testing.T) {
 	_ = ln.Close()
 
 	tmpDir := t.TempDir()
-	cfgPath := filepath.Join(tmpDir, "pbsr.yaml")
+	cfgPath := filepath.Join(tmpDir, "protobay.yaml")
 	cfgYAML := fmt.Sprintf(`server:
   addr: %q
   public_host: "bsr.local"
@@ -510,7 +510,7 @@ auth:
 	}
 	_ = json.NewDecoder(regResp.Body).Decode(&reg)
 	regResp.Body.Close()
-	if regResp.StatusCode != http.StatusOK || !strings.HasPrefix(reg.ClientID, "pbsr-") {
+	if regResp.StatusCode != http.StatusOK || !strings.HasPrefix(reg.ClientID, "protobay-") {
 		t.Fatalf("registration status=%d client_id=%q", regResp.StatusCode, reg.ClientID)
 	}
 
@@ -628,7 +628,7 @@ func TestServeDeviceFlowDisabledReturns404(t *testing.T) {
 	_ = ln.Close()
 
 	tmpDir := t.TempDir()
-	cfgPath := filepath.Join(tmpDir, "pbsr.yaml")
+	cfgPath := filepath.Join(tmpDir, "protobay.yaml")
 	cfgYAML := fmt.Sprintf(`server:
   addr: %q
   shutdown_timeout: 2s

@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/icycodes/protobuf-registry/internal/digest"
+	"github.com/icycodes/protobay/internal/digest"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"

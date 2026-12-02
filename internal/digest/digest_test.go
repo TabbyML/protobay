@@ -457,7 +457,7 @@ func TestFileTypeForPath(t *testing.T) {
 }
 
 func TestStringAndParse(t *testing.T) {
-	val := Shake256([]byte("hello protobuf-registry"))
+	val := Shake256([]byte("hello protobay"))
 
 	for _, typ := range []Type{TypeB4, TypeB5} {
 		s := String(typ, val)

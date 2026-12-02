@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/digest"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/digest"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 // LabelRefInput identifies a label scoped to the uploaded module, by ID or by name.

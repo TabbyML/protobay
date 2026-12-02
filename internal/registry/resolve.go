@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 // ResourceRefInput identifies a module, label or commit (buf.registry.module ResourceRef).

@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 const defaultLabelName = "main"

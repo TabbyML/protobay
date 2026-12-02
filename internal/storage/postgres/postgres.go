@@ -17,20 +17,20 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
-// Advisory lock keys (ASCII "pbsrmigr" / "pbsrwrit"). Both are database-wide.
+// Advisory lock keys (ASCII "pbaymigr" / "pbaywrit"). Both are database-wide.
 const (
 	// migrateLockKey is held (session level) while migrations are applied so
 	// concurrent replicas do not race.
-	migrateLockKey int64 = 0x7062_7372_6d69_6772
+	migrateLockKey int64 = 0x7062_6179_6d69_6772
 	// writeLockKey is taken (transaction level) by every WithTx so write
 	// transactions are globally serialized, matching SQLite BEGIN IMMEDIATE.
-	writeLockKey int64 = 0x7062_7372_7772_6974
+	writeLockKey int64 = 0x7062_6179_7772_6974
 )
 
 // PostgreSQL SQLSTATE codes mapped to storage sentinels.

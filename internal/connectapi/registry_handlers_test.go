@@ -15,11 +15,11 @@ import (
 	modulev1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/module/v1"
 	ownerv1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/owner/v1"
 	"connectrpc.com/connect"
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/digest"
-	"github.com/icycodes/protobuf-registry/internal/registry"
-	"github.com/icycodes/protobuf-registry/internal/storage/blobfs"
-	"github.com/icycodes/protobuf-registry/internal/storage/sqlite"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/digest"
+	"github.com/icycodes/protobay/internal/registry"
+	"github.com/icycodes/protobay/internal/storage/blobfs"
+	"github.com/icycodes/protobay/internal/storage/sqlite"
 )
 
 const testAdminToken = "test-admin-token"
@@ -37,7 +37,7 @@ func newRegistryServer(t *testing.T) *registryServer {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	meta, err := sqlite.Open(ctx, filepath.Join(dir, "pbsr.db"))
+	meta, err := sqlite.Open(ctx, filepath.Join(dir, "protobay.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

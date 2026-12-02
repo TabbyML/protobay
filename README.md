@@ -1,14 +1,14 @@
-# protobuf-registry
+# protobay
 
 A self-hosted [Buf Schema Registry](https://buf.build/docs/bsr) (BSR) server written in Go,
 compatible with the official [`buf`](https://github.com/bufbuild/buf) CLI.
 
-`protobuf-registry` (binary name `pbsr`) provides the core BSR workflows — module
+`protobay` provides the core BSR workflows — module
 push/pull, dependency resolution, FileDescriptorSet generation, organizations, browser-based
 `buf registry login`, and a built-in web UI with API docs — against your own infrastructure,
 while remaining a drop-in target for `buf` clients.
 
-- Repository: <https://github.com/icycodes/protobuf-registry>
+- Repository: <https://github.com/icycodes/protobay>
 - License: Apache-2.0 (see [LICENSE](LICENSE))
 
 ## Features
@@ -24,8 +24,8 @@ while remaining a drop-in target for `buf` clients.
   content-addressed blobs on the local filesystem or any S3-compatible object store
   (AWS S3, Cloudflare R2, MinIO). Ships as a single static binary.
 - Organizations with `owner`/`member` roles: members read private org modules and push to
-  them. Managed with `pbsr org ...`, `buf registry organization ...`, or a small JSON API.
-- Bearer-token authentication with a bootstrap admin token; `pbsr token list|revoke` for
+  them. Managed with `protobay org ...`, `buf registry organization ...`, or a small JSON API.
+- Bearer-token authentication with a bootstrap admin token; `protobay token list|revoke` for
   token lifecycle; optional anonymous read access to public modules.
 - Browser-based `buf registry login <host>` via the OAuth2 device flow, approved on a
   built-in verify page with a local password or an optional OpenID Connect provider.
@@ -63,21 +63,21 @@ while remaining a drop-in target for `buf` clients.
 Build the binary, prepare a database, create an admin user and token, then start the server.
 
 ```sh
-git clone https://github.com/icycodes/protobuf-registry.git
-cd protobuf-registry
+git clone https://github.com/icycodes/protobay.git
+cd protobay
 
-make build                       # produces bin/pbsr (or: go build -o bin/pbsr ./cmd/pbsr)
+make build                       # produces bin/protobay (or: go build -o bin/protobay ./cmd/protobay)
 
-cp config.example.yaml pbsr.yaml
-./bin/pbsr migrate --config pbsr.yaml                       # apply DB migrations
-./bin/pbsr user create admin --admin --config pbsr.yaml     # create the admin user
-./bin/pbsr token create --user admin --config pbsr.yaml     # prints the token once
+cp config.example.yaml protobay.yaml
+./bin/protobay migrate --config protobay.yaml                       # apply DB migrations
+./bin/protobay user create admin --admin --config protobay.yaml     # create the admin user
+./bin/protobay token create --user admin --config protobay.yaml     # prints the token once
 ```
 
 Start the server, passing the token as the bootstrap admin token:
 
 ```sh
-PBSR_ADMIN_TOKEN=<token-from-above> ./bin/pbsr serve --config pbsr.yaml
+PROTOBAY_ADMIN_TOKEN=<token-from-above> ./bin/protobay serve --config protobay.yaml
 ```
 
 With no `--config`, the server runs on its built-in defaults (`:8080`, data in `./data`).
@@ -86,39 +86,39 @@ Open <http://localhost:8080/> for the web UI.
 ### CLI commands
 
 All commands except `serve` and `version` talk to the metadata store directly (they do not
-need a running server), so run them with the same `--config`/`PBSR_*` settings as the server.
+need a running server), so run them with the same `--config`/`PROTOBAY_*` settings as the server.
 Flags may appear before or after positional arguments.
 
 ```
-pbsr serve    [--config <path>]                              start the registry server
-pbsr migrate  [--config <path>]                              apply database migrations
-pbsr version                                                 print the version
+protobay serve    [--config <path>]                              start the registry server
+protobay migrate  [--config <path>]                              apply database migrations
+protobay version                                                 print the version
 
-pbsr user create <name> [--admin] [--config <path>]          create a user
-pbsr user set-password <name> --password-stdin \
+protobay user create <name> [--admin] [--config <path>]          create a user
+protobay user set-password <name> --password-stdin \
      [--config <path>]                                       set the device-login password
 
-pbsr token create --user <name> [--note <text>] \
+protobay token create --user <name> [--note <text>] \
      [--expires <duration>] [--config <path>]                mint a token (printed once)
-pbsr token list --user <name> [--config <path>]              ID, NOTE, CREATED, EXPIRES, LAST_USED
-pbsr token revoke <token-id> [--user <name>] [--config <path>]
+protobay token list --user <name> [--config <path>]              ID, NOTE, CREATED, EXPIRES, LAST_USED
+protobay token revoke <token-id> [--user <name>] [--config <path>]
                                                              delete a token (--user checks ownership)
 
-pbsr org create <name> [--owner <username>] \
+protobay org create <name> [--owner <username>] \
      [--description <text>] [--config <path>]                create an organization
-pbsr org member add <org> <username> \
+protobay org member add <org> <username> \
      [--role member|owner] [--config <path>]                 add or change a member (default member)
-pbsr org member remove <org> <username> [--config <path>]    remove a member
-pbsr org member list <org> [--config <path>]                 USERNAME, ROLE, ADDED
+protobay org member remove <org> <username> [--config <path>]    remove a member
+protobay org member list <org> [--config <path>]                 USERNAME, ROLE, ADDED
 ```
 
 Token lifecycle example:
 
 ```sh
-./bin/pbsr token list --user alice --config pbsr.yaml
+./bin/protobay token list --user alice --config protobay.yaml
 # ID                                NOTE   CREATED               EXPIRES  LAST_USED
 # 01a22dc4efc473ff9b79651278fcdfe3  ci     2026-01-02T10:00:00Z  never    2026-01-03T08:15:00Z
-./bin/pbsr token revoke 01a22dc4efc473ff9b79651278fcdfe3 --user alice --config pbsr.yaml
+./bin/protobay token revoke 01a22dc4efc473ff9b79651278fcdfe3 --user alice --config protobay.yaml
 # revoked token 01a22dc4efc473ff9b79651278fcdfe3
 ```
 
@@ -146,8 +146,8 @@ To serve TLS directly, set both `cert_file` and `key_file`:
 server:
   public_host: "registry.example.com"
   tls:
-    cert_file: /etc/pbsr/tls.crt
-    key_file: /etc/pbsr/tls.key
+    cert_file: /etc/protobay/tls.crt
+    key_file: /etc/protobay/tls.key
 ```
 
 The server then serves HTTPS with HTTP/1.1 and HTTP/2 negotiated via ALPN. `cert_file` and
@@ -182,7 +182,7 @@ SSL_CERT_FILE=/path/to/ca.pem buf push --create
    buf registry login localhost:8080
    ```
 
-   or pass a token printed by `pbsr token create`:
+   or pass a token printed by `protobay token create`:
 
    ```sh
    echo "$BSR_TOKEN" | buf registry login localhost:8080 --token-stdin
@@ -233,11 +233,11 @@ namespace, and these names are reserved: `api`, `oauth2`, `static`, `healthz`, `
 Create an organization and manage members with the CLI:
 
 ```sh
-./bin/pbsr org create platform --owner alice --description "Platform team" --config pbsr.yaml
-./bin/pbsr org member add platform bob --config pbsr.yaml               # role member
-./bin/pbsr org member add platform carol --role owner --config pbsr.yaml
-./bin/pbsr org member list platform --config pbsr.yaml
-./bin/pbsr org member remove platform bob --config pbsr.yaml
+./bin/protobay org create platform --owner alice --description "Platform team" --config protobay.yaml
+./bin/protobay org member add platform bob --config protobay.yaml               # role member
+./bin/protobay org member add platform carol --role owner --config protobay.yaml
+./bin/protobay org member list platform --config protobay.yaml
+./bin/protobay org member remove platform bob --config protobay.yaml
 ```
 
 Any signed-in user can also create an organization with `buf` and becomes its owner:
@@ -276,13 +276,13 @@ Errors are JSON, e.g. `{"code":"permission_denied","message":"..."}` with HTTP 4
 flow against `/oauth2/device/*`: `buf` opens
 `https://<public_host>/oauth2/device/verify?user_code=XXXX-XXXX` in a browser (and prints
 the URL), the user signs in and approves, and `buf` stores the issued token in `~/.netrc`.
-Tokens issued this way are listed by `pbsr token list` with the note
+Tokens issued this way are listed by `protobay token list` with the note
 `device login: <client>` and expire after `auth.device_flow.token_ttl` (default 90 days).
 
 The verify page accepts a local password. Set one per user:
 
 ```sh
-echo 'a long passphrase' | ./bin/pbsr user set-password alice --password-stdin --config pbsr.yaml
+echo 'a long passphrase' | ./bin/protobay user set-password alice --password-stdin --config protobay.yaml
 ```
 
 Passwords must be at least 8 characters and are stored as PBKDF2-SHA256 hashes
@@ -294,15 +294,15 @@ Optionally, add "Sign in with SSO" via any OpenID Connect provider:
 auth:
   oidc:
     issuer: "https://accounts.example.com"          # must be https://
-    client_id: "pbsr"
-    client_secret: ""                                # prefer PBSR_AUTH_OIDC_CLIENT_SECRET
+    client_id: "protobay"
+    client_secret: ""                                # prefer PROTOBAY_AUTH_OIDC_CLIENT_SECRET
     redirect_url: ""                                 # default https://<public_host>/oauth2/device/oidc/callback
     username_claim: "preferred_username"
     auto_create_users: false
 ```
 
 Register `https://<public_host>/oauth2/device/oidc/callback` as the redirect URI. The
-`username_claim` from the provider's userinfo endpoint is mapped to an existing pbsr user;
+`username_claim` from the provider's userinfo endpoint is mapped to an existing protobay user;
 with `auto_create_users: true`, unknown users are created on first sign-in.
 
 ## Web UI
@@ -324,7 +324,7 @@ When `webui.enabled` is `true` (the default), the server serves a read-only web 
 ### Signing in
 
 `/login` signs in with a username and local password (set with
-`pbsr user set-password <username>`) or with an API token (a `pbsr_` token or the bootstrap
+`protobay user set-password <username>`) or with an API token (a `protobay_` token or the bootstrap
 admin token). Signed-in users also see the private modules they can read — their own, their
 organizations', or all of them for admins — marked with a **Private** badge, including docs,
 files, commits, labels, and dependency graphs. Anonymous visitors and users without access
@@ -352,12 +352,12 @@ SQLite is the default and needs no setup. To use PostgreSQL for metadata:
 storage:
   metadata:
     backend: "postgres"
-    dsn: ""   # prefer PBSR_STORAGE_METADATA_DSN
+    dsn: ""   # prefer PROTOBAY_STORAGE_METADATA_DSN
 ```
 
 ```sh
-export PBSR_STORAGE_METADATA_DSN='postgres://pbsr:secret@db.example.com:5432/pbsr?sslmode=require&pool_max_conns=10'
-./bin/pbsr migrate --config pbsr.yaml     # prints: migrated postgres db.example.com/pbsr
+export PROTOBAY_STORAGE_METADATA_DSN='postgres://protobay:secret@db.example.com:5432/protobay?sslmode=require&pool_max_conns=10'
+./bin/protobay migrate --config protobay.yaml     # prints: migrated postgres db.example.com/protobay
 ```
 
 Migrations also run automatically when the server starts, and are safe with several
@@ -373,13 +373,13 @@ storage:
   blobs:
     backend: "s3"
     s3:
-      bucket: "pbsr-blobs"
+      bucket: "protobay-blobs"
       region: "us-east-1"       # "auto" for Cloudflare R2
       endpoint: ""              # empty for AWS; see below
       use_path_style: false     # true for MinIO
       prefix: ""                # optional, e.g. "registry/"
       access_key_id: ""         # empty: AWS default credential chain
-      secret_access_key: ""     # prefer PBSR_STORAGE_BLOBS_S3_SECRET_ACCESS_KEY
+      secret_access_key: ""     # prefer PROTOBAY_STORAGE_BLOBS_S3_SECRET_ACCESS_KEY
 ```
 
 - **AWS S3:** set `bucket` and `region`; credentials come from the default chain
@@ -397,66 +397,66 @@ is not used.
 
 ## Configuration
 
-`pbsr` reads an optional YAML file with `--config <path>` and overlays `PBSR_*` environment
+`protobay` reads an optional YAML file with `--config <path>` and overlays `PROTOBAY_*` environment
 variables. Precedence is: built-in defaults < YAML file < environment variables.
 
 A fully commented example lives in [`config.example.yaml`](config.example.yaml).
 
 | Key | Default | Environment variable | Description |
 |---|---|---|---|
-| `server.addr` | `":8080"` | `PBSR_SERVER_ADDR` | Listen address. |
-| `server.public_host` | `"localhost:8080"` | `PBSR_SERVER_PUBLIC_HOST` | Host:port used in module names and synthesized v1 files. |
-| `server.h2c` | `true` | `PBSR_SERVER_H2C` | Serve unencrypted HTTP/2 when TLS is off. |
-| `server.tls.cert_file` | `""` | `PBSR_SERVER_TLS_CERT_FILE` | TLS certificate path. |
-| `server.tls.key_file` | `""` | `PBSR_SERVER_TLS_KEY_FILE` | TLS private key path. |
-| `server.shutdown_timeout` | `15s` | `PBSR_SERVER_SHUTDOWN_TIMEOUT` | Graceful shutdown budget. |
-| `server.max_request_bytes` | `67108864` | `PBSR_SERVER_MAX_REQUEST_BYTES` | Maximum request body size in bytes. |
-| `storage.data_dir` | `"./data"` | `PBSR_STORAGE_DATA_DIR` | Directory for the database and `blobs/`. |
-| `storage.sqlite_path` | `""` | `PBSR_STORAGE_SQLITE_PATH` | Database path; empty means `<data_dir>/pbsr.db`. |
-| `storage.metadata.backend` | `"sqlite"` | `PBSR_STORAGE_METADATA_BACKEND` | `sqlite` or `postgres`. |
-| `storage.metadata.dsn` | `""` | `PBSR_STORAGE_METADATA_DSN` | PostgreSQL DSN/URL; required for `postgres`. |
-| `storage.blobs.backend` | `"fs"` | `PBSR_STORAGE_BLOBS_BACKEND` | `fs` (`<data_dir>/blobs`) or `s3`. |
-| `storage.blobs.s3.bucket` | `""` | `PBSR_STORAGE_BLOBS_S3_BUCKET` | Bucket; required for `s3`. |
-| `storage.blobs.s3.region` | `"us-east-1"` | `PBSR_STORAGE_BLOBS_S3_REGION` | Region (`auto` for R2). |
-| `storage.blobs.s3.endpoint` | `""` | `PBSR_STORAGE_BLOBS_S3_ENDPOINT` | Custom endpoint for S3-compatible services. |
-| `storage.blobs.s3.use_path_style` | `false` | `PBSR_STORAGE_BLOBS_S3_USE_PATH_STYLE` | Path-style addressing (MinIO). |
-| `storage.blobs.s3.prefix` | `""` | `PBSR_STORAGE_BLOBS_S3_PREFIX` | Object key prefix. |
-| `storage.blobs.s3.access_key_id` | `""` | `PBSR_STORAGE_BLOBS_S3_ACCESS_KEY_ID` | Static access key; empty uses the AWS default chain. |
-| `storage.blobs.s3.secret_access_key` | `""` | `PBSR_STORAGE_BLOBS_S3_SECRET_ACCESS_KEY` | Static secret key; set together with the access key. |
-| `auth.admin_username` | `"admin"` | `PBSR_AUTH_ADMIN_USERNAME` | Bootstrap admin username. |
-| `auth.admin_token` | `""` | `PBSR_ADMIN_TOKEN` | Bootstrap admin token (compared in constant time, never stored). |
-| `auth.allow_anonymous_read` | `true` | `PBSR_AUTH_ALLOW_ANONYMOUS_READ` | Allow unauthenticated reads of public modules (and the web UI). |
-| `auth.device_flow.enabled` | `true` | `PBSR_AUTH_DEVICE_FLOW_ENABLED` | Serve the OAuth2 device flow for `buf registry login`. |
-| `auth.device_flow.code_ttl` | `10m` | `PBSR_AUTH_DEVICE_FLOW_CODE_TTL` | Lifetime of a device/user code. |
-| `auth.device_flow.poll_interval` | `5s` | `PBSR_AUTH_DEVICE_FLOW_POLL_INTERVAL` | Minimum client polling interval. |
-| `auth.device_flow.token_ttl` | `2160h` | `PBSR_AUTH_DEVICE_FLOW_TOKEN_TTL` | Lifetime of device-login tokens; `0s` never expires. |
-| `auth.oidc.issuer` | `""` | `PBSR_AUTH_OIDC_ISSUER` | OIDC issuer URL; empty disables OIDC. |
-| `auth.oidc.client_id` | `""` | `PBSR_AUTH_OIDC_CLIENT_ID` | OIDC client ID. |
-| `auth.oidc.client_secret` | `""` | `PBSR_AUTH_OIDC_CLIENT_SECRET` | OIDC client secret. |
-| `auth.oidc.redirect_url` | `""` | `PBSR_AUTH_OIDC_REDIRECT_URL` | Callback URL; empty means `https://<public_host>/oauth2/device/oidc/callback`. |
-| `auth.oidc.username_claim` | `"preferred_username"` | `PBSR_AUTH_OIDC_USERNAME_CLAIM` | Userinfo claim mapped to the pbsr username. |
-| `auth.oidc.auto_create_users` | `false` | `PBSR_AUTH_OIDC_AUTO_CREATE_USERS` | Create unknown users on first OIDC sign-in. |
-| `registry.validate_on_upload` | `false` | `PBSR_REGISTRY_VALIDATE_ON_UPLOAD` | Compile uploaded modules and reject invalid ones. |
-| `webui.enabled` | `true` | `PBSR_WEBUI_ENABLED` | Serve the web UI at `/`. |
-| `webui.title` | `"pbsr"` | `PBSR_WEBUI_TITLE` | Web UI site title. |
-| `webui.session_ttl` | `"12h"` | `PBSR_WEBUI_SESSION_TTL` | Lifetime of a web UI sign-in session. |
-| `webui.session_secret` | `""` | `PBSR_WEBUI_SESSION_SECRET` | Key (≥ 32 bytes) signing web UI session cookies; empty = random per start. |
-| `log.level` | `"info"` | `PBSR_LOG_LEVEL` | One of `debug`, `info`, `warn`, `error`. |
-| `log.format` | `"text"` | `PBSR_LOG_FORMAT` | One of `text`, `json`. |
+| `server.addr` | `":8080"` | `PROTOBAY_SERVER_ADDR` | Listen address. |
+| `server.public_host` | `"localhost:8080"` | `PROTOBAY_SERVER_PUBLIC_HOST` | Host:port used in module names and synthesized v1 files. |
+| `server.h2c` | `true` | `PROTOBAY_SERVER_H2C` | Serve unencrypted HTTP/2 when TLS is off. |
+| `server.tls.cert_file` | `""` | `PROTOBAY_SERVER_TLS_CERT_FILE` | TLS certificate path. |
+| `server.tls.key_file` | `""` | `PROTOBAY_SERVER_TLS_KEY_FILE` | TLS private key path. |
+| `server.shutdown_timeout` | `15s` | `PROTOBAY_SERVER_SHUTDOWN_TIMEOUT` | Graceful shutdown budget. |
+| `server.max_request_bytes` | `67108864` | `PROTOBAY_SERVER_MAX_REQUEST_BYTES` | Maximum request body size in bytes. |
+| `storage.data_dir` | `"./data"` | `PROTOBAY_STORAGE_DATA_DIR` | Directory for the database and `blobs/`. |
+| `storage.sqlite_path` | `""` | `PROTOBAY_STORAGE_SQLITE_PATH` | Database path; empty means `<data_dir>/protobay.db`. |
+| `storage.metadata.backend` | `"sqlite"` | `PROTOBAY_STORAGE_METADATA_BACKEND` | `sqlite` or `postgres`. |
+| `storage.metadata.dsn` | `""` | `PROTOBAY_STORAGE_METADATA_DSN` | PostgreSQL DSN/URL; required for `postgres`. |
+| `storage.blobs.backend` | `"fs"` | `PROTOBAY_STORAGE_BLOBS_BACKEND` | `fs` (`<data_dir>/blobs`) or `s3`. |
+| `storage.blobs.s3.bucket` | `""` | `PROTOBAY_STORAGE_BLOBS_S3_BUCKET` | Bucket; required for `s3`. |
+| `storage.blobs.s3.region` | `"us-east-1"` | `PROTOBAY_STORAGE_BLOBS_S3_REGION` | Region (`auto` for R2). |
+| `storage.blobs.s3.endpoint` | `""` | `PROTOBAY_STORAGE_BLOBS_S3_ENDPOINT` | Custom endpoint for S3-compatible services. |
+| `storage.blobs.s3.use_path_style` | `false` | `PROTOBAY_STORAGE_BLOBS_S3_USE_PATH_STYLE` | Path-style addressing (MinIO). |
+| `storage.blobs.s3.prefix` | `""` | `PROTOBAY_STORAGE_BLOBS_S3_PREFIX` | Object key prefix. |
+| `storage.blobs.s3.access_key_id` | `""` | `PROTOBAY_STORAGE_BLOBS_S3_ACCESS_KEY_ID` | Static access key; empty uses the AWS default chain. |
+| `storage.blobs.s3.secret_access_key` | `""` | `PROTOBAY_STORAGE_BLOBS_S3_SECRET_ACCESS_KEY` | Static secret key; set together with the access key. |
+| `auth.admin_username` | `"admin"` | `PROTOBAY_AUTH_ADMIN_USERNAME` | Bootstrap admin username. |
+| `auth.admin_token` | `""` | `PROTOBAY_ADMIN_TOKEN` | Bootstrap admin token (compared in constant time, never stored). |
+| `auth.allow_anonymous_read` | `true` | `PROTOBAY_AUTH_ALLOW_ANONYMOUS_READ` | Allow unauthenticated reads of public modules (and the web UI). |
+| `auth.device_flow.enabled` | `true` | `PROTOBAY_AUTH_DEVICE_FLOW_ENABLED` | Serve the OAuth2 device flow for `buf registry login`. |
+| `auth.device_flow.code_ttl` | `10m` | `PROTOBAY_AUTH_DEVICE_FLOW_CODE_TTL` | Lifetime of a device/user code. |
+| `auth.device_flow.poll_interval` | `5s` | `PROTOBAY_AUTH_DEVICE_FLOW_POLL_INTERVAL` | Minimum client polling interval. |
+| `auth.device_flow.token_ttl` | `2160h` | `PROTOBAY_AUTH_DEVICE_FLOW_TOKEN_TTL` | Lifetime of device-login tokens; `0s` never expires. |
+| `auth.oidc.issuer` | `""` | `PROTOBAY_AUTH_OIDC_ISSUER` | OIDC issuer URL; empty disables OIDC. |
+| `auth.oidc.client_id` | `""` | `PROTOBAY_AUTH_OIDC_CLIENT_ID` | OIDC client ID. |
+| `auth.oidc.client_secret` | `""` | `PROTOBAY_AUTH_OIDC_CLIENT_SECRET` | OIDC client secret. |
+| `auth.oidc.redirect_url` | `""` | `PROTOBAY_AUTH_OIDC_REDIRECT_URL` | Callback URL; empty means `https://<public_host>/oauth2/device/oidc/callback`. |
+| `auth.oidc.username_claim` | `"preferred_username"` | `PROTOBAY_AUTH_OIDC_USERNAME_CLAIM` | Userinfo claim mapped to the protobay username. |
+| `auth.oidc.auto_create_users` | `false` | `PROTOBAY_AUTH_OIDC_AUTO_CREATE_USERS` | Create unknown users on first OIDC sign-in. |
+| `registry.validate_on_upload` | `false` | `PROTOBAY_REGISTRY_VALIDATE_ON_UPLOAD` | Compile uploaded modules and reject invalid ones. |
+| `webui.enabled` | `true` | `PROTOBAY_WEBUI_ENABLED` | Serve the web UI at `/`. |
+| `webui.title` | `"protobay"` | `PROTOBAY_WEBUI_TITLE` | Web UI site title. |
+| `webui.session_ttl` | `"12h"` | `PROTOBAY_WEBUI_SESSION_TTL` | Lifetime of a web UI sign-in session. |
+| `webui.session_secret` | `""` | `PROTOBAY_WEBUI_SESSION_SECRET` | Key (≥ 32 bytes) signing web UI session cookies; empty = random per start. |
+| `log.level` | `"info"` | `PROTOBAY_LOG_LEVEL` | One of `debug`, `info`, `warn`, `error`. |
+| `log.format` | `"text"` | `PROTOBAY_LOG_FORMAT` | One of `text`, `json`. |
 
 ## Docker
 
 Build and run the image. It runs as a non-root user, listens on `8080`, keeps state in the
-`/data` volume, and defaults to `serve --config /etc/pbsr/config.yaml` with
-`PBSR_STORAGE_DATA_DIR=/data`.
+`/data` volume, and defaults to `serve --config /etc/protobay/config.yaml` with
+`PROTOBAY_STORAGE_DATA_DIR=/data`.
 
 ```sh
 make docker-build
 
 docker run --rm -p 8080:8080 \
-  -v pbsr-data:/data \
-  -e PBSR_ADMIN_TOKEN=secret \
-  pbsr:latest
+  -v protobay-data:/data \
+  -e PROTOBAY_ADMIN_TOKEN=secret \
+  protobay:latest
 ```
 
 Migrations run automatically when the server opens the database, so a fresh volume is ready
@@ -464,7 +464,7 @@ on first start. To create users/tokens inside the container, run the same image 
 subcommand, for example:
 
 ```sh
-docker run --rm -v pbsr-data:/data pbsr:latest user create admin --admin
+docker run --rm -v protobay-data:/data protobay:latest user create admin --admin
 ```
 
 If you bind-mount a host directory instead of a named volume, make sure it is writable by
@@ -474,11 +474,11 @@ the image's non-root user.
 
 With the default backends, all persistent state lives under `storage.data_dir`:
 
-- `pbsr.db` — SQLite database, plus `pbsr.db-wal` and `pbsr.db-shm` in WAL mode.
+- `protobay.db` — SQLite database, plus `protobay.db-wal` and `protobay.db-shm` in WAL mode.
 - `blobs/` — content-addressed blob store for module files and synthesized v1 files.
 
 To back up, either stop the server and copy the whole data directory, or take a consistent
-database snapshot with `sqlite3 pbsr.db ".backup backup.db"` and copy `blobs/` separately.
+database snapshot with `sqlite3 protobay.db ".backup backup.db"` and copy `blobs/` separately.
 
 With PostgreSQL, back up the database with `pg_dump`; with S3, rely on bucket versioning or
 replication. Blobs are immutable and content-addressed, so a blob backup taken after the
@@ -487,7 +487,7 @@ database backup is always consistent with it.
 ## Development
 
 ```sh
-make build         # bin/pbsr
+make build         # bin/protobay
 make test          # unit tests (go test ./...)
 make test-race     # unit tests with the race detector
 make vet           # go vet, including the e2e package
@@ -497,7 +497,7 @@ make docker-build  # build the container image
 make clean
 ```
 
-The e2e suite builds `pbsr`, starts it with TLS on a random `localhost:<port>` using a
+The e2e suite builds `protobay`, starts it with TLS on a random `localhost:<port>` using a
 throwaway CA, and drives the real `buf` CLI (`$BUF_BIN`, else `buf` on `PATH`) with an
 isolated `HOME`, netrc, and cache. It covers push/dependency/export flows, organizations
 and RBAC, the membership API, token revocation, the OAuth2 device flow (including a real
@@ -505,11 +505,11 @@ and RBAC, the membership API, token revocation, the OAuth2 device flow (includin
 It skips when `buf` is not installed.
 
 PostgreSQL tests (the metadata store contract suite and an e2e variant) skip unless
-`PBSR_TEST_POSTGRES_DSN` is set. Each test creates and drops its own schema. With Docker:
+`PROTOBAY_TEST_POSTGRES_DSN` is set. Each test creates and drops its own schema. With Docker:
 
 ```sh
 make postgres-up                 # starts postgres:17 on 127.0.0.1:5432 and prints the DSN
-export PBSR_TEST_POSTGRES_DSN='postgres://pbsr:pbsr@127.0.0.1:5432/pbsr?sslmode=disable'
+export PROTOBAY_TEST_POSTGRES_DSN='postgres://protobay:protobay@127.0.0.1:5432/protobay?sslmode=disable'
 make test-postgres e2e-postgres
 make postgres-down
 ```
@@ -517,8 +517,8 @@ make postgres-down
 ## Architecture
 
 ```
-cmd/pbsr/                    CLI entrypoint: serve | migrate | user | token | org | version
-internal/config/             Config struct, YAML loading, PBSR_* env overrides, defaults, Validate()
+cmd/protobay/                    CLI entrypoint: serve | migrate | user | token | org | version
+internal/config/             Config struct, YAML loading, PROTOBAY_* env overrides, defaults, Validate()
 internal/digest/             SHAKE256 manifest and B4/B5 digest computation
 internal/storage/            Storage interfaces, record types, sentinel errors, pagination helpers
 internal/storage/blobfs/     Content-addressed blob store on the local filesystem
@@ -537,7 +537,7 @@ internal/server/             HTTP server, TLS/h2c, health endpoints, graceful sh
 test/e2e/                    End-to-end tests driving the real buf CLI
 ```
 
-Data flows from `cmd/pbsr` into the Connect handlers (`connectapi`), the JSON API
+Data flows from `cmd/protobay` into the Connect handlers (`connectapi`), the JSON API
 (`httpapi`) and the web UI (`webui`), which all call the `registry` domain service;
 `registry` depends on `storage`, `digest`, `auth`, and `compiler`. `deviceflow` talks to
 `storage` and `auth` directly. `config` and `digest` are leaf packages with no internal

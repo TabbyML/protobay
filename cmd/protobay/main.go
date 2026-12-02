@@ -1,4 +1,4 @@
-// Command pbsr is the self-hosted protobuf registry server.
+// Command protobay is the self-hosted protobuf registry server.
 package main
 
 import (
@@ -15,20 +15,20 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/compiler"
-	"github.com/icycodes/protobuf-registry/internal/config"
-	"github.com/icycodes/protobuf-registry/internal/connectapi"
-	"github.com/icycodes/protobuf-registry/internal/deviceflow"
-	"github.com/icycodes/protobuf-registry/internal/httpapi"
-	"github.com/icycodes/protobuf-registry/internal/registry"
-	"github.com/icycodes/protobuf-registry/internal/server"
-	"github.com/icycodes/protobuf-registry/internal/storage"
-	"github.com/icycodes/protobuf-registry/internal/storage/blobfs"
-	"github.com/icycodes/protobuf-registry/internal/storage/blobs3"
-	"github.com/icycodes/protobuf-registry/internal/storage/postgres"
-	"github.com/icycodes/protobuf-registry/internal/storage/sqlite"
-	"github.com/icycodes/protobuf-registry/internal/webui"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/compiler"
+	"github.com/icycodes/protobay/internal/config"
+	"github.com/icycodes/protobay/internal/connectapi"
+	"github.com/icycodes/protobay/internal/deviceflow"
+	"github.com/icycodes/protobay/internal/httpapi"
+	"github.com/icycodes/protobay/internal/registry"
+	"github.com/icycodes/protobay/internal/server"
+	"github.com/icycodes/protobay/internal/storage"
+	"github.com/icycodes/protobay/internal/storage/blobfs"
+	"github.com/icycodes/protobay/internal/storage/blobs3"
+	"github.com/icycodes/protobay/internal/storage/postgres"
+	"github.com/icycodes/protobay/internal/storage/sqlite"
+	"github.com/icycodes/protobay/internal/webui"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -36,7 +36,7 @@ import (
 // -ldflags "-X main.version=<value>".
 var version = "dev"
 
-const usage = `Usage: pbsr <command> [flags]
+const usage = `Usage: protobay <command> [flags]
 
 Commands:
   serve    start the registry server
@@ -137,7 +137,7 @@ func (c cli) run(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		fmt.Fprintln(stdout, version)
 		return 0
 	default:
-		fmt.Fprintf(stderr, "pbsr: unknown command %q\n\n%s", args[0], usage)
+		fmt.Fprintf(stderr, "protobay: unknown command %q\n\n%s", args[0], usage)
 		return 2
 	}
 }
@@ -152,7 +152,7 @@ func (c cli) runServe(ctx context.Context, args []string, stderr io.Writer) int 
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
-		fmt.Fprintf(stderr, "pbsr: %v\n", err)
+		fmt.Fprintf(stderr, "protobay: %v\n", err)
 		return 1
 	}
 
@@ -205,7 +205,7 @@ func (c cli) runMigrate(ctx context.Context, args []string, stdout, stderr io.Wr
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
-		fmt.Fprintf(stderr, "pbsr: %v\n", err)
+		fmt.Fprintf(stderr, "protobay: %v\n", err)
 		return 1
 	}
 	openMeta := c.openMeta
@@ -214,23 +214,23 @@ func (c cli) runMigrate(ctx context.Context, args []string, stdout, stderr io.Wr
 	}
 	meta, err := openMeta(ctx, cfg.Storage)
 	if err != nil {
-		fmt.Fprintf(stderr, "pbsr: migrate: %v\n", err)
+		fmt.Fprintf(stderr, "protobay: migrate: %v\n", err)
 		return 1
 	}
 	if err := meta.Close(); err != nil {
-		fmt.Fprintf(stderr, "pbsr: migrate: %v\n", err)
+		fmt.Fprintf(stderr, "protobay: migrate: %v\n", err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "migrated %s\n", metadataStoreLabel(cfg.Storage))
 	return 0
 }
 
-// sqlitePath returns storage.sqlite_path, defaulting to <data_dir>/pbsr.db.
+// sqlitePath returns storage.sqlite_path, defaulting to <data_dir>/protobay.db.
 func sqlitePath(cfg config.Storage) string {
 	if cfg.SQLitePath != "" {
 		return cfg.SQLitePath
 	}
-	return filepath.Join(cfg.DataDir, "pbsr.db")
+	return filepath.Join(cfg.DataDir, "protobay.db")
 }
 
 // blobRoot returns the blob store root, <data_dir>/blobs.

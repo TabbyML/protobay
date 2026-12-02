@@ -13,31 +13,31 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
-	"github.com/icycodes/protobuf-registry/internal/storage/blobs3/s3mock"
+	"github.com/icycodes/protobay/internal/storage"
+	"github.com/icycodes/protobay/internal/storage/blobs3/s3mock"
 )
 
 // postgresDSNEnv names the PostgreSQL DSN used by TestPostgresMetadataBackend.
-const postgresDSNEnv = "PBSR_TEST_POSTGRES_DSN"
+const postgresDSNEnv = "PROTOBAY_TEST_POSTGRES_DSN"
 
-// TestS3BlobBackend runs a pbsr server with storage.blobs.backend=s3 against
+// TestS3BlobBackend runs a protobay server with storage.blobs.backend=s3 against
 // the in-memory s3mock and checks the core buf push/dep/export flow, with the
 // module files landing in the mock bucket under the configured prefix.
 func TestS3BlobBackend(t *testing.T) {
 	mock := s3mock.New()
 	t.Cleanup(mock.Close)
-	const bucket = "pbsr-e2e"
+	const bucket = "protobay-e2e"
 	mock.CreateBucket(bucket)
 
 	h := newHarnessWith(t, harnessOptions{env: []string{
-		"PBSR_STORAGE_BLOBS_BACKEND=s3",
-		"PBSR_STORAGE_BLOBS_S3_BUCKET=" + bucket,
-		"PBSR_STORAGE_BLOBS_S3_REGION=us-east-1",
-		"PBSR_STORAGE_BLOBS_S3_ENDPOINT=" + mock.URL(),
-		"PBSR_STORAGE_BLOBS_S3_USE_PATH_STYLE=true",
-		"PBSR_STORAGE_BLOBS_S3_PREFIX=registry",
-		"PBSR_STORAGE_BLOBS_S3_ACCESS_KEY_ID=e2e-access",
-		"PBSR_STORAGE_BLOBS_S3_SECRET_ACCESS_KEY=e2e-secret",
+		"PROTOBAY_STORAGE_BLOBS_BACKEND=s3",
+		"PROTOBAY_STORAGE_BLOBS_S3_BUCKET=" + bucket,
+		"PROTOBAY_STORAGE_BLOBS_S3_REGION=us-east-1",
+		"PROTOBAY_STORAGE_BLOBS_S3_ENDPOINT=" + mock.URL(),
+		"PROTOBAY_STORAGE_BLOBS_S3_USE_PATH_STYLE=true",
+		"PROTOBAY_STORAGE_BLOBS_S3_PREFIX=registry",
+		"PROTOBAY_STORAGE_BLOBS_S3_ACCESS_KEY_ID=e2e-access",
+		"PROTOBAY_STORAGE_BLOBS_S3_SECRET_ACCESS_KEY=e2e-secret",
 	}})
 	if mock.Counts().HeadBucket == 0 {
 		t.Fatal("readiness did not probe the S3 bucket")
@@ -77,38 +77,38 @@ func TestS3BlobBackend(t *testing.T) {
 }
 
 // TestPostgresMetadataBackend runs the core buf flow and the org/token CLI
-// against a pbsr server using the PostgreSQL metadata store. It skips unless
-// PBSR_TEST_POSTGRES_DSN is set; each run uses a fresh schema.
+// against a protobay server using the PostgreSQL metadata store. It skips unless
+// PROTOBAY_TEST_POSTGRES_DSN is set; each run uses a fresh schema.
 func TestPostgresMetadataBackend(t *testing.T) {
 	baseDSN := os.Getenv(postgresDSNEnv)
 	if baseDSN == "" {
-		t.Skipf("%s not set; run `make postgres-up` and export %s=postgres://pbsr:pbsr@127.0.0.1:5432/pbsr?sslmode=disable", postgresDSNEnv, postgresDSNEnv)
+		t.Skipf("%s not set; run `make postgres-up` and export %s=postgres://protobay:protobay@127.0.0.1:5432/protobay?sslmode=disable", postgresDSNEnv, postgresDSNEnv)
 	}
 	dsn := newPostgresSchema(t, baseDSN)
 	h := newHarnessWith(t, harnessOptions{env: []string{
-		"PBSR_STORAGE_METADATA_BACKEND=postgres",
-		"PBSR_STORAGE_METADATA_DSN=" + dsn,
+		"PROTOBAY_STORAGE_METADATA_BACKEND=postgres",
+		"PROTOBAY_STORAGE_METADATA_DSN=" + dsn,
 	}})
 
-	if out := h.pbsr(t, "migrate"); !strings.HasPrefix(out, "migrated postgres ") || strings.Contains(out, "password") {
+	if out := h.protobay(t, "migrate"); !strings.HasPrefix(out, "migrated postgres ") || strings.Contains(out, "password") {
 		t.Fatalf("unexpected migrate output: %q", out)
 	}
 	runCoreFlow(t, h)
 
 	// Org membership and token lifecycle on Postgres.
-	h.pbsr(t, "org", "create", "pgorg", "--owner", "acme")
-	h.pbsr(t, "org", "member", "add", "pgorg", "other")
+	h.protobay(t, "org", "create", "pgorg", "--owner", "acme")
+	h.protobay(t, "org", "member", "add", "pgorg", "other")
 	other := h.newProfile(t, "pg-other")
 	other.login(t, h.otherToken)
 	modDir := h.writeModuleDir(t, "pgorg", "pgapi")
 	res := other.mustRun(t, modDir, "push", "--create")
 	pushedCommitID(t, h, res, "pgorg", "pgapi")
 
-	rows := tsvRows(h.pbsr(t, "token", "list", "--user", "other"))
+	rows := tsvRows(h.protobay(t, "token", "list", "--user", "other"))
 	if len(rows) != 2 {
 		t.Fatalf("token list rows = %v, want header + 1", rows)
 	}
-	h.pbsr(t, "token", "revoke", rows[1][0], "--user", "other")
+	h.protobay(t, "token", "revoke", rows[1][0], "--user", "other")
 	res = other.mustFail(t, modDir, "push")
 	if !strings.Contains(res.stderr, "is invalid") {
 		t.Fatalf("push with a revoked token should fail as unauthenticated: %s", res)
@@ -161,7 +161,7 @@ func runCoreFlow(t *testing.T, h *harness) (baseDir, petDir string) {
 func newPostgresSchema(t *testing.T, baseDSN string) string {
 	t.Helper()
 	ctx := context.Background()
-	schema := "pbsr_e2e_" + storage.NewID()
+	schema := "protobay_e2e_" + storage.NewID()
 	conn, err := pgx.Connect(ctx, baseDSN)
 	if err != nil {
 		t.Fatalf("connect %s: %v", postgresDSNEnv, err)

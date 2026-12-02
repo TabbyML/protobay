@@ -19,7 +19,7 @@ import (
 	"connectrpc.com/connect"
 )
 
-// TestServeMountsRegistryServices starts `pbsr serve` on real sqlite + blobfs
+// TestServeMountsRegistryServices starts `protobay serve` on real sqlite + blobfs
 // storage and exercises the T005 Module, Upload and Owner services.
 func TestServeMountsRegistryServices(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -30,14 +30,14 @@ func TestServeMountsRegistryServices(t *testing.T) {
 	_ = ln.Close()
 
 	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, "pbsr.yaml")
+	cfgPath := filepath.Join(dir, "protobay.yaml")
 	cfgYAML := fmt.Sprintf("server:\n  addr: %q\n  public_host: \"bsr.test\"\n  shutdown_timeout: 2s\nstorage:\n  data_dir: %q\n", addr, filepath.Join(dir, "data"))
 	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	const adminSecret = "serve-registry-admin-token"
-	t.Setenv("PBSR_ADMIN_TOKEN", adminSecret)
-	t.Setenv("PBSR_STORAGE_SQLITE_PATH", "")
+	t.Setenv("PROTOBAY_ADMIN_TOKEN", adminSecret)
+	t.Setenv("PROTOBAY_STORAGE_SQLITE_PATH", "")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

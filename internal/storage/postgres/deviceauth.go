@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 const deviceAuthorizationColumns = `id, device_code_hash, user_code, client_id, client_name, status, user_id,

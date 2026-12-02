@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/icycodes/protobuf-registry/internal/compiler"
-	"github.com/icycodes/protobuf-registry/internal/digest"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/compiler"
+	"github.com/icycodes/protobay/internal/digest"
+	"github.com/icycodes/protobay/internal/storage"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 

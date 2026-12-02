@@ -1,4 +1,4 @@
-module github.com/icycodes/protobuf-registry
+module github.com/icycodes/protobay
 
 go 1.26.0
 

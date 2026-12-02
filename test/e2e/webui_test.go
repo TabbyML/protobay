@@ -20,7 +20,7 @@ import (
 // missing one, and browser sign-in/sign-out for private module browsing.
 func TestWebUI(t *testing.T) {
 	const title = "E2E Registry"
-	h := newHarnessWith(t, harnessOptions{env: []string{"PBSR_WEBUI_TITLE=" + title}})
+	h := newHarnessWith(t, harnessOptions{env: []string{"PROTOBAY_WEBUI_TITLE=" + title}})
 
 	acme := h.newProfile(t, "acme")
 	acme.login(t, h.acmeToken)
@@ -32,7 +32,7 @@ func TestWebUI(t *testing.T) {
 	petCommitID := pushedCommitID(t, h, res, "acme", "petapis")
 	secretDir := h.copyTestdata(t, "secret")
 	acme.mustRun(t, secretDir, "push", "--create")
-	h.pbsr(t, "org", "create", "platform", "--owner", "acme", "--description", "Platform team")
+	h.protobay(t, "org", "create", "platform", "--owner", "acme", "--description", "Platform team")
 
 	get := func(t *testing.T, path string, wantStatus int, wantSubstrings ...string) httpResponse {
 		t.Helper()
@@ -189,7 +189,7 @@ func TestWebUI(t *testing.T) {
 	})
 }
 
-const sessionCookie = "pbsr_session"
+const sessionCookie = "protobay_session"
 
 // webBrowser is a cookie-keeping HTTPS client that does not follow redirects.
 type webBrowser struct {

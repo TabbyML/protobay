@@ -9,11 +9,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/compiler"
-	"github.com/icycodes/protobuf-registry/internal/registry"
-	"github.com/icycodes/protobuf-registry/internal/storage"
-	"github.com/icycodes/protobuf-registry/internal/webui/apidoc"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/compiler"
+	"github.com/icycodes/protobay/internal/registry"
+	"github.com/icycodes/protobay/internal/storage"
+	"github.com/icycodes/protobay/internal/webui/apidoc"
 )
 
 // maxListed caps directory and owner listings (pages of 250 are fetched until reached).
