@@ -6,12 +6,14 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/deviceflow"
+	"github.com/icycodes/protobay/internal/loginthrottle"
 	"github.com/icycodes/protobay/internal/storage"
 )
 
@@ -22,6 +24,7 @@ const (
 	maxAuthFormBytes = 64 << 10
 
 	msgInvalidCredentials = "Invalid username, password or token."
+	msgTooManyAttempts    = "Too many failed sign-in attempts. Please wait and try again."
 	msgCSRFRejected       = "Your sign-in form expired or was not submitted from this site. Please try again."
 	msgCrossSite          = "Cross-site request rejected."
 )
@@ -110,11 +113,19 @@ func (h *Handler) loginSubmit(w http.ResponseWriter, r *http.Request) {
 
 	method := "password"
 	token := strings.TrimSpace(r.PostForm.Get("token"))
-	var userID string
+	var (
+		userID string
+		key    string
+	)
 	if token != "" {
 		method = "token"
 		userID, err = h.verifyToken(ctx, token)
 	} else {
+		key = loginthrottle.Key(data.Username)
+		if retryAfter, ok := h.throttle.Allow(key); !ok {
+			h.renderThrottled(w, r, data, retryAfter)
+			return
+		}
 		userID, err = h.verifyPassword(ctx, data.Username, r.PostForm.Get("password"))
 	}
 	if err != nil {
@@ -123,11 +134,17 @@ func (h *Handler) loginSubmit(w http.ResponseWriter, r *http.Request) {
 			h.renderError(w, r, http.StatusInternalServerError)
 			return
 		}
+		if method == "password" {
+			h.throttle.Fail(key)
+		}
 		h.logger.Info("webui sign-in rejected", "method", method)
 		sleepContext(ctx, h.signInFailDelay)
 		data.Error = msgInvalidCredentials
 		h.renderLogin(w, r, http.StatusUnauthorized, data)
 		return
+	}
+	if method == "password" {
+		h.throttle.Reset(key)
 	}
 
 	value, s, err := h.sessions.issue(userID)
@@ -140,6 +157,15 @@ func (h *Handler) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	h.clearCookie(w, r, loginCSRFCookieName)
 	h.logger.Info("webui sign-in", "method", method, "user_id", userID)
 	h.redirect(w, r, data.Next)
+}
+
+// renderThrottled answers a sign-in refused by the failed-login throttle with
+// 429 and a Retry-After header. The body is identical for known and unknown
+// accounts so the response never reveals whether the account exists.
+func (h *Handler) renderThrottled(w http.ResponseWriter, r *http.Request, data loginData, retryAfter time.Duration) {
+	w.Header().Set("Retry-After", strconv.Itoa(loginthrottle.RetryAfterSeconds(retryAfter)))
+	data.Error = msgTooManyAttempts
+	h.renderLogin(w, r, http.StatusTooManyRequests, data)
 }
 
 // verifyToken resolves a pasted API token (protobay_… or the bootstrap admin

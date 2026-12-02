@@ -21,6 +21,7 @@ import (
 	"github.com/icycodes/protobay/internal/connectapi"
 	"github.com/icycodes/protobay/internal/deviceflow"
 	"github.com/icycodes/protobay/internal/httpapi"
+	"github.com/icycodes/protobay/internal/loginthrottle"
 	"github.com/icycodes/protobay/internal/registry"
 	"github.com/icycodes/protobay/internal/server"
 	"github.com/icycodes/protobay/internal/storage"
@@ -44,6 +45,7 @@ Commands:
   user     manage users (user create <name> [--admin], user set-password <name> --password-stdin)
   token    manage access tokens (token create|list|revoke)
   org      manage organizations (org create <name>, org member add|remove|list)
+  blob     manage content-addressed blobs (blob gc [--dry-run] [--grace <duration>] [--yes])
   version  print the version
 `
 
@@ -133,6 +135,8 @@ func (c cli) run(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		return c.runToken(ctx, args[1:], stdout, stderr)
 	case "org":
 		return c.runOrg(ctx, args[1:], stdout, stderr)
+	case "blob":
+		return c.runBlob(ctx, args[1:], stdout, stderr)
 	case "version":
 		fmt.Fprintln(stdout, version)
 		return 0
@@ -267,9 +271,12 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 		connect.WithReadMaxBytes(int(cfg.Server.MaxRequestBytes)),
 	)
 	srv.Handle(httpapi.Prefix, httpapi.New(reg, authn, logger))
+	// T020: one in-process failed-login throttle shared by the Web UI sign-in
+	// form and the device-flow verify page, so a lockout spans both surfaces.
+	throttle := loginthrottle.New(loginthrottle.Config{})
 	// T013:
 	if cfg.Auth.DeviceFlow.Enabled {
-		deviceflow.New(meta, cfg, logger).Register(srv)
+		deviceflow.New(meta, cfg, logger, throttle).Register(srv)
 	} else {
 		// Reserve /oauth2/ so catch-all Web UI does not intercept disabled device-flow requests with 405.
 		srv.Handle(deviceflow.Prefix, http.NotFoundHandler())
@@ -289,6 +296,7 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 			SessionTTL:    time.Duration(cfg.WebUI.SessionTTL),
 			SessionSecret: []byte(cfg.WebUI.SessionSecret),
 			SecureCookies: cfg.Server.TLS.CertFile != "",
+			Throttle:      throttle,
 		}))
 	}
 	return nil

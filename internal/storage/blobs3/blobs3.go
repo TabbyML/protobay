@@ -168,6 +168,78 @@ func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
 	return data, nil
 }
 
+// List returns every blob under the configured prefix. It paginates
+// ListObjectsV2 internally, so a large bucket is walked without loading all
+// object keys at once.
+func (s *Store) List(ctx context.Context) ([]storage.BlobInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var out []storage.BlobInfo
+	var token *string
+	for {
+		page, err := s.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+			Bucket:            aws.String(s.bucket),
+			Prefix:            aws.String(s.prefix + "shake256/"),
+			ContinuationToken: token,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("blobs3: list: %w", err)
+		}
+		for _, obj := range page.Contents {
+			key, ok := s.keyFromObjectKey(aws.ToString(obj.Key))
+			if !ok {
+				continue
+			}
+			info := storage.BlobInfo{Key: key}
+			if obj.Size != nil {
+				info.Size = *obj.Size
+			}
+			if obj.LastModified != nil {
+				info.ModTime = obj.LastModified.UTC()
+			}
+			out = append(out, info)
+		}
+		if !aws.ToBool(page.IsTruncated) || page.NextContinuationToken == nil {
+			break
+		}
+		token = page.NextContinuationToken
+	}
+	return out, nil
+}
+
+// keyFromObjectKey extracts the blob key from a full object key, reporting
+// false for keys outside the content-addressed layout.
+func (s *Store) keyFromObjectKey(objectKey string) (string, bool) {
+	rest, ok := strings.CutPrefix(objectKey, s.prefix+"shake256/")
+	if !ok {
+		return "", false
+	}
+	_, key, ok := strings.Cut(rest, "/")
+	if !ok || !validKey(key) {
+		return "", false
+	}
+	return key, true
+}
+
+// Delete removes the object under key. S3 DeleteObject is idempotent, so
+// deleting a missing key succeeds; invalid keys are ignored.
+func (s *Store) Delete(ctx context.Context, key string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !validKey(key) {
+		return nil
+	}
+	if _, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
+		Bucket: aws.String(s.bucket),
+		Key:    aws.String(s.objectKey(key)),
+	}); err != nil {
+		return fmt.Errorf("blobs3: delete %s: %w", key, err)
+	}
+	return nil
+}
+
 // Has reports whether an object exists under key.
 func (s *Store) Has(ctx context.Context, key string) (bool, error) {
 	if err := ctx.Err(); err != nil {

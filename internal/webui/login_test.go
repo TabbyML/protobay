@@ -12,12 +12,14 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/digest"
+	"github.com/icycodes/protobay/internal/loginthrottle"
 	"github.com/icycodes/protobay/internal/registry"
 	"github.com/icycodes/protobay/internal/storage"
 )
@@ -118,6 +120,19 @@ func csrfToken(t *testing.T, r response) string {
 		t.Fatalf("page has no csrf_token field:\n%s", r.body)
 	}
 	return m[1]
+}
+
+// forgedCSRF returns a CSRF token guaranteed to differ from tok. CSRF tokens are
+// unpadded base64url, so blindly overwriting the first character can reproduce
+// the original token (e.g. "x"+"xyz"[1:] == "xyz"), intermittently letting a
+// forged token pass validation. Picking a different replacement when tok already
+// starts with the chosen character keeps the result distinct.
+func forgedCSRF(tok string) string {
+	first := byte('x')
+	if tok[0] == first {
+		first = 'y'
+	}
+	return string(first) + tok[1:]
 }
 
 // loginForm loads /login and returns its CSRF token.
@@ -399,7 +414,7 @@ func TestLoginCSRF(t *testing.T) {
 	for name, form := range map[string]url.Values{
 		"missing token": with(nil),
 		"wrong token":   with(url.Values{"csrf_token": {stolen}}),
-		"session token": with(url.Values{"csrf_token": {"x" + tok[1:]}}),
+		"session token": with(url.Values{"csrf_token": {forgedCSRF(tok)}}),
 	} {
 		r := b.post(t, "/login", form)
 		wantPage(t, r, name, http.StatusForbidden, msgCSRFRejected)
@@ -433,7 +448,7 @@ func TestLogout(t *testing.T) {
 	}{
 		"cross-site":    {url.Values{"csrf_token": {csrf}}, []string{"Sec-Fetch-Site", "cross-site"}},
 		"missing token": {url.Values{}, nil},
-		"wrong token":   {url.Values{"csrf_token": {"x" + csrf[1:]}}, nil},
+		"wrong token":   {url.Values{"csrf_token": {forgedCSRF(csrf)}}, nil},
 	} {
 		r := alice.post(t, "/logout", tc.form, tc.headers...)
 		wantPage(t, r, name, http.StatusForbidden, "Request rejected")
@@ -643,4 +658,77 @@ func TestPrivateDependencyDocsNotLeaked(t *testing.T) {
 	r := env.get(t, "/acme/leaky/docs/main")
 	wantPage(t, r, "anonymous docs", http.StatusNotFound)
 	wantAbsent(t, r, "anonymous docs", "/acme/secret", "Classified")
+}
+
+// throttleTestHandler serves env with a throttle configured for fast lockouts.
+func throttleTestHandler(t *testing.T, env *testEnv, cfg loginthrottle.Config) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(env.newHandler(env.reg, Options{Throttle: loginthrottle.New(cfg)}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// postSignIn submits a username/password sign-in and returns the response.
+func postSignIn(t *testing.T, base, username, password string) response {
+	t.Helper()
+	b := newBrowser(t, base)
+	form := url.Values{"csrf_token": {b.loginForm(t)}, "username": {username}, "password": {password}}
+	return b.post(t, "/login", form, "Sec-Fetch-Site", "same-origin")
+}
+
+// TestSignInThrottled proves POST /login locks out repeated failures and that an
+// unknown account is throttled exactly like a known one.
+func TestSignInThrottled(t *testing.T) {
+	env := newTestEnv(t)
+	srv := throttleTestHandler(t, env, loginthrottle.Config{MaxAttempts: 3, Window: time.Minute, Lockout: time.Minute})
+
+	for _, username := range []string{"alice", "nobody"} {
+		// MaxAttempts-1 failures are generic 401s.
+		for i := 1; i < 3; i++ {
+			r := postSignIn(t, srv.URL, username, "wrong password")
+			if r.status != http.StatusUnauthorized || !strings.Contains(r.body, msgInvalidCredentials) {
+				t.Fatalf("%s: failure %d = %d\n%s", username, i, r.status, r.body)
+			}
+		}
+		// The MaxAttempts-th failure still reports invalid credentials but arms the lockout.
+		if r := postSignIn(t, srv.URL, username, "wrong password"); r.status != http.StatusUnauthorized {
+			t.Fatalf("%s: MaxAttempts-th failure = %d, want 401", username, r.status)
+		}
+		// The next attempt is refused with 429 + Retry-After, even with the correct password.
+		r := postSignIn(t, srv.URL, username, alicePassword)
+		if r.status != http.StatusTooManyRequests {
+			t.Fatalf("%s: locked attempt = %d, want 429\n%s", username, r.status, r.body)
+		}
+		if !strings.Contains(r.body, msgTooManyAttempts) || strings.Contains(r.body, msgInvalidCredentials) {
+			t.Fatalf("%s: throttled body = %s", username, r.body)
+		}
+		ra := r.header.Get("Retry-After")
+		if n, err := strconv.Atoi(ra); err != nil || n < 1 {
+			t.Fatalf("%s: Retry-After = %q, want positive integer", username, ra)
+		}
+	}
+	// A different account is not affected by another key's lockout.
+	if r := postSignIn(t, srv.URL, "bob", "wrong password"); r.status != http.StatusUnauthorized {
+		t.Fatalf("unrelated account = %d, want 401", r.status)
+	}
+}
+
+// TestSignInThrottleResetsOnSuccess proves a correct sign-in clears failures.
+func TestSignInThrottleResetsOnSuccess(t *testing.T) {
+	env := newTestEnv(t)
+	srv := throttleTestHandler(t, env, loginthrottle.Config{MaxAttempts: 3, Window: time.Minute, Lockout: time.Minute})
+
+	for i := 0; i < 2; i++ {
+		if r := postSignIn(t, srv.URL, "alice", "wrong password"); r.status != http.StatusUnauthorized {
+			t.Fatalf("failure %d = %d, want 401", i, r.status)
+		}
+	}
+	b := newBrowser(t, srv.URL)
+	b.signIn(t, "/", "username", "alice", "password", alicePassword)
+	// The two failures before the successful sign-in must not count afterwards.
+	for i := 0; i < 2; i++ {
+		if r := postSignIn(t, srv.URL, "alice", "wrong password"); r.status != http.StatusUnauthorized {
+			t.Fatalf("post-reset failure %d = %d, want 401 (throttle not reset)\n%s", i, r.status, r.body)
+		}
+	}
 }

@@ -20,6 +20,7 @@ import (
 
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/config"
+	"github.com/icycodes/protobay/internal/loginthrottle"
 	"github.com/icycodes/protobay/internal/storage"
 )
 
@@ -55,16 +56,22 @@ type Handler struct {
 	passwordAuth *passwordAuthenticator
 	oidcAuth     *oidcAuthenticator
 	verifyTmpl   *template.Template
+	throttle     *loginthrottle.Throttle
 
 	clientNamesMu sync.Mutex
 	clientNames   map[string]string
 	clientOrder   []string
 }
 
-// New constructs a device-flow Handler backed by meta and cfg.
-func New(meta storage.MetadataStore, cfg config.Config, logger *slog.Logger) *Handler {
+// New constructs a device-flow Handler backed by meta and cfg. throttle is the
+// failed-login throttle shared with the Web UI sign-in form; nil creates a
+// default one.
+func New(meta storage.MetadataStore, cfg config.Config, logger *slog.Logger, throttle *loginthrottle.Throttle) *Handler {
 	if logger == nil {
 		logger = slog.Default()
+	}
+	if throttle == nil {
+		throttle = loginthrottle.New(loginthrottle.Config{})
 	}
 	tmpl := template.Must(template.ParseFS(embeddedAssets, "templates/verify.html"))
 	h := &Handler{
@@ -74,6 +81,7 @@ func New(meta storage.MetadataStore, cfg config.Config, logger *slog.Logger) *Ha
 		now:         time.Now,
 		failDelay:   defaultFailedDelay,
 		verifyTmpl:  tmpl,
+		throttle:    throttle,
 		clientNames: make(map[string]string),
 	}
 	h.passwordAuth = &passwordAuthenticator{meta: meta}

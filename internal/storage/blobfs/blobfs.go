@@ -133,6 +133,57 @@ func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
 	return data, nil
 }
 
+// List walks the content-addressed layout and returns every blob. Files that
+// are not valid blob keys (interrupted-Put temp files) are skipped.
+func (s *Store) List(ctx context.Context) ([]storage.BlobInfo, error) {
+	var out []storage.BlobInfo
+	err := filepath.WalkDir(filepath.Join(s.root, "shake256"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		key := d.Name()
+		if !validKey(key) {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil // raced with a concurrent delete
+			}
+			return err
+		}
+		out = append(out, storage.BlobInfo{Key: key, Size: info.Size(), ModTime: info.ModTime().UTC()})
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("blobfs: list: %w", err)
+	}
+	return out, nil
+}
+
+// Delete removes the blob under key. A missing or invalid key is a no-op.
+func (s *Store) Delete(ctx context.Context, key string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !validKey(key) {
+		return nil
+	}
+	if err := os.Remove(s.objectPath(key)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("blobfs: delete %s: %w", key, err)
+	}
+	return nil
+}
+
 // Has reports whether an object exists under key.
 func (s *Store) Has(ctx context.Context, key string) (bool, error) {
 	if err := ctx.Err(); err != nil {

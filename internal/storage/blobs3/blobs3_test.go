@@ -18,6 +18,7 @@ import (
 
 	"github.com/icycodes/protobay/internal/storage"
 	"github.com/icycodes/protobay/internal/storage/blobs3/s3mock"
+	"github.com/icycodes/protobay/internal/storage/storetest"
 )
 
 func keyOf(content []byte) string {
@@ -387,4 +388,55 @@ func mapKeys(m map[string][]byte) []string {
 		keys = append(keys, k)
 	}
 	return keys
+}
+
+// TestBlobStoreContract runs the shared storage.BlobStore suite (List/Delete).
+func TestBlobStoreContract(t *testing.T) {
+	storetest.RunBlob(t, func(t *testing.T) storage.BlobStore {
+		s, _ := newTestStore(t)
+		return s
+	})
+}
+
+func TestListRespectsPrefix(t *testing.T) {
+	ctx := context.Background()
+	s, mock := newTestStore(t, func(o *Options) { o.Prefix = "org/protobay" })
+
+	prefixed := []byte("prefixed-blob")
+	if err := s.Put(ctx, keyOf(prefixed), prefixed); err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+
+	// A blob stored outside the configured prefix must not be listed.
+	other, err := New(ctx, Options{
+		Bucket:          "protobay-blobs",
+		Region:          "us-east-1",
+		Endpoint:        mock.URL(),
+		UsePathStyle:    true,
+		AccessKeyID:     "AKIAUNITTEST1234",
+		SecretAccessKey: "super-secret-value-never-log",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	foreign := []byte("foreign-blob")
+	if err := other.Put(ctx, keyOf(foreign), foreign); err != nil {
+		t.Fatalf("Put foreign: %v", err)
+	}
+
+	infos, err := s.List(ctx)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(infos) != 1 || infos[0].Key != keyOf(prefixed) {
+		t.Fatalf("List = %+v, want only %s", infos, keyOf(prefixed))
+	}
+
+	foreignInfos, err := other.List(ctx)
+	if err != nil {
+		t.Fatalf("List foreign: %v", err)
+	}
+	if len(foreignInfos) != 1 || foreignInfos[0].Key != keyOf(foreign) {
+		t.Fatalf("foreign List = %+v, want only %s", foreignInfos, keyOf(foreign))
+	}
 }

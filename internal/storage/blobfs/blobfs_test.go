@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/icycodes/protobay/internal/storage"
+	"github.com/icycodes/protobay/internal/storage/storetest"
 )
 
 func keyOf(content []byte) string {
@@ -207,4 +208,12 @@ func TestPing(t *testing.T) {
 	if err := s.Ping(ctx); err == nil {
 		t.Fatal("Ping on removed root succeeded, want error")
 	}
+}
+
+// TestBlobStoreContract runs the shared storage.BlobStore suite (List/Delete).
+func TestBlobStoreContract(t *testing.T) {
+	storetest.RunBlob(t, func(t *testing.T) storage.BlobStore {
+		s, _ := newStore(t)
+		return s
+	})
 }

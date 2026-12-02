@@ -48,6 +48,7 @@ func Run(t *testing.T, newStore NewStoreFunc) {
 		{"CommitWithoutCreator", testCommitWithoutCreator},
 		{"CreateCommitIsAtomic", testCreateCommitIsAtomic},
 		{"ListCommitsPagination", testListCommitsPagination},
+		{"ScanBlobReferences", testScanBlobReferences},
 		// Labels.
 		{"UpsertLabelHistory", testUpsertLabelHistory},
 		{"LabelGetArchiveAndList", testLabelGetArchiveAndList},

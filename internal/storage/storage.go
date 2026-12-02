@@ -27,8 +27,23 @@ type BlobStore interface {
 	// Get returns ErrNotFound if absent.
 	Get(ctx context.Context, key string) ([]byte, error)
 	Has(ctx context.Context, key string) (bool, error)
+	// List returns every blob in the store, in unspecified order. The result
+	// may be large; callers that only compare sets should account for that.
+	List(ctx context.Context) ([]BlobInfo, error)
+	// Delete removes the blob under key. Deleting a missing or invalid key is
+	// not an error, matching S3 DeleteObject idempotency.
+	Delete(ctx context.Context, key string) error
 	// Ping verifies the store is usable (used by /readyz).
 	Ping(ctx context.Context) error
+}
+
+// BlobInfo describes one stored blob. Key is the lowercase hex digest that
+// names the blob; ModTime is the time the object was last written, used by
+// garbage collection to protect in-flight uploads.
+type BlobInfo struct {
+	Key     string
+	Size    int64
+	ModTime time.Time
 }
 
 type OwnerKind int
@@ -249,6 +264,13 @@ type MetadataStore interface {
 	GetDeviceAuthorizationByUserCode(ctx context.Context, userCode string) (DeviceAuthorization, error)
 	UpdateDeviceAuthorization(ctx context.Context, d DeviceAuthorization) error // Status, UserID, LastPollTime
 	DeleteExpiredDeviceAuthorizations(ctx context.Context, before time.Time) (deleted int64, err error)
+
+	// Phase 2 (T021): blob garbage collection
+	// ScanBlobReferences calls fn once for every distinct blob digest still
+	// referenced by metadata: each commit_files.digest plus the synthesized v1
+	// buf.yaml and buf.lock digests. It runs outside any write transaction, so
+	// it does not block writers; fn must not call back into the store.
+	ScanBlobReferences(ctx context.Context, fn func(digest []byte) error) error
 
 	// WithTx runs fn in one write transaction (BEGIN IMMEDIATE). Nested calls reuse the tx.
 	WithTx(ctx context.Context, fn func(tx MetadataStore) error) error

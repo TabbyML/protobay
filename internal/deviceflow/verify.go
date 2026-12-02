@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/icycodes/protobay/internal/loginthrottle"
 	"github.com/icycodes/protobay/internal/storage"
 )
 
@@ -256,10 +258,16 @@ func (h *Handler) handleVerifyPost(w http.ResponseWriter, r *http.Request) {
 
 	if !usedOIDC {
 		authMethod = h.passwordAuth
+		key := loginthrottle.Key(usernameInput)
+		if retryAfter, ok := h.throttle.Allow(key); !ok {
+			h.renderThrottledVerify(w, formattedCode, d.ClientName, usernameInput, retryAfter)
+			return
+		}
 		user, err = authMethod.Authenticate(ctx, r)
 		if err != nil {
 			switch {
 			case errors.Is(err, errInvalidCredentials):
+				h.throttle.Fail(key)
 				sleepContext(ctx, h.failDelay)
 				h.renderVerify(w, http.StatusUnauthorized, verifyPageData{
 					UserCode:   formattedCode,
@@ -286,6 +294,7 @@ func (h *Handler) handleVerifyPost(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+		h.throttle.Reset(key)
 	}
 
 	newStatus := storage.DeviceAuthorizationApproved
@@ -341,6 +350,19 @@ func (h *Handler) handleVerifyPost(w http.ResponseWriter, r *http.Request) {
 		Username:   user.Username,
 		Done:       true,
 		Approved:   action == "approve",
+	})
+}
+
+// renderThrottledVerify answers a device verify attempt refused by the
+// failed-login throttle with 429 and a Retry-After header. The body is
+// identical for known and unknown accounts.
+func (h *Handler) renderThrottledVerify(w http.ResponseWriter, userCode, clientName, username string, retryAfter time.Duration) {
+	w.Header().Set("Retry-After", strconv.Itoa(loginthrottle.RetryAfterSeconds(retryAfter)))
+	h.renderVerify(w, http.StatusTooManyRequests, verifyPageData{
+		UserCode:   userCode,
+		ClientName: clientName,
+		Username:   username,
+		Error:      "Too many failed attempts. Please wait and try again.",
 	})
 }
 

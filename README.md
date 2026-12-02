@@ -56,7 +56,8 @@ while remaining a drop-in target for `buf` clients.
 - The device verify page and the web UI sign-in page have no lockout beyond a fixed delay
   after a failed attempt; put the registry behind a rate-limiting proxy if it is exposed to
   the internet.
-- No blob garbage collection. Orphaned blobs are harmless and can be cleaned manually.
+- Blob garbage collection is manual: `protobay blob gc` deletes content-addressed blobs that no
+  commit references and that are older than a grace window. There is no scheduled or automatic GC.
 
 ## Requirements
 
@@ -115,6 +116,9 @@ protobay org member add <org> <username> \
      [--role member|owner] [--config <path>]                 add or change a member (default member)
 protobay org member remove <org> <username> [--config <path>]    remove a member
 protobay org member list <org> [--config <path>]                 USERNAME, ROLE, ADDED
+
+protobay blob gc [--dry-run] [--grace <duration>] [--yes] \
+     [--config <path>]                                       delete unreferenced blobs
 ```
 
 Token lifecycle example:
@@ -128,6 +132,20 @@ Token lifecycle example:
 ```
 
 A revoked token is rejected immediately; `buf` reports that the token is invalid.
+
+Blob garbage collection example:
+
+```sh
+./bin/protobay blob gc --dry-run --config protobay.yaml   # report unreferenced blobs
+./bin/protobay blob gc --yes --config protobay.yaml       # delete them
+```
+
+`blob gc` lists every blob in the blob store, scans the metadata store for referenced digests
+(every commit file plus the synthesized v1 `buf.yaml`/`buf.lock`), and deletes blobs that are
+unreferenced and older than the grace window (default `24h`, override with `--grace`). The window
+protects blobs uploaded by an in-flight commit that has not been recorded yet. `--dry-run`
+reports the plan without deleting; a real run prints the plan and needs `--yes` or an interactive
+`y` confirmation.
 
 ### Health endpoints
 

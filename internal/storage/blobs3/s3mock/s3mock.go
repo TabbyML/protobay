@@ -12,18 +12,28 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Counts tracks the number of S3 requests handled by a Server.
 type Counts struct {
-	HeadBucket int
-	PutObject  int
-	GetObject  int
-	HeadObject int
-	Total      int
+	HeadBucket    int
+	PutObject     int
+	GetObject     int
+	HeadObject    int
+	DeleteObject  int
+	ListObjectsV2 int
+	Total         int
+}
+
+// object is one stored object with the metadata returned by ListObjectsV2.
+type object struct {
+	data     []byte
+	modified time.Time
 }
 
 type xmlError struct {
@@ -32,12 +42,33 @@ type xmlError struct {
 	Message string   `xml:"Message"`
 }
 
+// listBucketResult is the ListObjectsV2 (list-type=2) response body.
+type listBucketResult struct {
+	XMLName               xml.Name     `xml:"ListBucketResult"`
+	Xmlns                 string       `xml:"xmlns,attr,omitempty"`
+	Name                  string       `xml:"Name"`
+	Prefix                string       `xml:"Prefix"`
+	KeyCount              int          `xml:"KeyCount"`
+	MaxKeys               int          `xml:"MaxKeys"`
+	IsTruncated           bool         `xml:"IsTruncated"`
+	NextContinuationToken string       `xml:"NextContinuationToken,omitempty"`
+	Contents              []listObject `xml:"Contents"`
+}
+
+type listObject struct {
+	Key          string `xml:"Key"`
+	LastModified string `xml:"LastModified"`
+	ETag         string `xml:"ETag"`
+	Size         int    `xml:"Size"`
+	StorageClass string `xml:"StorageClass"`
+}
+
 // Server is an in-memory, path-style S3 HTTP mock server.
 type Server struct {
 	httpServer *httptest.Server
 
 	mu                   sync.RWMutex
-	buckets              map[string]map[string][]byte
+	buckets              map[string]map[string]object
 	counts               Counts
 	lastAuth             string
 	sawChecksumOrChunked bool
@@ -47,7 +78,7 @@ type Server struct {
 // Callers must invoke Close when finished.
 func New() *Server {
 	s := &Server{
-		buckets: make(map[string]map[string][]byte),
+		buckets: make(map[string]map[string]object),
 	}
 	s.httpServer = httptest.NewServer(http.HandlerFunc(s.serveHTTP))
 	return s
@@ -68,7 +99,7 @@ func (s *Server) CreateBucket(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.buckets[name]; !ok {
-		s.buckets[name] = make(map[string][]byte)
+		s.buckets[name] = make(map[string]object)
 	}
 }
 
@@ -79,7 +110,7 @@ func (s *Server) Objects() map[string][]byte {
 	out := make(map[string][]byte)
 	for _, objs := range s.buckets {
 		for k, v := range objs {
-			out[k] = bytes.Clone(v)
+			out[k] = bytes.Clone(v.data)
 		}
 	}
 	return out
@@ -91,7 +122,7 @@ func (s *Server) BucketObjects(bucket string) map[string][]byte {
 	defer s.mu.RUnlock()
 	out := make(map[string][]byte)
 	for k, v := range s.buckets[bucket] {
-		out[k] = bytes.Clone(v)
+		out[k] = bytes.Clone(v.data)
 	}
 	return out
 }
@@ -155,20 +186,98 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleBucket(w http.ResponseWriter, r *http.Request, bucket string) {
-	if r.Method != http.MethodHead {
-		writeError(w, r.Method, http.StatusMethodNotAllowed, "MethodNotAllowed", "Only HEAD is supported on buckets.")
+	switch r.Method {
+	case http.MethodHead:
+		s.mu.Lock()
+		s.counts.HeadBucket++
+		_, ok := s.buckets[bucket]
+		s.mu.Unlock()
+		if !ok {
+			writeError(w, r.Method, http.StatusNotFound, "NoSuchBucket", "The specified bucket does not exist.")
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	case http.MethodGet:
+		s.handleList(w, r, bucket)
+	default:
+		writeError(w, r.Method, http.StatusMethodNotAllowed, "MethodNotAllowed", "Only HEAD and list-type=2 GET are supported on buckets.")
+	}
+}
+
+// handleList implements the ListObjectsV2 (list-type=2) subset used by blobs3:
+// prefix filtering and continuation-token pagination.
+func (s *Server) handleList(w http.ResponseWriter, r *http.Request, bucket string) {
+	q := r.URL.Query()
+	if q.Get("list-type") != "2" {
+		writeError(w, r.Method, http.StatusBadRequest, "InvalidRequest", "Only list-type=2 is supported.")
 		return
 	}
-	s.mu.Lock()
-	s.counts.HeadBucket++
-	_, ok := s.buckets[bucket]
-	s.mu.Unlock()
 
+	s.mu.Lock()
+	s.counts.ListObjectsV2++
+	objs, ok := s.buckets[bucket]
+	snapshot := make(map[string]object, len(objs))
+	for k, v := range objs {
+		snapshot[k] = v
+	}
+	s.mu.Unlock()
 	if !ok {
 		writeError(w, r.Method, http.StatusNotFound, "NoSuchBucket", "The specified bucket does not exist.")
 		return
 	}
+
+	prefix := q.Get("prefix")
+	maxKeys := 1000
+	if v := q.Get("max-keys"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			maxKeys = n
+		}
+	}
+	keys := make([]string, 0, len(snapshot))
+	for k := range snapshot {
+		if strings.HasPrefix(k, prefix) {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+
+	start := 0
+	if token := q.Get("continuation-token"); token != "" {
+		start = sort.SearchStrings(keys, token)
+		if start < len(keys) && keys[start] == token {
+			start++
+		}
+	}
+	end := min(start+maxKeys, len(keys))
+	page := keys[start:end]
+
+	result := listBucketResult{
+		Xmlns:       "http://s3.amazonaws.com/doc/2006-03-01/",
+		Name:        bucket,
+		Prefix:      prefix,
+		KeyCount:    len(page),
+		MaxKeys:     maxKeys,
+		IsTruncated: end < len(keys),
+	}
+	for _, k := range page {
+		o := snapshot[k]
+		result.Contents = append(result.Contents, listObject{
+			Key:          k,
+			LastModified: o.modified.UTC().Format("2006-01-02T15:04:05.000Z"),
+			ETag:         etag(o.data),
+			Size:         len(o.data),
+			StorageClass: "STANDARD",
+		})
+	}
+	if result.IsTruncated && len(page) > 0 {
+		result.NextContinuationToken = page[len(page)-1]
+	}
+
+	payload, _ := xml.Marshal(result)
+	w.Header().Set("Content-Type", "application/xml")
 	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(xml.Header))
+	_, _ = w.Write(payload)
 }
 
 func (s *Server) handleObject(w http.ResponseWriter, r *http.Request, bucket, key string) {
@@ -187,7 +296,7 @@ func (s *Server) handleObject(w http.ResponseWriter, r *http.Request, bucket, ke
 			writeError(w, r.Method, http.StatusNotFound, "NoSuchBucket", "The specified bucket does not exist.")
 			return
 		}
-		objs[key] = bytes.Clone(body)
+		objs[key] = object{data: bytes.Clone(body), modified: time.Now().UTC()}
 		s.mu.Unlock()
 
 		w.Header().Set("ETag", etag(body))
@@ -200,9 +309,10 @@ func (s *Server) handleObject(w http.ResponseWriter, r *http.Request, bucket, ke
 		var data []byte
 		var keyOK bool
 		if bucketOK {
-			data, keyOK = objs[key]
-			if keyOK {
-				data = bytes.Clone(data)
+			stored, found := objs[key]
+			if found {
+				keyOK = true
+				data = bytes.Clone(stored.data)
 			}
 		}
 		s.mu.Unlock()
@@ -229,11 +339,11 @@ func (s *Server) handleObject(w http.ResponseWriter, r *http.Request, bucket, ke
 		var sum string
 		var keyOK bool
 		if bucketOK {
-			var data []byte
-			data, keyOK = objs[key]
-			if keyOK {
-				size = len(data)
-				sum = etag(data)
+			stored, found := objs[key]
+			if found {
+				keyOK = true
+				size = len(stored.data)
+				sum = etag(stored.data)
 			}
 		}
 		s.mu.Unlock()
@@ -250,6 +360,20 @@ func (s *Server) handleObject(w http.ResponseWriter, r *http.Request, bucket, ke
 		w.Header().Set("Content-Length", strconv.Itoa(size))
 		w.Header().Set("ETag", sum)
 		w.WriteHeader(http.StatusOK)
+
+	case http.MethodDelete:
+		s.mu.Lock()
+		s.counts.DeleteObject++
+		objs, bucketOK := s.buckets[bucket]
+		if bucketOK {
+			delete(objs, key)
+		}
+		s.mu.Unlock()
+		if !bucketOK {
+			writeError(w, r.Method, http.StatusNotFound, "NoSuchBucket", "The specified bucket does not exist.")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 
 	default:
 		writeError(w, r.Method, http.StatusMethodNotAllowed, "MethodNotAllowed", "Unsupported method.")

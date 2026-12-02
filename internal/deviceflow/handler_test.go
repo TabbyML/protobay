@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +22,7 @@ import (
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/config"
 	"github.com/icycodes/protobay/internal/connectapi"
+	"github.com/icycodes/protobay/internal/loginthrottle"
 	"github.com/icycodes/protobay/internal/storage"
 	"github.com/icycodes/protobay/internal/storage/sqlite"
 )
@@ -56,7 +58,7 @@ func newTestEnv(t *testing.T, modifyCfg func(*config.Config)) *testEnv {
 		meta: meta,
 		now:  time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC),
 	}
-	h := New(meta, cfg, nil)
+	h := New(meta, cfg, nil, loginthrottle.New(loginthrottle.Config{Now: env.currentTime}))
 	h.now = env.currentTime
 	h.failDelay = 0 // overridden explicitly in the delay test
 	env.handler = h
@@ -607,5 +609,93 @@ func assertOAuthError(t *testing.T, resp *http.Response, body []byte, wantCode s
 	}
 	if e.Error != wantCode {
 		t.Fatalf("error = %q, want %q (body=%s)", e.Error, wantCode, body)
+	}
+}
+
+// newPendingUserCode registers a client and starts a device authorization,
+// returning its formatted user code.
+func newPendingUserCode(t *testing.T, env *testEnv) string {
+	t.Helper()
+	_, regBody := postJSON(t, env.srv.URL+"/oauth2/device/registration", map[string]string{"client_name": "throttle-test"})
+	var reg registrationResponse
+	if err := json.Unmarshal(regBody, &reg); err != nil {
+		t.Fatalf("unmarshal registration: %v", err)
+	}
+	_, authBody := postForm(t, env.srv.URL+"/oauth2/device/authorization", url.Values{"client_id": {reg.ClientID}})
+	var authData authorizationResponse
+	if err := json.Unmarshal(authBody, &authData); err != nil {
+		t.Fatalf("unmarshal authorization: %v", err)
+	}
+	return authData.UserCode
+}
+
+// verifyPost submits the device verify form for userCode.
+func verifyPost(t *testing.T, env *testEnv, userCode, username, password string) (*http.Response, []byte) {
+	t.Helper()
+	return postForm(t, env.srv.URL+"/oauth2/device/verify", url.Values{
+		"user_code": {userCode},
+		"username":  {username},
+		"password":  {password},
+		"action":    {"approve"},
+	})
+}
+
+// TestVerifyPostThrottled proves POST /oauth2/device/verify locks out repeated
+// failures and throttles unknown accounts exactly like known ones.
+func TestVerifyPostThrottled(t *testing.T) {
+	env := newTestEnv(t, nil)
+	env.createUserWithPassword(t, "alice", "alice-secret-pw", false)
+	env.handler.throttle = loginthrottle.New(loginthrottle.Config{MaxAttempts: 3, Window: time.Minute, Lockout: time.Minute})
+	userCode := newPendingUserCode(t, env)
+
+	for _, username := range []string{"alice", "nobody"} {
+		for i := 1; i < 3; i++ {
+			resp, body := verifyPost(t, env, userCode, username, "wrong-password")
+			if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(string(body), "invalid username or password") {
+				t.Fatalf("%s: failure %d = %d\n%s", username, i, resp.StatusCode, body)
+			}
+		}
+		if resp, _ := verifyPost(t, env, userCode, username, "wrong-password"); resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("%s: MaxAttempts-th failure = %d, want 401", username, resp.StatusCode)
+		}
+		resp, body := verifyPost(t, env, userCode, username, "alice-secret-pw")
+		if resp.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("%s: locked attempt = %d, want 429\n%s", username, resp.StatusCode, body)
+		}
+		if !strings.Contains(string(body), "Too many failed attempts") {
+			t.Fatalf("%s: throttled body = %s", username, body)
+		}
+		ra := resp.Header.Get("Retry-After")
+		if n, err := strconv.Atoi(ra); err != nil || n < 1 {
+			t.Fatalf("%s: Retry-After = %q, want positive integer", username, ra)
+		}
+	}
+	// A different account on the same pending code is not affected.
+	if resp, _ := verifyPost(t, env, userCode, "ghost", "x"); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unrelated account = %d, want 401", resp.StatusCode)
+	}
+}
+
+// TestVerifyPostThrottleResetsOnSuccess proves a correct verify clears failures.
+func TestVerifyPostThrottleResetsOnSuccess(t *testing.T) {
+	env := newTestEnv(t, nil)
+	env.createUserWithPassword(t, "alice", "alice-secret-pw", false)
+	env.handler.throttle = loginthrottle.New(loginthrottle.Config{MaxAttempts: 3, Window: time.Minute, Lockout: time.Minute})
+
+	first := newPendingUserCode(t, env)
+	for i := 0; i < 2; i++ {
+		if resp, _ := verifyPost(t, env, first, "alice", "wrong-password"); resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("failure %d = %d, want 401", i, resp.StatusCode)
+		}
+	}
+	if resp, body := verifyPost(t, env, first, "alice", "alice-secret-pw"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("successful verify = %d\n%s", resp.StatusCode, body)
+	}
+	// A fresh pending code: the failures before the success must not count.
+	second := newPendingUserCode(t, env)
+	for i := 0; i < 2; i++ {
+		if resp, body := verifyPost(t, env, second, "alice", "wrong-password"); resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("post-reset failure %d = %d, want 401 (throttle not reset)\n%s", i, resp.StatusCode, body)
+		}
 	}
 }

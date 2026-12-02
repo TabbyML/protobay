@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/loginthrottle"
 	"github.com/icycodes/protobay/internal/registry"
 	"github.com/icycodes/protobay/internal/storage"
 )
@@ -54,6 +55,10 @@ type Options struct {
 	// SecureCookies sets the Secure cookie attribute (the server terminates
 	// TLS). It is also set for requests that arrive over TLS.
 	SecureCookies bool
+	// Throttle is the shared failed-login throttle. nil creates a default one;
+	// wire the same instance into the device-flow handler so a lockout spans
+	// both sign-in surfaces.
+	Throttle *loginthrottle.Throttle
 }
 
 // Handler serves the Web UI.
@@ -69,6 +74,7 @@ type Handler struct {
 
 	sessions        *sessionManager
 	signInFailDelay time.Duration
+	throttle        *loginthrottle.Throttle
 }
 
 // staticAsset is an embedded static file with its content-hash version.
@@ -86,6 +92,9 @@ func New(reg *registry.Service, meta storage.MetadataStore, opts Options) *Handl
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
+	if opts.Throttle == nil {
+		opts.Throttle = loginthrottle.New(loginthrottle.Config{})
+	}
 	h := &Handler{
 		reg:    reg,
 		meta:   meta,
@@ -96,6 +105,7 @@ func New(reg *registry.Service, meta storage.MetadataStore, opts Options) *Handl
 
 		sessions:        newSessionManager(opts.SessionSecret, opts.SessionTTL),
 		signInFailDelay: defaultSignInFailDelay,
+		throttle:        opts.Throttle,
 	}
 	h.assets = loadAssets()
 	h.pages = parsePages(h.templateFuncs())
