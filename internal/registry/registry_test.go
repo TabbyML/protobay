@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/digest"
-	"github.com/icycodes/protobuf-registry/internal/storage"
-	"github.com/icycodes/protobuf-registry/internal/storage/blobfs"
-	"github.com/icycodes/protobuf-registry/internal/storage/sqlite"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/digest"
+	"github.com/icycodes/protobay/internal/storage"
+	"github.com/icycodes/protobay/internal/storage/blobfs"
+	"github.com/icycodes/protobay/internal/storage/sqlite"
 )
 
 const testPublicHost = "bsr.example.com"
@@ -33,7 +33,7 @@ func newFixture(t *testing.T) *fixture {
 func newFixtureWithOptions(t *testing.T, opts Options) *fixture {
 	t.Helper()
 	dir := t.TempDir()
-	meta, err := sqlite.Open(context.Background(), filepath.Join(dir, "pbsr.db"))
+	meta, err := sqlite.Open(context.Background(), filepath.Join(dir, "protobay.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/digest"
+	"github.com/icycodes/protobay/internal/digest"
 )
 
 // routes registers the internal mux (Go 1.22 patterns). Owner names cannot

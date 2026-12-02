@@ -18,11 +18,11 @@ import (
 	"buf.build/gen/go/bufbuild/buf/connectrpc/go/buf/alpha/registry/v1alpha1/registryv1alpha1connect"
 	registryv1alpha1 "buf.build/gen/go/bufbuild/buf/protocolbuffers/go/buf/alpha/registry/v1alpha1"
 	"connectrpc.com/connect"
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/config"
-	"github.com/icycodes/protobuf-registry/internal/connectapi"
-	"github.com/icycodes/protobuf-registry/internal/storage"
-	"github.com/icycodes/protobuf-registry/internal/storage/sqlite"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/config"
+	"github.com/icycodes/protobay/internal/connectapi"
+	"github.com/icycodes/protobay/internal/storage"
+	"github.com/icycodes/protobay/internal/storage/sqlite"
 )
 
 type testEnv struct {
@@ -164,8 +164,8 @@ func TestDeviceFlowFullLifecycleFormAndJSON(t *testing.T) {
 			if err := json.Unmarshal(regBody, &reg); err != nil {
 				t.Fatalf("unmarshal registration: %v", err)
 			}
-			if !strings.HasPrefix(reg.ClientID, "pbsr-") {
-				t.Fatalf("client_id = %q, want prefix pbsr-", reg.ClientID)
+			if !strings.HasPrefix(reg.ClientID, "protobay-") {
+				t.Fatalf("client_id = %q, want prefix protobay-", reg.ClientID)
 			}
 			if reg.ClientIDIssuedAt != env.currentTime().Unix() {
 				t.Fatalf("client_id_issued_at = %d, want %d", reg.ClientIDIssuedAt, env.currentTime().Unix())
@@ -259,7 +259,7 @@ func TestDeviceFlowFullLifecycleFormAndJSON(t *testing.T) {
 				t.Fatalf("verify approval body missing confirmation: %s", vBody)
 			}
 
-			// 8. Token exchange => 200 with pbsr_ token
+			// 8. Token exchange => 200 with protobay_ token
 			tokResp, tokBody := pollToken(grantTypeDeviceCode, reg.ClientID, authData.DeviceCode)
 			if tokResp.StatusCode != http.StatusOK {
 				t.Fatalf("token status = %d body = %s", tokResp.StatusCode, tokBody)

@@ -8,8 +8,8 @@ import (
 	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/owner/v1/ownerv1connect"
 	ownerv1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/owner/v1"
 	"connectrpc.com/connect"
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 // UserHandler implements buf.registry.owner.v1.UserService. Only

@@ -14,13 +14,13 @@
     <label for="password">Password</label>
     <input id="password" name="password" type="password" autocomplete="current-password">
     {{if .TokenSignIn}}
-    <p class="muted">No password? Sign in with an API token (<code>pbsr_…</code>) instead.</p>
+    <p class="muted">No password? Sign in with an API token (<code>protobay_…</code>) instead.</p>
     <label for="token">API token</label>
     <input id="token" name="token" type="password" autocomplete="off" spellcheck="false">
     {{end}}
     <button type="submit" class="button primary">Sign in</button>
   </form>
-  <p class="muted">Set a password with <code>pbsr user set-password &lt;username&gt;</code>.</p>
+  <p class="muted">Set a password with <code>protobay user set-password &lt;username&gt;</code>.</p>
   {{end}}
 </section>
 {{end}}

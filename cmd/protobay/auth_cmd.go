@@ -10,20 +10,20 @@ import (
 	"strings"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/deviceflow"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/deviceflow"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 const (
 	userUsage = `Usage:
-  pbsr user create <name> [--admin] [--config <path>]
-  pbsr user set-password <name> --password-stdin [--config <path>]
+  protobay user create <name> [--admin] [--config <path>]
+  protobay user set-password <name> --password-stdin [--config <path>]
 `
 	tokenUsage = `Usage:
-  pbsr token create --user <name> [--note <text>] [--expires <duration>] [--config <path>]
-  pbsr token list --user <name> [--config <path>]
-  pbsr token revoke <token-id> [--user <name>] [--config <path>]
+  protobay token create --user <name> [--note <text>] [--expires <duration>] [--config <path>]
+  protobay token list --user <name> [--config <path>]
+  protobay token revoke <token-id> [--user <name>] [--config <path>]
 `
 )
 
@@ -66,7 +66,7 @@ func (c cli) runUserCreate(ctx context.Context, args []string, stdout, stderr io
 
 	user, err := auth.CreateUser(ctx, meta, pos[0], *admin)
 	if err != nil {
-		fmt.Fprintf(stderr, "pbsr: %v\n", err)
+		fmt.Fprintf(stderr, "protobay: %v\n", err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "created user %s (id=%s, admin=%t)\n", user.Username, user.ID, user.Admin)
@@ -94,13 +94,13 @@ func (c cli) runUserSetPassword(ctx context.Context, args []string, stdout, stde
 	}
 	raw, err := io.ReadAll(io.LimitReader(in, 4096))
 	if err != nil {
-		fmt.Fprintf(stderr, "pbsr: read password from stdin: %v\n", err)
+		fmt.Fprintf(stderr, "protobay: read password from stdin: %v\n", err)
 		return 1
 	}
 	password := strings.TrimRight(string(raw), "\r\n")
 	hash, err := deviceflow.HashPassword(password)
 	if err != nil {
-		fmt.Fprintf(stderr, "pbsr: %v\n", err)
+		fmt.Fprintf(stderr, "protobay: %v\n", err)
 		return 1
 	}
 
@@ -112,11 +112,11 @@ func (c cli) runUserSetPassword(ctx context.Context, args []string, stdout, stde
 
 	user, err := meta.GetUserByUsername(ctx, pos[0])
 	if err != nil {
-		fmt.Fprintf(stderr, "pbsr: lookup user %q: %v\n", pos[0], err)
+		fmt.Fprintf(stderr, "protobay: lookup user %q: %v\n", pos[0], err)
 		return 1
 	}
 	if err := meta.SetUserPasswordHash(ctx, user.ID, hash, time.Now().UTC()); err != nil {
-		fmt.Fprintf(stderr, "pbsr: set password for %q: %v\n", user.Username, err)
+		fmt.Fprintf(stderr, "protobay: set password for %q: %v\n", user.Username, err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "updated password for user %s\n", user.Username)
@@ -162,7 +162,7 @@ func (c cli) runTokenCreate(ctx context.Context, args []string, stdout, stderr i
 	if *expiresStr != "" {
 		expiresIn, err = time.ParseDuration(*expiresStr)
 		if err != nil || expiresIn <= 0 {
-			fmt.Fprintf(stderr, "pbsr: invalid --expires duration %q\n", *expiresStr)
+			fmt.Fprintf(stderr, "protobay: invalid --expires duration %q\n", *expiresStr)
 			return 2
 		}
 	}
@@ -175,7 +175,7 @@ func (c cli) runTokenCreate(ctx context.Context, args []string, stdout, stderr i
 
 	plaintext, _, err := auth.CreateToken(ctx, meta, *username, *note, expiresIn)
 	if err != nil {
-		fmt.Fprintf(stderr, "pbsr: %v\n", err)
+		fmt.Fprintf(stderr, "protobay: %v\n", err)
 		return 1
 	}
 	fmt.Fprintln(stdout, plaintext)
@@ -205,12 +205,12 @@ func (c cli) runTokenList(ctx context.Context, args []string, stdout, stderr io.
 
 	user, err := meta.GetUserByUsername(ctx, *username)
 	if err != nil {
-		fmt.Fprintf(stderr, "pbsr: lookup user %q: %v\n", *username, err)
+		fmt.Fprintf(stderr, "protobay: lookup user %q: %v\n", *username, err)
 		return 1
 	}
 	tokens, err := meta.ListTokensForUser(ctx, user.ID)
 	if err != nil {
-		fmt.Fprintf(stderr, "pbsr: list tokens for %q: %v\n", user.Username, err)
+		fmt.Fprintf(stderr, "protobay: list tokens for %q: %v\n", user.Username, err)
 		return 1
 	}
 
@@ -264,25 +264,25 @@ func (c cli) runTokenRevoke(ctx context.Context, args []string, stdout, stderr i
 	tok, err := meta.GetTokenByID(ctx, tokenID)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
-			fmt.Fprintf(stderr, "pbsr: token %q not found\n", tokenID)
+			fmt.Fprintf(stderr, "protobay: token %q not found\n", tokenID)
 		} else {
-			fmt.Fprintf(stderr, "pbsr: lookup token %q: %v\n", tokenID, err)
+			fmt.Fprintf(stderr, "protobay: lookup token %q: %v\n", tokenID, err)
 		}
 		return 1
 	}
 	if *username != "" {
 		user, err := meta.GetUserByUsername(ctx, *username)
 		if err != nil {
-			fmt.Fprintf(stderr, "pbsr: lookup user %q: %v\n", *username, err)
+			fmt.Fprintf(stderr, "protobay: lookup user %q: %v\n", *username, err)
 			return 1
 		}
 		if tok.UserID != user.ID {
-			fmt.Fprintf(stderr, "pbsr: token %q does not belong to user %q\n", tokenID, user.Username)
+			fmt.Fprintf(stderr, "protobay: token %q does not belong to user %q\n", tokenID, user.Username)
 			return 1
 		}
 	}
 	if err := meta.DeleteToken(ctx, tok.ID); err != nil {
-		fmt.Fprintf(stderr, "pbsr: revoke token %q: %v\n", tokenID, err)
+		fmt.Fprintf(stderr, "protobay: revoke token %q: %v\n", tokenID, err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "revoked token %s\n", tok.ID)

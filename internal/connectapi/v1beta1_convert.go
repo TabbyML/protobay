@@ -5,9 +5,9 @@ import (
 
 	modulev1beta1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/module/v1beta1"
 	"connectrpc.com/connect"
-	"github.com/icycodes/protobuf-registry/internal/digest"
-	"github.com/icycodes/protobuf-registry/internal/registry"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/digest"
+	"github.com/icycodes/protobay/internal/registry"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 // v1beta1DigestType validates a request digest_type; UNSPECIFIED means B5 (§4.5).

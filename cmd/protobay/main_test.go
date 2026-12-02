@@ -17,8 +17,8 @@ import (
 	ownerv1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/owner/v1"
 	"connectrpc.com/connect"
 
-	"github.com/icycodes/protobuf-registry/internal/config"
-	"github.com/icycodes/protobuf-registry/internal/storage/blobs3/s3mock"
+	"github.com/icycodes/protobay/internal/config"
+	"github.com/icycodes/protobay/internal/storage/blobs3/s3mock"
 )
 
 func TestMetadataStoreLabel(t *testing.T) {
@@ -28,17 +28,17 @@ func TestMetadataStoreLabel(t *testing.T) {
 		want string
 	}{
 		{"sqlite default path", config.Storage{DataDir: "/data", Metadata: config.MetadataStorage{Backend: "sqlite"}},
-			"sqlite " + filepath.Join("/data", "pbsr.db")},
+			"sqlite " + filepath.Join("/data", "protobay.db")},
 		{"sqlite explicit path", config.Storage{SQLitePath: "/x/meta.db", Metadata: config.MetadataStorage{Backend: "sqlite"}},
 			"sqlite /x/meta.db"},
 		{"postgres url", config.Storage{Metadata: config.MetadataStorage{Backend: "postgres",
-			DSN: "postgres://pbsr:s3cret@db.example.com:5433/registry?sslmode=disable&pool_max_conns=10"}},
+			DSN: "postgres://protobay:s3cret@db.example.com:5433/registry?sslmode=disable&pool_max_conns=10"}},
 			"postgres db.example.com/registry"},
 		{"postgres keyword/value", config.Storage{Metadata: config.MetadataStorage{Backend: "postgres",
-			DSN: "host=db.internal user=pbsr password=s3cret dbname=meta sslmode=disable"}},
+			DSN: "host=db.internal user=protobay password=s3cret dbname=meta sslmode=disable"}},
 			"postgres db.internal/meta"},
 		{"postgres unparsable", config.Storage{Metadata: config.MetadataStorage{Backend: "postgres",
-			DSN: "postgres://pbsr:s3cret@db:notaport/x"}},
+			DSN: "postgres://protobay:s3cret@db:notaport/x"}},
 			"postgres (unparsable dsn)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -56,22 +56,22 @@ func TestMetadataStoreLabel(t *testing.T) {
 func TestRunMigrateCreatesDatabase(t *testing.T) {
 	dir := t.TempDir()
 	dataDir := filepath.Join(dir, "data")
-	configPath := filepath.Join(dir, "pbsr.yaml")
+	configPath := filepath.Join(dir, "protobay.yaml")
 	if err := os.WriteFile(configPath, []byte("storage:\n  data_dir: "+dataDir+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PBSR_STORAGE_SQLITE_PATH", "")
+	t.Setenv("PROTOBAY_STORAGE_SQLITE_PATH", "")
 
 	for i := 0; i < 2; i++ { // second run is a no-op
 		var stdout, stderr bytes.Buffer
 		if code := run([]string{"migrate", "--config", configPath}, &stdout, &stderr); code != 0 {
 			t.Fatalf("migrate run %d exit = %d, stderr: %s", i, code, stderr.String())
 		}
-		if !strings.Contains(stdout.String(), filepath.Join(dataDir, "pbsr.db")) {
+		if !strings.Contains(stdout.String(), filepath.Join(dataDir, "protobay.db")) {
 			t.Fatalf("migrate stdout = %q", stdout.String())
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dataDir, "pbsr.db")); err != nil {
+	if _, err := os.Stat(filepath.Join(dataDir, "protobay.db")); err != nil {
 		t.Fatalf("database not created: %v", err)
 	}
 }
@@ -79,7 +79,7 @@ func TestRunMigrateCreatesDatabase(t *testing.T) {
 func TestServeWithS3BlobStore(t *testing.T) {
 	mock := s3mock.New()
 	defer mock.Close()
-	mock.CreateBucket("pbsr-test-bucket")
+	mock.CreateBucket("protobay-test-bucket")
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -89,8 +89,8 @@ func TestServeWithS3BlobStore(t *testing.T) {
 	_ = ln.Close()
 
 	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, "pbsr.yaml")
-	sqliteFile := filepath.Join(dir, "pbsr.db")
+	cfgPath := filepath.Join(dir, "protobay.yaml")
+	sqliteFile := filepath.Join(dir, "protobay.db")
 	cfgYAML := fmt.Sprintf("server:\n  addr: %q\n  public_host: \"bsr.test\"\n  shutdown_timeout: 2s\nstorage:\n  data_dir: \"\"\n  sqlite_path: %q\n", addr, sqliteFile)
 	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o600); err != nil {
 		t.Fatal(err)
@@ -100,15 +100,15 @@ func TestServeWithS3BlobStore(t *testing.T) {
 		adminSecret = "serve-s3-admin-token"
 		s3Secret    = "s3-secret-must-never-be-logged"
 	)
-	t.Setenv("PBSR_ADMIN_TOKEN", adminSecret)
-	t.Setenv("PBSR_STORAGE_BLOBS_BACKEND", "s3")
-	t.Setenv("PBSR_STORAGE_BLOBS_S3_BUCKET", "pbsr-test-bucket")
-	t.Setenv("PBSR_STORAGE_BLOBS_S3_REGION", "us-east-1")
-	t.Setenv("PBSR_STORAGE_BLOBS_S3_ENDPOINT", mock.URL())
-	t.Setenv("PBSR_STORAGE_BLOBS_S3_USE_PATH_STYLE", "true")
-	t.Setenv("PBSR_STORAGE_BLOBS_S3_PREFIX", "e2e")
-	t.Setenv("PBSR_STORAGE_BLOBS_S3_ACCESS_KEY_ID", "AKIASERVETEST")
-	t.Setenv("PBSR_STORAGE_BLOBS_S3_SECRET_ACCESS_KEY", s3Secret)
+	t.Setenv("PROTOBAY_ADMIN_TOKEN", adminSecret)
+	t.Setenv("PROTOBAY_STORAGE_BLOBS_BACKEND", "s3")
+	t.Setenv("PROTOBAY_STORAGE_BLOBS_S3_BUCKET", "protobay-test-bucket")
+	t.Setenv("PROTOBAY_STORAGE_BLOBS_S3_REGION", "us-east-1")
+	t.Setenv("PROTOBAY_STORAGE_BLOBS_S3_ENDPOINT", mock.URL())
+	t.Setenv("PROTOBAY_STORAGE_BLOBS_S3_USE_PATH_STYLE", "true")
+	t.Setenv("PROTOBAY_STORAGE_BLOBS_S3_PREFIX", "e2e")
+	t.Setenv("PROTOBAY_STORAGE_BLOBS_S3_ACCESS_KEY_ID", "AKIASERVETEST")
+	t.Setenv("PROTOBAY_STORAGE_BLOBS_S3_SECRET_ACCESS_KEY", s3Secret)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

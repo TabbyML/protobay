@@ -16,15 +16,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/digest"
-	"github.com/icycodes/protobuf-registry/internal/registry"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/digest"
+	"github.com/icycodes/protobay/internal/registry"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 const (
 	alicePassword      = "correct horse battery staple"
-	testBootstrapToken = "pbsr_test_bootstrap_admin_token"
+	testBootstrapToken = "protobay_test_bootstrap_admin_token"
 )
 
 // testPasswordHash returns a deviceflow-compatible PBKDF2-SHA256 hash with few
@@ -260,7 +260,7 @@ func TestPasswordSignInBrowsesPrivateModule(t *testing.T) {
 	}
 }
 
-// TestTokenSignIn signs in with a minted pbsr_ token (org member and admin) and
+// TestTokenSignIn signs in with a minted protobay_ token (org member and admin) and
 // with the bootstrap admin token; the raw token never appears in a cookie.
 func TestTokenSignIn(t *testing.T) {
 	env := newTestEnv(t)
@@ -328,7 +328,7 @@ func TestSignInRejectsBadCredentials(t *testing.T) {
 		"unknown user":      {"username", "nobody", "password", alicePassword},
 		"no password set":   {"username", "nopass", "password", alicePassword},
 		"empty":             {},
-		"invalid token":     {"token", "pbsr_not_a_real_token"},
+		"invalid token":     {"token", "protobay_not_a_real_token"},
 		"password as token": {"token", alicePassword},
 	} {
 		b := newBrowser(t, env.server.URL)
@@ -338,7 +338,7 @@ func TestSignInRejectsBadCredentials(t *testing.T) {
 		}
 		r := b.post(t, "/login", form)
 		wantPage(t, r, name, http.StatusUnauthorized, msgInvalidCredentials, `name="next" value="/acme/secret"`)
-		wantAbsent(t, r, name, alicePassword, "pbsr_not_a_real_token")
+		wantAbsent(t, r, name, alicePassword, "protobay_not_a_real_token")
 		if setCookieHeader(r, sessionCookieName) != "" || b.cookie(t, sessionCookieName) != "" {
 			t.Fatalf("%s: session cookie issued", name)
 		}

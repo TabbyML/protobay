@@ -20,7 +20,7 @@ import (
 	"connectrpc.com/connect"
 	"gopkg.in/yaml.v3"
 
-	"github.com/icycodes/protobuf-registry/internal/digest"
+	"github.com/icycodes/protobay/internal/digest"
 )
 
 // pinnedBufVersion is the buf CLI version this suite is verified against.
@@ -28,7 +28,7 @@ import (
 const pinnedBufVersion = "1.75.0"
 
 // TestBufCLI drives the real buf CLI through every T008 scenario against one
-// pbsr server. Subtests run in order and build on each other's state.
+// protobay server. Subtests run in order and build on each other's state.
 func TestBufCLI(t *testing.T) {
 	h := newHarness(t)
 
@@ -67,7 +67,7 @@ func TestBufCLI(t *testing.T) {
 		}
 
 		bad := h.newProfile(t, "bad-token")
-		res = bad.run(t, bad.home, "pbsr_not_a_real_token\n", "registry", "login", h.host, "--token-stdin")
+		res = bad.run(t, bad.home, "protobay_not_a_real_token\n", "registry", "login", h.host, "--token-stdin")
 		if res.err == nil || !strings.Contains(res.stderr, "invalid token") {
 			t.Fatalf("login with an unknown token must fail: %s", res)
 		}

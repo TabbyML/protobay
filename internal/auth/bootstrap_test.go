@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/icycodes/protobuf-registry/internal/auth"
+	"github.com/icycodes/protobay/internal/auth"
 )
 
 func TestEnsureAdminIdempotentAndPromotesExisting(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/module/v1beta1/modulev1beta1connect"
 	modulev1beta1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/module/v1beta1"
 	"connectrpc.com/connect"
-	"github.com/icycodes/protobuf-registry/internal/registry"
+	"github.com/icycodes/protobay/internal/registry"
 )
 
 // V1Beta1GraphHandler implements buf.registry.module.v1beta1.GraphService.

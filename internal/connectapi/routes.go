@@ -9,8 +9,8 @@ import (
 	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/module/v1beta1/modulev1beta1connect"
 	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/owner/v1/ownerv1connect"
 	"connectrpc.com/connect"
-	"github.com/icycodes/protobuf-registry/internal/registry"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/registry"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 // Mux is the minimal HTTP registration interface satisfied by *server.Server

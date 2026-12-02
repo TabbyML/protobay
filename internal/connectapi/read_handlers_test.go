@@ -9,7 +9,7 @@ import (
 	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/module/v1/modulev1connect"
 	modulev1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/module/v1"
 	"connectrpc.com/connect"
-	"github.com/icycodes/protobuf-registry/internal/digest"
+	"github.com/icycodes/protobay/internal/digest"
 )
 
 const (

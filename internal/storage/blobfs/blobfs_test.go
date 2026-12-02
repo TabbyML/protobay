@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 func keyOf(content []byte) string {

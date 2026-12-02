@@ -9,15 +9,15 @@ import (
 	"testing"
 )
 
-// TestOrgCLI exercises `pbsr org create` and `pbsr org member add|remove|list`
+// TestOrgCLI exercises `protobay org create` and `protobay org member add|remove|list`
 // against a real sqlite database.
 func TestOrgCLI(t *testing.T) {
 	dir := t.TempDir()
-	configPath := filepath.Join(dir, "pbsr.yaml")
+	configPath := filepath.Join(dir, "protobay.yaml")
 	if err := os.WriteFile(configPath, []byte("storage:\n  data_dir: "+filepath.Join(dir, "data")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PBSR_STORAGE_SQLITE_PATH", "")
+	t.Setenv("PROTOBAY_STORAGE_SQLITE_PATH", "")
 
 	c := defaultCLI()
 	exec := func(args ...string) (int, string, string) {
@@ -29,7 +29,7 @@ func TestOrgCLI(t *testing.T) {
 		t.Helper()
 		code, out, errOut := exec(args...)
 		if code != 0 {
-			t.Fatalf("pbsr %s: exit %d, stderr %q", strings.Join(args, " "), code, errOut)
+			t.Fatalf("protobay %s: exit %d, stderr %q", strings.Join(args, " "), code, errOut)
 		}
 		return out
 	}
@@ -87,7 +87,7 @@ func TestOrgCLI(t *testing.T) {
 		{[]string{"org"}, 2},
 	} {
 		if code, _, _ := exec(tc.args...); code != tc.code {
-			t.Errorf("pbsr %s: exit %d, want %d", strings.Join(tc.args, " "), code, tc.code)
+			t.Errorf("protobay %s: exit %d, want %d", strings.Join(tc.args, " "), code, tc.code)
 		}
 	}
 }

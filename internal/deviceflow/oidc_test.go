@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/config"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/config"
 )
 
 type mockIDP struct {
@@ -127,12 +127,12 @@ func startDeviceAuth(t *testing.T, env *testEnv) (clientID string, authData auth
 }
 
 func TestOIDCFlowExistingUserAndTicketSecurity(t *testing.T) {
-	idp := newMockIDP(t, "pbsr-oidc-client", "pbsr-oidc-secret")
+	idp := newMockIDP(t, "protobay-oidc-client", "protobay-oidc-secret")
 	env := newTestEnv(t, func(c *config.Config) {
 		c.Auth.OIDC = config.OIDCConfig{
 			Issuer:          idp.srv.URL,
-			ClientID:        "pbsr-oidc-client",
-			ClientSecret:    "pbsr-oidc-secret",
+			ClientID:        "protobay-oidc-client",
+			ClientSecret:    "protobay-oidc-secret",
 			UsernameClaim:   "preferred_username",
 			AutoCreateUsers: false,
 		}
@@ -174,7 +174,7 @@ func TestOIDCFlowExistingUserAndTicketSecurity(t *testing.T) {
 		t.Fatalf("redirect path = %q, want /authorize", loc.Path)
 	}
 	q := loc.Query()
-	if q.Get("response_type") != "code" || q.Get("client_id") != "pbsr-oidc-client" || q.Get("scope") != "openid profile email" {
+	if q.Get("response_type") != "code" || q.Get("client_id") != "protobay-oidc-client" || q.Get("scope") != "openid profile email" {
 		t.Fatalf("unexpected authorize query: %v", q)
 	}
 	state := q.Get("state")

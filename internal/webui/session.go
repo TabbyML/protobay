@@ -14,15 +14,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 const (
 	// sessionCookieName holds the HMAC-signed browser session.
-	sessionCookieName = "pbsr_session"
+	sessionCookieName = "protobay_session"
 	// loginCSRFCookieName holds the random value the sign-in form's CSRF token is bound to.
-	loginCSRFCookieName = "pbsr_login_csrf"
+	loginCSRFCookieName = "protobay_login_csrf"
 	// loginCSRFTTL bounds how long a rendered sign-in form stays submittable.
 	loginCSRFTTL = time.Hour
 

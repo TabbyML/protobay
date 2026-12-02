@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 func TestCanReadModule(t *testing.T) {

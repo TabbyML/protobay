@@ -48,7 +48,7 @@ func TestDeviceFlowHTTP(t *testing.T) {
 		ClientIDIssuedAt int64  `json:"client_id_issued_at"`
 	}
 	decodeOAuthJSON(t, resp, http.StatusOK, &reg)
-	if !strings.HasPrefix(reg.ClientID, "pbsr-") || reg.ClientIDIssuedAt == 0 {
+	if !strings.HasPrefix(reg.ClientID, "protobay-") || reg.ClientIDIssuedAt == 0 {
 		t.Fatalf("registration response = %+v", reg)
 	}
 
@@ -101,7 +101,7 @@ func TestDeviceFlowHTTP(t *testing.T) {
 		ExpiresIn   int64  `json:"expires_in"`
 	}
 	decodeOAuthJSON(t, pollToken(), http.StatusOK, &tok)
-	if !strings.HasPrefix(tok.AccessToken, "pbsr_") || tok.TokenType != "Bearer" || tok.ExpiresIn != int64((2160*time.Hour)/time.Second) {
+	if !strings.HasPrefix(tok.AccessToken, "protobay_") || tok.TokenType != "Bearer" || tok.ExpiresIn != int64((2160*time.Hour)/time.Second) {
 		t.Fatalf("token response = %+v", tok)
 	}
 	assertOAuthError(t, pollToken(), "invalid_grant")
@@ -112,7 +112,7 @@ func TestDeviceFlowHTTP(t *testing.T) {
 	if !strings.Contains(res.stdout, "acme") {
 		t.Fatalf("whoami with the device-flow token does not mention acme: %s", res)
 	}
-	if listed := h.pbsr(t, "token", "list", "--user", "acme"); !strings.Contains(listed, "\tdevice login: e2e-http\t") {
+	if listed := h.protobay(t, "token", "list", "--user", "acme"); !strings.Contains(listed, "\tdevice login: e2e-http\t") {
 		t.Fatalf("token list lacks the device-login token:\n%s", listed)
 	}
 
@@ -210,22 +210,22 @@ func TestBufRegistryLogin(t *testing.T) {
 
 	netrc := readFile(t, p.home, ".netrc")
 	if !strings.Contains(netrc, "machine "+h.host+"\n") || !strings.Contains(netrc, "login acme\n") ||
-		!strings.Contains(netrc, "password pbsr_") {
+		!strings.Contains(netrc, "password protobay_") {
 		t.Fatalf("netrc lacks the device-login credentials for %s:\n%s", h.host, netrc)
 	}
 	res := p.mustRun(t, p.home, "registry", "whoami", h.host)
 	if !strings.Contains(res.stdout, "acme") {
 		t.Fatalf("whoami after device login does not mention acme: %s", res)
 	}
-	if listed := h.pbsr(t, "token", "list", "--user", "acme"); !strings.Contains(listed, "\tdevice login: ") {
+	if listed := h.protobay(t, "token", "list", "--user", "acme"); !strings.Contains(listed, "\tdevice login: ") {
 		t.Fatalf("token list lacks the device-login token:\n%s", listed)
 	}
 }
 
-// setPassword runs `pbsr user set-password <user> --password-stdin`.
+// setPassword runs `protobay user set-password <user> --password-stdin`.
 func setPassword(t *testing.T, h *harness, username string) {
 	t.Helper()
-	res := h.runPBSR(t, devicePassword+"\n", "user", "set-password", username, "--password-stdin")
+	res := h.runProtobay(t, devicePassword+"\n", "user", "set-password", username, "--password-stdin")
 	if res.err != nil || strings.TrimSpace(res.stdout) != "updated password for user "+username {
 		t.Fatalf("set-password: %s", res)
 	}

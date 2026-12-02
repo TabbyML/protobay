@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/icycodes/protobuf-registry/internal/digest"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/digest"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 func downloadPaths(c DownloadContent) []string {

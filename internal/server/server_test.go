@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/config"
+	"github.com/icycodes/protobay/internal/config"
 )
 
 func testConfig() config.Server {

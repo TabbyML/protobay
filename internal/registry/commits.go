@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 // ListCommitsInput filters and pages ListCommits.

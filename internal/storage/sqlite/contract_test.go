@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
-	"github.com/icycodes/protobuf-registry/internal/storage/storetest"
+	"github.com/icycodes/protobay/internal/storage"
+	"github.com/icycodes/protobay/internal/storage/storetest"
 )
 
 // TestMetadataStoreContract runs the shared MetadataStore contract suite

@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/digest"
-	"github.com/icycodes/protobuf-registry/internal/registry"
-	"github.com/icycodes/protobuf-registry/internal/storage"
-	"github.com/icycodes/protobuf-registry/internal/storage/blobfs"
-	"github.com/icycodes/protobuf-registry/internal/storage/sqlite"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/digest"
+	"github.com/icycodes/protobay/internal/registry"
+	"github.com/icycodes/protobay/internal/storage"
+	"github.com/icycodes/protobay/internal/storage/blobfs"
+	"github.com/icycodes/protobay/internal/storage/sqlite"
 )
 
 const testHost = "bsr.example.com"
@@ -110,7 +110,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	meta, err := sqlite.Open(ctx, filepath.Join(dir, "pbsr.db"))
+	meta, err := sqlite.Open(ctx, filepath.Join(dir, "protobay.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

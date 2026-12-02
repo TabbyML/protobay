@@ -21,7 +21,7 @@ import (
 	"connectrpc.com/connect"
 )
 
-// startServeForWebUI runs `pbsr serve` with the given extra YAML and returns its base URL.
+// startServeForWebUI runs `protobay serve` with the given extra YAML and returns its base URL.
 func startServeForWebUI(t *testing.T, extraYAML string) (string, *http.Client, func()) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -32,13 +32,13 @@ func startServeForWebUI(t *testing.T, extraYAML string) (string, *http.Client, f
 	_ = ln.Close()
 
 	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, "pbsr.yaml")
+	cfgPath := filepath.Join(dir, "protobay.yaml")
 	cfgYAML := fmt.Sprintf("server:\n  addr: %q\n  public_host: \"bsr.test\"\n  shutdown_timeout: 2s\nstorage:\n  data_dir: %q\n%s", addr, filepath.Join(dir, "data"), extraYAML)
 	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PBSR_ADMIN_TOKEN", "serve-webui-admin-token")
-	t.Setenv("PBSR_STORAGE_SQLITE_PATH", "")
+	t.Setenv("PROTOBAY_ADMIN_TOKEN", "serve-webui-admin-token")
+	t.Setenv("PROTOBAY_STORAGE_SQLITE_PATH", "")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	var stderr bytes.Buffer
@@ -141,7 +141,7 @@ func TestServeMountsWebUI(t *testing.T) {
 }
 
 func TestServeWebUIDisabled(t *testing.T) {
-	t.Setenv("PBSR_WEBUI_ENABLED", "false")
+	t.Setenv("PROTOBAY_WEBUI_ENABLED", "false")
 	baseURL, client, stop := startServeForWebUI(t, "")
 	defer stop()
 	status, _, body := getBody(t, client, baseURL+"/")
@@ -150,7 +150,7 @@ func TestServeWebUIDisabled(t *testing.T) {
 	}
 }
 
-// TestServeWebUISignIn checks `pbsr serve` wires browser sign-in: the
+// TestServeWebUISignIn checks `protobay serve` wires browser sign-in: the
 // bootstrap admin token pasted on /login yields a session that can browse a
 // private module, with anonymous reads disabled.
 func TestServeWebUISignIn(t *testing.T) {

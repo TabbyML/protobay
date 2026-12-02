@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/deviceflow"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/deviceflow"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 const (
@@ -142,7 +142,7 @@ func (h *Handler) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	h.redirect(w, r, data.Next)
 }
 
-// verifyToken resolves a pasted API token (pbsr_… or the bootstrap admin
+// verifyToken resolves a pasted API token (protobay_… or the bootstrap admin
 // token) through the bearer-token authenticator. The token itself never
 // reaches the cookie.
 func (h *Handler) verifyToken(ctx context.Context, token string) (string, error) {
@@ -160,7 +160,7 @@ func (h *Handler) verifyToken(ctx context.Context, token string) (string, error)
 }
 
 // verifyPassword checks a username and password against the PBKDF2-SHA256
-// hash set with `pbsr user set-password`. Unknown users and users without a
+// hash set with `protobay user set-password`. Unknown users and users without a
 // password still run one PBKDF2 derivation so timing does not reveal them.
 func (h *Handler) verifyPassword(ctx context.Context, username, password string) (string, error) {
 	if username == "" || password == "" {

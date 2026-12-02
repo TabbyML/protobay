@@ -18,7 +18,7 @@ import (
 	"connectrpc.com/connect"
 )
 
-// TestServeWiresCompilerAndFDS starts `pbsr serve` with validate_on_upload=true,
+// TestServeWiresCompilerAndFDS starts `protobay serve` with validate_on_upload=true,
 // verifying that compiler.New() is wired into Upload validation and that
 // FileDescriptorSetService is mounted and serves compiled descriptors.
 func TestServeWiresCompilerAndFDS(t *testing.T) {
@@ -30,7 +30,7 @@ func TestServeWiresCompilerAndFDS(t *testing.T) {
 	_ = ln.Close()
 
 	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, "pbsr.yaml")
+	cfgPath := filepath.Join(dir, "protobay.yaml")
 	cfgYAML := fmt.Sprintf(`server:
   addr: %q
   public_host: "bsr.test"
@@ -44,10 +44,10 @@ registry:
 		t.Fatal(err)
 	}
 	const adminSecret = "serve-fds-admin-token"
-	t.Setenv("PBSR_ADMIN_TOKEN", adminSecret)
-	t.Setenv("PBSR_STORAGE_SQLITE_PATH", "")
-	t.Setenv("PBSR_REGISTRY_VALIDATE_ON_UPLOAD", "false")
-	_ = os.Unsetenv("PBSR_REGISTRY_VALIDATE_ON_UPLOAD")
+	t.Setenv("PROTOBAY_ADMIN_TOKEN", adminSecret)
+	t.Setenv("PROTOBAY_STORAGE_SQLITE_PATH", "")
+	t.Setenv("PROTOBAY_REGISTRY_VALIDATE_ON_UPLOAD", "false")
+	_ = os.Unsetenv("PROTOBAY_REGISTRY_VALIDATE_ON_UPLOAD")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

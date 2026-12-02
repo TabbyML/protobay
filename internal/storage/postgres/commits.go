@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 const commitColumns = `id, owner_id, module_id, b5_digest, b4_digest, v1_buf_yaml_digest, v1_buf_lock_digest,

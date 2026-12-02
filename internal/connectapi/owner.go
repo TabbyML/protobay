@@ -7,7 +7,7 @@ import (
 	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/owner/v1/ownerv1connect"
 	ownerv1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/owner/v1"
 	"connectrpc.com/connect"
-	"github.com/icycodes/protobuf-registry/internal/registry"
+	"github.com/icycodes/protobay/internal/registry"
 )
 
 // OwnerHandler implements buf.registry.owner.v1.OwnerService.

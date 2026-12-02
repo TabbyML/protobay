@@ -13,8 +13,8 @@ import (
 	"buf.build/gen/go/bufbuild/buf/connectrpc/go/buf/alpha/registry/v1alpha1/registryv1alpha1connect"
 	registryv1alpha1 "buf.build/gen/go/bufbuild/buf/protocolbuffers/go/buf/alpha/registry/v1alpha1"
 	"connectrpc.com/connect"
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 // probeAuthnHandler echoes the Principal from context so interceptor tests can
@@ -198,7 +198,7 @@ func TestInterceptorUnaryTable(t *testing.T) {
 		},
 		{
 			name:     "unknown token rejected",
-			headers:  []string{"Bearer pbsr_unknown_token_value"},
+			headers:  []string{"Bearer protobay_unknown_token_value"},
 			wantCode: connect.CodeUnauthenticated,
 		},
 		{

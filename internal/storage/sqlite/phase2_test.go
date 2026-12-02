@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 func mustCreateOrg(t *testing.T, s *Store, name string, at time.Time) storage.Owner {
@@ -24,7 +24,7 @@ func mustCreateOrg(t *testing.T, s *Store, name string, at time.Time) storage.Ow
 
 func TestMigrateUpgradesPhase1Database(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "pbsr.db")
+	path := filepath.Join(t.TempDir(), "protobay.db")
 
 	// Build a schema-v1 database by hand: only 0001_init.sql recorded.
 	db, err := sql.Open("sqlite", dsn(path))
@@ -349,7 +349,7 @@ func TestDeviceAuthorizations(t *testing.T) {
 	s := openTestStore(t)
 	u := mustCreateUser(t, s, "alice")
 	d := storage.DeviceAuthorization{
-		ID: storage.NewID(), DeviceCodeHash: tokenHash("dev1"), UserCode: "BCDFGHJK", ClientID: "pbsr-1",
+		ID: storage.NewID(), DeviceCodeHash: tokenHash("dev1"), UserCode: "BCDFGHJK", ClientID: "protobay-1",
 		ClientName: "buf", Status: storage.DeviceAuthorizationPending, CreateTime: baseTime,
 		ExpireTime: baseTime.Add(10 * time.Minute),
 	}
@@ -408,7 +408,7 @@ func TestDeviceAuthorizations(t *testing.T) {
 	}
 
 	d2 := storage.DeviceAuthorization{
-		ID: storage.NewID(), DeviceCodeHash: tokenHash("dev3"), UserCode: "VWXZBCDF", ClientID: "pbsr-2",
+		ID: storage.NewID(), DeviceCodeHash: tokenHash("dev3"), UserCode: "VWXZBCDF", ClientID: "protobay-2",
 		Status: storage.DeviceAuthorizationPending, CreateTime: baseTime, ExpireTime: baseTime.Add(time.Hour),
 	}
 	if err := s.CreateDeviceAuthorization(ctx, d2); err != nil {

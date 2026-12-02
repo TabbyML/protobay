@@ -4,8 +4,8 @@ import (
 	"cmp"
 	"slices"
 
-	"github.com/icycodes/protobuf-registry/internal/registry"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/registry"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 // Dependency graph SVG geometry (pixels).

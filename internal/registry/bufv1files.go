@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/icycodes/protobuf-registry/internal/digest"
+	"github.com/icycodes/protobay/internal/digest"
 )
 
 // v1ModuleName is a module's identity as written into synthesized v1 buf.yaml/buf.lock files.

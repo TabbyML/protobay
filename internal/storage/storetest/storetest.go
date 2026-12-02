@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 // NewStoreFunc returns an empty, migrated store for one test. It must register

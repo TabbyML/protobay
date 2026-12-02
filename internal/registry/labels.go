@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 // ModuleLabelRefInput identifies a label by ID or by owner/module/label name

@@ -16,8 +16,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
-	"github.com/icycodes/protobuf-registry/internal/storage/blobs3/s3mock"
+	"github.com/icycodes/protobay/internal/storage"
+	"github.com/icycodes/protobay/internal/storage/blobs3/s3mock"
 )
 
 func keyOf(content []byte) string {
@@ -28,10 +28,10 @@ func newTestStore(t *testing.T, opts ...func(*Options)) (*Store, *s3mock.Server)
 	t.Helper()
 	mock := s3mock.New()
 	t.Cleanup(mock.Close)
-	mock.CreateBucket("pbsr-blobs")
+	mock.CreateBucket("protobay-blobs")
 
 	cfg := Options{
-		Bucket:          "pbsr-blobs",
+		Bucket:          "protobay-blobs",
 		Region:          "us-east-1",
 		Endpoint:        mock.URL(),
 		UsePathStyle:    true,
@@ -198,7 +198,7 @@ func TestPrefixNormalization(t *testing.T) {
 		{"bare", "prefix", "prefix/shake256/"},
 		{"leading-slash", "/prefix", "prefix/shake256/"},
 		{"trailing-slash", "prefix/", "prefix/shake256/"},
-		{"nested", "/org/pbsr/blobs/", "org/pbsr/blobs/shake256/"},
+		{"nested", "/org/protobay/blobs/", "org/protobay/blobs/shake256/"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -298,7 +298,7 @@ func TestWhenRequiredDisablesChecksums(t *testing.T) {
 		o.UsePathStyle = true
 	})
 	_, err = defaultClient.PutObject(ctx, &s3.PutObjectInput{
-		Bucket: aws.String("pbsr-blobs"),
+		Bucket: aws.String("protobay-blobs"),
 		Key:    aws.String("should-reject"),
 		Body:   bytes.NewReader(content),
 	})

@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 func TestMapWriteErr(t *testing.T) {
@@ -132,7 +132,7 @@ func stripSQLComments(s string) string {
 	return b.String()
 }
 
-// TestOpenIsIdempotent re-opens a migrated schema (integration; needs PBSR_TEST_POSTGRES_DSN).
+// TestOpenIsIdempotent re-opens a migrated schema (integration; needs PROTOBAY_TEST_POSTGRES_DSN).
 func TestOpenIsIdempotent(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
@@ -161,7 +161,7 @@ func TestOpenIsIdempotent(t *testing.T) {
 }
 
 // TestConcurrentOpen migrates one empty schema from two goroutines at once;
-// the migrate advisory lock must serialize them (integration; needs PBSR_TEST_POSTGRES_DSN).
+// the migrate advisory lock must serialize them (integration; needs PROTOBAY_TEST_POSTGRES_DSN).
 func TestConcurrentOpen(t *testing.T) {
 	dsn := newTestSchemaDSN(t)
 	ctx := context.Background()

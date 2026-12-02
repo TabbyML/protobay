@@ -18,9 +18,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/config"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/config"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 //go:embed templates/verify.html static/verify.css
@@ -195,7 +195,7 @@ func (h *Handler) handleRegistration(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := h.now().UTC()
-	clientID := "pbsr-" + storage.NewID()
+	clientID := "protobay-" + storage.NewID()
 	h.rememberClientName(clientID, req.ClientName)
 
 	writeOAuthJSON(w, http.StatusOK, registrationResponse{

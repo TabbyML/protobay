@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 const tokenColumns = `id, user_id, token_hash, note, create_time, expire_time, last_used_time`

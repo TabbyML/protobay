@@ -10,14 +10,14 @@ import (
 	"testing"
 )
 
-// TestOrgsRBAC drives organization membership end to end: the pbsr org CLI
+// TestOrgsRBAC drives organization membership end to end: the protobay org CLI
 // manages members, buf push/export enforce org RBAC on a private org module,
 // and the /api/v1/orgs/{org}/members JSON API reflects the membership.
 func TestOrgsRBAC(t *testing.T) {
 	h := newHarness(t)
 
-	h.pbsr(t, "user", "create", "carol")
-	carolToken := h.pbsr(t, "token", "create", "--user", "carol", "--note", "e2e")
+	h.protobay(t, "user", "create", "carol")
+	carolToken := h.protobay(t, "token", "create", "--user", "carol", "--note", "e2e")
 
 	acme := h.newProfile(t, "acme")
 	acme.login(t, h.acmeToken)
@@ -32,15 +32,15 @@ func TestOrgsRBAC(t *testing.T) {
 	protoPath := moduleProtoPath(org, module)
 
 	t.Run("01_org_create_and_member_add", func(t *testing.T) {
-		out := h.pbsr(t, "org", "create", org, "--owner", "acme", "--description", "Platform team")
+		out := h.protobay(t, "org", "create", org, "--owner", "acme", "--description", "Platform team")
 		if !strings.HasPrefix(out, "created organization platform (id=") || !strings.Contains(out, "owner=acme") {
 			t.Fatalf("unexpected org create output: %q", out)
 		}
-		out = h.pbsr(t, "org", "member", "add", org, "carol")
+		out = h.protobay(t, "org", "member", "add", org, "carol")
 		if out != "carol is now member of platform" {
 			t.Fatalf("unexpected member add output: %q", out)
 		}
-		rows := tsvRows(h.pbsr(t, "org", "member", "list", org))
+		rows := tsvRows(h.protobay(t, "org", "member", "list", org))
 		if got := rows[0]; strings.Join(got, ",") != "USERNAME,ROLE,ADDED" {
 			t.Fatalf("member list header = %v", got)
 		}
@@ -56,7 +56,7 @@ func TestOrgsRBAC(t *testing.T) {
 	t.Run("02_buf_organization_create", func(t *testing.T) {
 		// OrganizationService via the real buf CLI: the creator becomes owner.
 		carol.mustRun(t, carol.home, "registry", "organization", "create", h.host+"/carolorg")
-		rows := tsvRows(h.pbsr(t, "org", "member", "list", "carolorg"))
+		rows := tsvRows(h.protobay(t, "org", "member", "list", "carolorg"))
 		if len(rows) != 2 || rows[1][0] != "carol" || rows[1][1] != "owner" {
 			t.Fatalf("carolorg members = %v, want carol as owner", rows)
 		}
@@ -141,7 +141,7 @@ func TestOrgsRBAC(t *testing.T) {
 		resp = h.httpDo(t, http.MethodPut, "/api/v1/orgs/"+org+"/members/other", carolToken, "application/json", []byte(`{"role":"member"}`))
 		assertAPIError(t, resp, http.StatusForbidden, "permission_denied")
 		// A bad token is rejected outright.
-		resp = h.httpDo(t, http.MethodGet, "/api/v1/orgs/"+org+"/members", "pbsr_not_a_real_token", "", nil)
+		resp = h.httpDo(t, http.MethodGet, "/api/v1/orgs/"+org+"/members", "protobay_not_a_real_token", "", nil)
 		assertAPIError(t, resp, http.StatusUnauthorized, "unauthenticated")
 
 		// The org owner can add and remove a member over the API.
@@ -158,7 +158,7 @@ func TestOrgsRBAC(t *testing.T) {
 	})
 
 	t.Run("08_member_remove_revokes_access", func(t *testing.T) {
-		out := h.pbsr(t, "org", "member", "remove", org, "carol")
+		out := h.protobay(t, "org", "member", "remove", org, "carol")
 		if out != "removed carol from platform" {
 			t.Fatalf("unexpected member remove output: %q", out)
 		}
@@ -171,14 +171,14 @@ func TestOrgsRBAC(t *testing.T) {
 		if !strings.Contains(res.stderr, "permission_denied") {
 			t.Fatalf("removed member push should fail with permission_denied: %s", res)
 		}
-		rows := tsvRows(h.pbsr(t, "org", "member", "list", org))
+		rows := tsvRows(h.protobay(t, "org", "member", "list", org))
 		if len(rows) != 2 || rows[1][0] != "acme" {
 			t.Fatalf("member list after remove = %v, want only acme", rows)
 		}
 	})
 }
 
-// assertAPIError checks a pbsr JSON API error response.
+// assertAPIError checks a protobay JSON API error response.
 func assertAPIError(t *testing.T, resp httpResponse, status int, code string) {
 	t.Helper()
 	var body struct {

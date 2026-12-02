@@ -12,19 +12,19 @@ import (
 	"connectrpc.com/connect"
 )
 
-// TestTokenLifecycle covers `pbsr token list` and `pbsr token revoke`: a
+// TestTokenLifecycle covers `protobay token list` and `protobay token revoke`: a
 // listed token works with buf until it is revoked, after which buf calls
 // fail as unauthenticated.
 func TestTokenLifecycle(t *testing.T) {
 	h := newHarness(t)
 
-	h.pbsr(t, "user", "create", "dave")
-	keepToken := h.pbsr(t, "token", "create", "--user", "dave", "--note", "keep")
-	revokeToken := h.pbsr(t, "token", "create", "--user", "dave", "--note", "lifecycle", "--expires", "720h")
+	h.protobay(t, "user", "create", "dave")
+	keepToken := h.protobay(t, "token", "create", "--user", "dave", "--note", "keep")
+	revokeToken := h.protobay(t, "token", "create", "--user", "dave", "--note", "lifecycle", "--expires", "720h")
 
 	var revokeID string
 	t.Run("01_token_list", func(t *testing.T) {
-		rows := tsvRows(h.pbsr(t, "token", "list", "--user", "dave"))
+		rows := tsvRows(h.protobay(t, "token", "list", "--user", "dave"))
 		if got := strings.Join(rows[0], ","); got != "ID,NOTE,CREATED,EXPIRES,LAST_USED" {
 			t.Fatalf("token list header = %q", got)
 		}
@@ -41,7 +41,7 @@ func TestTokenLifecycle(t *testing.T) {
 		if notes["keep"][3] != "never" || notes["lifecycle"][3] == "never" {
 			t.Fatalf("EXPIRES column wrong: %v", rows[1:])
 		}
-		listed := h.pbsr(t, "token", "list", "--user", "dave")
+		listed := h.protobay(t, "token", "list", "--user", "dave")
 		for _, plaintext := range []string{keepToken, revokeToken} {
 			if strings.Contains(listed, plaintext) {
 				t.Fatal("token list leaked a plaintext token")
@@ -62,7 +62,7 @@ func TestTokenLifecycle(t *testing.T) {
 		res = dave.mustRun(t, modDir, "push", "--create")
 		pushedCommitID(t, h, res, "dave", "notes")
 
-		rows := tsvRows(h.pbsr(t, "token", "list", "--user", "dave"))
+		rows := tsvRows(h.protobay(t, "token", "list", "--user", "dave"))
 		for _, row := range rows[1:] {
 			if row[0] == revokeID && row[4] == "never" {
 				t.Fatalf("LAST_USED not updated after use: %v", row)
@@ -71,18 +71,18 @@ func TestTokenLifecycle(t *testing.T) {
 	})
 
 	t.Run("03_revoke", func(t *testing.T) {
-		res := h.runPBSR(t, "", "token", "revoke", revokeID, "--user", "other")
+		res := h.runProtobay(t, "", "token", "revoke", revokeID, "--user", "other")
 		if res.err == nil || !strings.Contains(res.stderr, "does not belong to user") {
 			t.Fatalf("revoke with the wrong --user must fail: %s", res)
 		}
-		res = h.runPBSR(t, "", "token", "revoke", "does-not-exist")
+		res = h.runProtobay(t, "", "token", "revoke", "does-not-exist")
 		if res.err == nil || !strings.Contains(res.stderr, "not found") {
 			t.Fatalf("revoke of an unknown id must fail: %s", res)
 		}
-		if out := h.pbsr(t, "token", "revoke", revokeID, "--user", "dave"); out != "revoked token "+revokeID {
+		if out := h.protobay(t, "token", "revoke", revokeID, "--user", "dave"); out != "revoked token "+revokeID {
 			t.Fatalf("unexpected revoke output: %q", out)
 		}
-		listed := h.pbsr(t, "token", "list", "--user", "dave")
+		listed := h.protobay(t, "token", "list", "--user", "dave")
 		if strings.Contains(listed, revokeID) || !strings.Contains(listed, "\tkeep\t") {
 			t.Fatalf("token list after revoke should only show the kept token:\n%s", listed)
 		}

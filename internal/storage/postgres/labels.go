@@ -8,7 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 const labelColumns = `id, owner_id, module_id, name, commit_id, updated_by_user_id, create_time, update_time, archive_time`

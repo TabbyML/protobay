@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/icycodes/protobuf-registry/internal/digest"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/digest"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 // protoFile returns a proto file in package pkg importing imports.

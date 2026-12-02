@@ -1,5 +1,5 @@
-// Package config loads the pbsr server configuration. Precedence is
-// defaults < YAML file < PBSR_* environment variables, then Validate.
+// Package config loads the protobay server configuration. Precedence is
+// defaults < YAML file < PROTOBAY_* environment variables, then Validate.
 package config
 
 import (
@@ -183,7 +183,7 @@ func Default() Config {
 		// T014:
 		WebUI: WebUI{
 			Enabled: true,
-			Title:   "pbsr",
+			Title:   "protobay",
 			// T016:
 			SessionTTL: Duration(12 * time.Hour),
 		},
@@ -191,7 +191,7 @@ func Default() Config {
 }
 
 // Load builds the configuration from defaults, then the YAML file at path
-// (skipped when path is empty), then PBSR_* environment overrides, and
+// (skipped when path is empty), then PROTOBAY_* environment overrides, and
 // finally validates the result.
 func Load(path string) (Config, error) {
 	cfg := Default()
@@ -308,59 +308,59 @@ func (c Config) Validate() error {
 	return nil
 }
 
-// applyEnv overlays PBSR_<SECTION>_<KEY> environment variables (plus the
-// shorthand PBSR_ADMIN_TOKEN) onto cfg.
+// applyEnv overlays PROTOBAY_<SECTION>_<KEY> environment variables (plus the
+// shorthand PROTOBAY_ADMIN_TOKEN) onto cfg.
 func applyEnv(cfg *Config) error {
-	envString(&cfg.Server.Addr, "PBSR_SERVER_ADDR")
-	envString(&cfg.Server.PublicHost, "PBSR_SERVER_PUBLIC_HOST")
-	envString(&cfg.Server.TLS.CertFile, "PBSR_SERVER_TLS_CERT_FILE")
-	envString(&cfg.Server.TLS.KeyFile, "PBSR_SERVER_TLS_KEY_FILE")
-	envString(&cfg.Storage.DataDir, "PBSR_STORAGE_DATA_DIR")
-	envString(&cfg.Storage.SQLitePath, "PBSR_STORAGE_SQLITE_PATH")
+	envString(&cfg.Server.Addr, "PROTOBAY_SERVER_ADDR")
+	envString(&cfg.Server.PublicHost, "PROTOBAY_SERVER_PUBLIC_HOST")
+	envString(&cfg.Server.TLS.CertFile, "PROTOBAY_SERVER_TLS_CERT_FILE")
+	envString(&cfg.Server.TLS.KeyFile, "PROTOBAY_SERVER_TLS_KEY_FILE")
+	envString(&cfg.Storage.DataDir, "PROTOBAY_STORAGE_DATA_DIR")
+	envString(&cfg.Storage.SQLitePath, "PROTOBAY_STORAGE_SQLITE_PATH")
 	// T011:
-	envString(&cfg.Storage.Blobs.Backend, "PBSR_STORAGE_BLOBS_BACKEND")
-	envString(&cfg.Storage.Blobs.S3.Bucket, "PBSR_STORAGE_BLOBS_S3_BUCKET")
-	envString(&cfg.Storage.Blobs.S3.Region, "PBSR_STORAGE_BLOBS_S3_REGION")
-	envString(&cfg.Storage.Blobs.S3.Endpoint, "PBSR_STORAGE_BLOBS_S3_ENDPOINT")
-	envString(&cfg.Storage.Blobs.S3.Prefix, "PBSR_STORAGE_BLOBS_S3_PREFIX")
-	envString(&cfg.Storage.Blobs.S3.AccessKeyID, "PBSR_STORAGE_BLOBS_S3_ACCESS_KEY_ID")
-	envString(&cfg.Storage.Blobs.S3.SecretAccessKey, "PBSR_STORAGE_BLOBS_S3_SECRET_ACCESS_KEY")
+	envString(&cfg.Storage.Blobs.Backend, "PROTOBAY_STORAGE_BLOBS_BACKEND")
+	envString(&cfg.Storage.Blobs.S3.Bucket, "PROTOBAY_STORAGE_BLOBS_S3_BUCKET")
+	envString(&cfg.Storage.Blobs.S3.Region, "PROTOBAY_STORAGE_BLOBS_S3_REGION")
+	envString(&cfg.Storage.Blobs.S3.Endpoint, "PROTOBAY_STORAGE_BLOBS_S3_ENDPOINT")
+	envString(&cfg.Storage.Blobs.S3.Prefix, "PROTOBAY_STORAGE_BLOBS_S3_PREFIX")
+	envString(&cfg.Storage.Blobs.S3.AccessKeyID, "PROTOBAY_STORAGE_BLOBS_S3_ACCESS_KEY_ID")
+	envString(&cfg.Storage.Blobs.S3.SecretAccessKey, "PROTOBAY_STORAGE_BLOBS_S3_SECRET_ACCESS_KEY")
 	// T012:
-	envString(&cfg.Storage.Metadata.Backend, "PBSR_STORAGE_METADATA_BACKEND")
-	envString(&cfg.Storage.Metadata.DSN, "PBSR_STORAGE_METADATA_DSN")
-	envString(&cfg.Auth.AdminUsername, "PBSR_AUTH_ADMIN_USERNAME")
-	envString(&cfg.Auth.AdminToken, "PBSR_ADMIN_TOKEN")
+	envString(&cfg.Storage.Metadata.Backend, "PROTOBAY_STORAGE_METADATA_BACKEND")
+	envString(&cfg.Storage.Metadata.DSN, "PROTOBAY_STORAGE_METADATA_DSN")
+	envString(&cfg.Auth.AdminUsername, "PROTOBAY_AUTH_ADMIN_USERNAME")
+	envString(&cfg.Auth.AdminToken, "PROTOBAY_ADMIN_TOKEN")
 	// T013:
-	envString(&cfg.Auth.OIDC.Issuer, "PBSR_AUTH_OIDC_ISSUER")
-	envString(&cfg.Auth.OIDC.ClientID, "PBSR_AUTH_OIDC_CLIENT_ID")
-	envString(&cfg.Auth.OIDC.ClientSecret, "PBSR_AUTH_OIDC_CLIENT_SECRET")
-	envString(&cfg.Auth.OIDC.RedirectURL, "PBSR_AUTH_OIDC_REDIRECT_URL")
-	envString(&cfg.Auth.OIDC.UsernameClaim, "PBSR_AUTH_OIDC_USERNAME_CLAIM")
-	envString(&cfg.Log.Level, "PBSR_LOG_LEVEL")
-	envString(&cfg.Log.Format, "PBSR_LOG_FORMAT")
+	envString(&cfg.Auth.OIDC.Issuer, "PROTOBAY_AUTH_OIDC_ISSUER")
+	envString(&cfg.Auth.OIDC.ClientID, "PROTOBAY_AUTH_OIDC_CLIENT_ID")
+	envString(&cfg.Auth.OIDC.ClientSecret, "PROTOBAY_AUTH_OIDC_CLIENT_SECRET")
+	envString(&cfg.Auth.OIDC.RedirectURL, "PROTOBAY_AUTH_OIDC_REDIRECT_URL")
+	envString(&cfg.Auth.OIDC.UsernameClaim, "PROTOBAY_AUTH_OIDC_USERNAME_CLAIM")
+	envString(&cfg.Log.Level, "PROTOBAY_LOG_LEVEL")
+	envString(&cfg.Log.Format, "PROTOBAY_LOG_FORMAT")
 	// T014:
-	envString(&cfg.WebUI.Title, "PBSR_WEBUI_TITLE")
+	envString(&cfg.WebUI.Title, "PROTOBAY_WEBUI_TITLE")
 	// T016:
-	envString(&cfg.WebUI.SessionSecret, "PBSR_WEBUI_SESSION_SECRET")
+	envString(&cfg.WebUI.SessionSecret, "PROTOBAY_WEBUI_SESSION_SECRET")
 
 	for _, override := range []error{
-		envBool(&cfg.Server.H2C, "PBSR_SERVER_H2C"),
-		envBool(&cfg.Auth.AllowAnonymousRead, "PBSR_AUTH_ALLOW_ANONYMOUS_READ"),
-		envBool(&cfg.Registry.ValidateOnUpload, "PBSR_REGISTRY_VALIDATE_ON_UPLOAD"),
-		envInt64(&cfg.Server.MaxRequestBytes, "PBSR_SERVER_MAX_REQUEST_BYTES"),
-		envDuration(&cfg.Server.ShutdownTimeout, "PBSR_SERVER_SHUTDOWN_TIMEOUT"),
+		envBool(&cfg.Server.H2C, "PROTOBAY_SERVER_H2C"),
+		envBool(&cfg.Auth.AllowAnonymousRead, "PROTOBAY_AUTH_ALLOW_ANONYMOUS_READ"),
+		envBool(&cfg.Registry.ValidateOnUpload, "PROTOBAY_REGISTRY_VALIDATE_ON_UPLOAD"),
+		envInt64(&cfg.Server.MaxRequestBytes, "PROTOBAY_SERVER_MAX_REQUEST_BYTES"),
+		envDuration(&cfg.Server.ShutdownTimeout, "PROTOBAY_SERVER_SHUTDOWN_TIMEOUT"),
 		// T011:
-		envBool(&cfg.Storage.Blobs.S3.UsePathStyle, "PBSR_STORAGE_BLOBS_S3_USE_PATH_STYLE"),
+		envBool(&cfg.Storage.Blobs.S3.UsePathStyle, "PROTOBAY_STORAGE_BLOBS_S3_USE_PATH_STYLE"),
 		// T013:
-		envBool(&cfg.Auth.DeviceFlow.Enabled, "PBSR_AUTH_DEVICE_FLOW_ENABLED"),
-		envDuration(&cfg.Auth.DeviceFlow.CodeTTL, "PBSR_AUTH_DEVICE_FLOW_CODE_TTL"),
-		envDuration(&cfg.Auth.DeviceFlow.PollInterval, "PBSR_AUTH_DEVICE_FLOW_POLL_INTERVAL"),
-		envDuration(&cfg.Auth.DeviceFlow.TokenTTL, "PBSR_AUTH_DEVICE_FLOW_TOKEN_TTL"),
-		envBool(&cfg.Auth.OIDC.AutoCreateUsers, "PBSR_AUTH_OIDC_AUTO_CREATE_USERS"),
+		envBool(&cfg.Auth.DeviceFlow.Enabled, "PROTOBAY_AUTH_DEVICE_FLOW_ENABLED"),
+		envDuration(&cfg.Auth.DeviceFlow.CodeTTL, "PROTOBAY_AUTH_DEVICE_FLOW_CODE_TTL"),
+		envDuration(&cfg.Auth.DeviceFlow.PollInterval, "PROTOBAY_AUTH_DEVICE_FLOW_POLL_INTERVAL"),
+		envDuration(&cfg.Auth.DeviceFlow.TokenTTL, "PROTOBAY_AUTH_DEVICE_FLOW_TOKEN_TTL"),
+		envBool(&cfg.Auth.OIDC.AutoCreateUsers, "PROTOBAY_AUTH_OIDC_AUTO_CREATE_USERS"),
 		// T014:
-		envBool(&cfg.WebUI.Enabled, "PBSR_WEBUI_ENABLED"),
+		envBool(&cfg.WebUI.Enabled, "PROTOBAY_WEBUI_ENABLED"),
 		// T016:
-		envDuration(&cfg.WebUI.SessionTTL, "PBSR_WEBUI_SESSION_TTL"),
+		envDuration(&cfg.WebUI.SessionTTL, "PROTOBAY_WEBUI_SESSION_TTL"),
 	} {
 		if override != nil {
 			return override

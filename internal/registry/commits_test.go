@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 func commitIDs(commits []storage.Commit) []string {

@@ -19,9 +19,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/icycodes/protobuf-registry/internal/auth"
-	"github.com/icycodes/protobuf-registry/internal/config"
-	"github.com/icycodes/protobuf-registry/internal/storage"
+	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/config"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 const (
@@ -78,7 +78,7 @@ func newOIDCAuthenticator(
 		logger:      logger,
 		now:         now,
 		httpClient:  &http.Client{Timeout: oidcHTTPTimeout},
-		hmacKey:     sha256.Sum256([]byte("pbsr-oidc" + cfg.ClientSecret)),
+		hmacKey:     sha256.Sum256([]byte("protobay-oidc" + cfg.ClientSecret)),
 	}
 }
 
