@@ -38,10 +38,15 @@ while remaining a drop-in target for `buf` clients.
 
 ## Limitations
 
-- Cross-registry dependencies (for example `buf.build/googleapis`) are not supported; the
-  v1beta1 `UploadService` used for legacy federation is not mounted.
 - B4 digests are synthesized by the server and are self-consistent only; they are not
-  byte-compatible with buf.build's B4 values.
+  byte-compatible with buf.build's B4 values. Modern `buf` does not upload the workspace
+  `buf.yaml`/`buf.lock`, so the server cannot reconstruct buf.build's exact B4 inputs; it
+  generates them and the resulting digest is meaningful only within this registry.
+- Cross-registry dependencies (for example `buf.build/googleapis`) are not supported: the v1
+  push protocol carries no registry host for a dependency, so an external module cannot be
+  named. Only the legacy v1beta1 dependency reference has a `registry` field, and the v1beta1
+  `UploadService` that would drive full federation is not mounted; cross-registry federation
+  is out of scope.
 - Organizations have two fixed roles (`owner`, `member`); no teams or custom roles.
 - Web UI sign-in supports local passwords and API tokens only; OpenID Connect sign-in is
   available for `buf registry login` (device flow) but not yet for the web UI.
@@ -394,6 +399,20 @@ and are immutable. `/readyz` checks that the bucket is reachable.
 
 With PostgreSQL metadata and S3 blobs the server keeps no local state, so `storage.data_dir`
 is not used.
+
+## Running multiple replicas
+
+With shared storage the server is stateless, so you can run several replicas behind a load
+balancer. No sticky sessions are required.
+
+- Use PostgreSQL (`storage.metadata.backend: "postgres"`) rather than a shared SQLite file:
+  SQLite does not support concurrent writers across hosts.
+- Use S3 or another shared blob store (`storage.blobs.backend: "s3"`) rather than a per-host
+  filesystem.
+- Set the **same** `webui.session_secret` (at least 32 bytes, for example
+  `openssl rand -hex 32`) on every replica. Web UI sessions are stateless cookies signed with
+  this key; when it is empty each process generates a random key, so cookies issued by one
+  replica are rejected by another and restarts sign users out.
 
 ## Configuration
 

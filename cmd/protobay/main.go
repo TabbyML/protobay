@@ -274,6 +274,10 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 		// Reserve /oauth2/ so catch-all Web UI does not intercept disabled device-flow requests with 405.
 		srv.Handle(deviceflow.Prefix, http.NotFoundHandler())
 	}
+	// T018: warn once at startup when the Web UI runs without a stable session key.
+	if warn := sessionSecretWarning(cfg.WebUI); warn != "" {
+		logger.Warn(warn)
+	}
 	// T014: embedded Web UI (catch-all "/"; least specific pattern on the mux).
 	if cfg.WebUI.Enabled {
 		srv.Handle("/", webui.New(reg, meta, webui.Options{
@@ -288,6 +292,18 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 		}))
 	}
 	return nil
+}
+
+// T018: sessionSecretWarning returns the startup warning for a Web UI enabled
+// without webui.session_secret, or "" when a secret is configured or the UI is
+// disabled. An empty secret makes each process generate a random key at startup.
+func sessionSecretWarning(cfg config.WebUI) string {
+	if !cfg.Enabled || cfg.SessionSecret != "" {
+		return ""
+	}
+	return "webui.session_secret is not set; web UI sessions use a per-process random key " +
+		"(sessions do not survive restarts and are not shared across replicas); " +
+		"set webui.session_secret (>= 32 bytes)"
 }
 
 // newLogger builds a slog logger from the log configuration.

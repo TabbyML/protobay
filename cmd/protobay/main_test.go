@@ -53,6 +53,33 @@ func TestMetadataStoreLabel(t *testing.T) {
 	}
 }
 
+func TestSessionSecretWarning(t *testing.T) {
+	const secret = "0123456789abcdef0123456789abcdef"
+	for _, tc := range []struct {
+		name string
+		cfg  config.WebUI
+		want string
+	}{
+		{"disabled and unset", config.WebUI{}, ""},
+		{"disabled and set", config.WebUI{SessionSecret: secret}, ""},
+		{"enabled and unset", config.WebUI{Enabled: true}, "webui.session_secret"},
+		{"enabled and set", config.WebUI{Enabled: true, SessionSecret: secret}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := sessionSecretWarning(tc.cfg)
+			if tc.want == "" {
+				if got != "" {
+					t.Fatalf("sessionSecretWarning = %q, want no warning", got)
+				}
+				return
+			}
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("sessionSecretWarning = %q, want it to mention %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestRunMigrateCreatesDatabase(t *testing.T) {
 	dir := t.TempDir()
 	dataDir := filepath.Join(dir, "data")
