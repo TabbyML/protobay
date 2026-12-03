@@ -801,3 +801,134 @@ func hasYAMLPath(node map[string]any, path []string) bool {
 	child, ok := v.(map[string]any)
 	return ok && hasYAMLPath(child, path[1:])
 }
+
+func TestDefaultOAuth2Providers(t *testing.T) {
+	cfg := Default()
+	if cfg.Auth.OAuth2 == nil || len(cfg.Auth.OAuth2) != 0 {
+		t.Errorf("auth.oauth2 = %#v, want empty non-nil list", cfg.Auth.OAuth2)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Errorf("default config failed Validate: %v", err)
+	}
+}
+
+func TestLoadOAuth2GitHubPresetFromYAML(t *testing.T) {
+	path := writeConfig(t, `
+auth:
+  oauth2:
+    - id: github
+      client_id: "gh-client"
+      client_secret: "gh-secret"
+      auto_create_users: true
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(cfg.Auth.OAuth2) != 1 {
+		t.Fatalf("providers = %+v, want 1", cfg.Auth.OAuth2)
+	}
+	got := cfg.Auth.OAuth2[0]
+	if got.Name != "GitHub" ||
+		got.AuthorizationEndpoint != "https://github.com/login/oauth/authorize" ||
+		got.TokenEndpoint != "https://github.com/login/oauth/access_token" ||
+		got.UserinfoEndpoint != "https://api.github.com/user" ||
+		got.UsernameClaim != "login" ||
+		got.SubjectClaim != "id" ||
+		len(got.Scopes) != 1 || got.Scopes[0] != "read:user" ||
+		got.PKCE || !got.AutoCreateUsers {
+		t.Errorf("github preset = %+v", got)
+	}
+}
+
+func TestLoadOAuth2GenericFromYAML(t *testing.T) {
+	path := writeConfig(t, `
+auth:
+  oauth2:
+    - id: gitea
+      name: Gitea
+      client_id: "c"
+      client_secret: "s"
+      authorization_endpoint: "https://gitea.example.com/login/oauth/authorize"
+      token_endpoint: "https://gitea.example.com/login/oauth/access_token"
+      userinfo_endpoint: "https://gitea.example.com/api/v1/user"
+      scopes: ["user:read"]
+      username_claim: "login"
+      subject_claim: "id"
+      pkce: true
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	got := cfg.Auth.OAuth2[0]
+	if got.Name != "Gitea" || got.UsernameClaim != "login" || !got.PKCE || got.Scopes[0] != "user:read" {
+		t.Errorf("generic provider = %+v", got)
+	}
+}
+
+func TestValidateOAuth2Providers(t *testing.T) {
+	base := func() Config {
+		c := Default()
+		c.Auth.OAuth2 = []OAuth2Provider{{
+			ID: "github", Name: "GitHub", ClientID: "c", ClientSecret: "s",
+			AuthorizationEndpoint: "https://github.com/login/oauth/authorize",
+			TokenEndpoint:         "https://github.com/login/oauth/access_token",
+			UserinfoEndpoint:      "https://api.github.com/user",
+			UsernameClaim:         "login", SubjectClaim: "id",
+		}}
+		return c
+	}
+	if err := base().Validate(); err != nil {
+		t.Errorf("Validate rejected a valid provider: %v", err)
+	}
+
+	// A preset-only provider (just id + client credentials) validates.
+	presetOnly := Default()
+	presetOnly.Auth.OAuth2 = []OAuth2Provider{{ID: "github", ClientID: "c", ClientSecret: "s"}}
+	if err := presetOnly.Validate(); err != nil {
+		t.Errorf("Validate rejected preset-only github: %v", err)
+	}
+
+	noID := base()
+	noID.Auth.OAuth2[0].ID = ""
+	if err := noID.Validate(); err == nil {
+		t.Error("Validate accepted empty provider id")
+	}
+	badID := base()
+	badID.Auth.OAuth2[0].ID = "not/a/segment"
+	if err := badID.Validate(); err == nil {
+		t.Error("Validate accepted non-URL-safe provider id")
+	}
+	dup := base()
+	dup.Auth.OAuth2 = append(dup.Auth.OAuth2, base().Auth.OAuth2[0])
+	if err := dup.Validate(); err == nil {
+		t.Error("Validate accepted duplicate provider ids")
+	}
+	noClient := base()
+	noClient.Auth.OAuth2[0].ClientID = ""
+	if err := noClient.Validate(); err == nil {
+		t.Error("Validate accepted provider without client_id")
+	}
+	noSecret := base()
+	noSecret.Auth.OAuth2[0].ClientSecret = ""
+	if err := noSecret.Validate(); err == nil {
+		t.Error("Validate accepted provider without client_secret")
+	}
+	httpRemote := base()
+	httpRemote.Auth.OAuth2[0].TokenEndpoint = "http://idp.example.com/token"
+	if err := httpRemote.Validate(); err == nil {
+		t.Error("Validate accepted http:// non-loopback endpoint")
+	}
+	httpLoopback := base()
+	httpLoopback.Auth.OAuth2[0].AuthorizationEndpoint = "http://127.0.0.1:9999/authorize"
+	if err := httpLoopback.Validate(); err != nil {
+		t.Errorf("Validate rejected http://127.0.0.1 endpoint: %v", err)
+	}
+	missingEndpoint := base()
+	missingEndpoint.Auth.OAuth2[0].ID = "custom"
+	missingEndpoint.Auth.OAuth2[0].UserinfoEndpoint = ""
+	if err := missingEndpoint.Validate(); err == nil {
+		t.Error("Validate accepted provider without userinfo_endpoint")
+	}
+}

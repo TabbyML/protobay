@@ -36,6 +36,26 @@ func (h *Handler) routes() {
 	})
 }
 
+// serveOAuth2 dispatches /login/oauth2/<provider>/<action>. These routes are
+// handled outside the ServeMux: their wildcard shape would otherwise conflict
+// with the /{owner}/{module}/labels/{label} pattern.
+func (h *Handler) serveOAuth2(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/login/oauth2/")
+	provider, action, ok := strings.Cut(rest, "/")
+	if !ok || provider == "" {
+		h.renderError(w, r, http.StatusNotFound)
+		return
+	}
+	switch action {
+	case "start":
+		h.oauth2Start(w, r, provider)
+	case "callback":
+		h.oauth2Callback(w, r, provider)
+	default:
+		h.renderError(w, r, http.StatusNotFound)
+	}
+}
+
 func (h *Handler) serveStatic(w http.ResponseWriter, r *http.Request) {
 	a, ok := h.assets[r.PathValue("file")]
 	if !ok {

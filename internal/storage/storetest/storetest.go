@@ -58,6 +58,8 @@ func Run(t *testing.T, newStore NewStoreFunc) {
 		{"OrgMembers", testOrgMembers},
 		// Device authorizations.
 		{"DeviceAuthorizations", testDeviceAuthorizations},
+		// External identities.
+		{"ExternalIdentities", testExternalIdentities},
 		// Transactions and lifecycle.
 		{"WithTxCommitAndNestedReuse", testWithTxCommitAndNestedReuse},
 		{"WithTxRollback", testWithTxRollback},

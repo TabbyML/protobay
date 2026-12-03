@@ -28,6 +28,7 @@ import (
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/config"
 	"github.com/icycodes/protobay/internal/loginthrottle"
+	"github.com/icycodes/protobay/internal/oauth2"
 	"github.com/icycodes/protobay/internal/oidc"
 	"github.com/icycodes/protobay/internal/registry"
 	"github.com/icycodes/protobay/internal/storage"
@@ -64,6 +65,9 @@ type Options struct {
 	// OIDC enables "Sign in with SSO" on /login when Issuer is set, reusing
 	// the device-flow OIDC provider configuration.
 	OIDC config.OIDCConfig
+	// T030: OAuth2 enables "Sign in with <name>" buttons on /login for each
+	// configured generic OAuth2 provider (GitHub preset, GitLab, Gitea, ...).
+	OAuth2 []config.OAuth2Provider
 }
 
 // Handler serves the Web UI.
@@ -81,6 +85,8 @@ type Handler struct {
 	signInFailDelay time.Duration
 	throttle        *loginthrottle.Throttle
 	oidcClient      *oidc.Client
+	// oauth2Clients maps a provider id to its client (T030).
+	oauth2Clients map[string]*oauth2.Client
 }
 
 // staticAsset is an embedded static file with its content-hash version.
@@ -118,6 +124,12 @@ func New(reg *registry.Service, meta storage.MetadataStore, opts Options) *Handl
 	if opts.OIDC.Issuer != "" {
 		h.oidcClient = oidc.New(opts.OIDC, h.oidcRedirectURL(), time.Now)
 	}
+	if len(opts.OAuth2) > 0 {
+		h.oauth2Clients = make(map[string]*oauth2.Client, len(opts.OAuth2))
+		for _, p := range opts.OAuth2 {
+			h.oauth2Clients[p.ID] = oauth2.New(p, h.oauth2RedirectURL(p.ID))
+		}
+	}
 	h.routes()
 	return h
 }
@@ -127,6 +139,11 @@ func New(reg *registry.Service, meta storage.MetadataStore, opts Options) *Handl
 // from server.public_host.
 func (h *Handler) oidcRedirectURL() string {
 	return oidc.PublicBaseURL(h.opts.PublicHost) + "/login/oidc/callback"
+}
+
+// oauth2RedirectURL is the callback registered with a generic OAuth2 provider.
+func (h *Handler) oauth2RedirectURL(providerID string) string {
+	return oidc.PublicBaseURL(h.opts.PublicHost) + "/login/oauth2/" + url.PathEscape(providerID) + "/callback"
 }
 
 func loadAssets() map[string]staticAsset {
@@ -195,6 +212,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/static/") {
 		h.mux.ServeHTTP(w, r)
+		return
+	}
+	// /login/oauth2/<provider>/<action> is dispatched here, not on the mux:
+	// its wildcard shape would conflict with /{owner}/{module}/labels/{label}.
+	if strings.HasPrefix(r.URL.Path, "/login/oauth2/") {
+		h.serveOAuth2(w, r)
 		return
 	}
 	hdr.Add("Vary", "Cookie")

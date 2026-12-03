@@ -332,6 +332,57 @@ from the provider's userinfo endpoint is mapped to an existing protobay user; wi
 authorization code flow with PKCE and protects its callback with a signed `state` bound to a
 cookie; it issues the same browser session as password and token sign-in.
 
+### OAuth2 providers (GitHub, GitLab, Gitea)
+
+Providers that expose a plain OAuth2 authorization code (no OIDC discovery, no `id_token`)
+can sign in to the Web UI through `auth.oauth2`, a list of provider definitions. Each
+provider gets a **Sign in with <name>** button on `/login` and a pair of routes
+`/login/oauth2/<id>/start` and `/login/oauth2/<id>/callback`. The callback
+(`https://<public_host>/login/oauth2/<id>/callback`) must be registered as the OAuth app's
+redirect URI. The callback is protected with the same signed `state` + double-submit cookie
+as the OIDC flow, and PKCE is used when `pkce: true`.
+
+GitHub is the built-in preset, so a provider with `id: github` needs only the OAuth app
+credentials. GitHub has no OIDC discovery and its `GET https://api.github.com/user` JSON
+exposes `login` (the username) and `id` (the numeric, stable account id):
+
+```yaml
+auth:
+  oauth2:
+    - id: github
+      client_id: "Iv1..."
+      client_secret: ""        # prefer the env var or a secret file
+      auto_create_users: true   # one-click sign-up for new playground users
+```
+
+Any other provider (GitLab, Gitea, a custom service) sets the same fields explicitly; the
+only preset is `github`. The full field list is:
+
+```yaml
+auth:
+  oauth2:
+    - id: gitlab
+      name: GitLab
+      client_id: ""
+      client_secret: ""
+      authorization_endpoint: https://gitlab.example.com/oauth/authorize
+      token_endpoint: https://gitlab.example.com/oauth/token
+      userinfo_endpoint: https://gitlab.example.com/api/v4/user
+      scopes: [read_user]
+      username_claim: username   # default "username"
+      subject_claim: id          # default "sub"; the stable account id
+      pkce: true                 # default false
+      auto_create_users: false
+```
+
+Endpoints must be `https://` (http is allowed only for `localhost`/`127.0.0.1` for tests),
+and provider `id`s must be non-empty and unique. `username_claim` is mapped to an existing
+protobay user and validated against the same owner-name rule as OIDC; with
+`auto_create_users: true`, unknown users are created on first sign-in. Each external account
+is stored as `(provider, subject)`, so a returning user always resolves to the same protobay
+account and two providers cannot claim the same username. Set
+`auto_create_users: true` on a playground to allow one-click sign-up.
+
 ## Web UI
 
 When `webui.enabled` is `true` (the default), the server serves a read-only web UI at `/`:
@@ -353,6 +404,8 @@ When `webui.enabled` is `true` (the default), the server serves a read-only web 
 `/login` signs in with a username and local password (set with
 `protobay user set-password <username>`) or with an API token (a `protobay_` token or the bootstrap
 admin token). When `auth.oidc` is configured, a **Sign in with SSO** link is shown as well.
+When `auth.oauth2` providers are configured, each gets a **Sign in with <name>** button
+(for example **Sign in with GitHub**).
 Signed-in users also see the private modules they can read — their own, their
 organizations', or all of them for admins — marked with a **Private** badge, including docs,
 files, commits, labels, and dependency graphs. Anonymous visitors and users without access
@@ -478,6 +531,7 @@ A fully commented example lives in [`config.example.yaml`](config.example.yaml).
 | `auth.oidc.redirect_url` | `""` | `PROTOBAY_AUTH_OIDC_REDIRECT_URL` | Device-flow callback URL; empty means `https://<public_host>/oauth2/device/oidc/callback`. The Web UI callback is always `https://<public_host>/login/oidc/callback`. |
 | `auth.oidc.username_claim` | `"preferred_username"` | `PROTOBAY_AUTH_OIDC_USERNAME_CLAIM` | Userinfo claim mapped to the protobay username. |
 | `auth.oidc.auto_create_users` | `false` | `PROTOBAY_AUTH_OIDC_AUTO_CREATE_USERS` | Create unknown users on first OIDC sign-in. |
+| `auth.oauth2` | `[]` | – | Generic OAuth2 provider list for the web UI (T030). Configured in YAML only; see [OAuth2 providers](#oauth2-providers-github-gitlab-gitea). |
 | `registry.validate_on_upload` | `false` | `PROTOBAY_REGISTRY_VALIDATE_ON_UPLOAD` | Compile uploaded modules and reject invalid ones. |
 | `webui.enabled` | `true` | `PROTOBAY_WEBUI_ENABLED` | Serve the web UI at `/`. |
 | `webui.title` | `"protobay"` | `PROTOBAY_WEBUI_TITLE` | Web UI site title. |
@@ -577,6 +631,7 @@ internal/connectapi/         ConnectRPC handlers and proto <-> registry translat
 internal/httpapi/            JSON API (/api/v1/): organization membership
 internal/deviceflow/         OAuth2 device flow, verify page, passwords, OIDC
 internal/oidc/               OpenID Connect discovery, code exchange, userinfo, user provisioning
+internal/oauth2/             Generic OAuth2 authorization-code client (GitHub preset) and identity linking
 internal/webui/              Embedded web UI and API doc generator
 internal/server/             HTTP server, TLS/h2c, health endpoints, graceful shutdown
 test/e2e/                    End-to-end tests driving the real buf CLI

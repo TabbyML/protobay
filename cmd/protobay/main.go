@@ -299,6 +299,8 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 			Throttle:      throttle,
 			// T022: "Sign in with SSO" on /login when auth.oidc is configured.
 			OIDC: cfg.Auth.OIDC,
+			// T030: "Sign in with <name>" on /login when auth.oauth2 is configured.
+			OAuth2: cfg.Auth.OAuth2,
 		}))
 	}
 	return nil

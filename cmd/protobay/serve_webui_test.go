@@ -217,3 +217,22 @@ func TestServeWebUIOIDCControl(t *testing.T) {
 		t.Fatalf("GET /login without OIDC = %d, unexpected SSO control\n%s", status, body)
 	}
 }
+
+// TestServeWebUIOAuth2Control checks `protobay serve` wires auth.oauth2 into
+// the Web UI: configured providers render sign-in links on /login and absent
+// configuration renders none.
+func TestServeWebUIOAuth2Control(t *testing.T) {
+	baseURL, client, stop := startServeForWebUI(t, "auth:\n  oauth2:\n    - id: \"github\"\n      client_id: \"cid\"\n      client_secret: \"secret\"\n")
+	defer stop()
+	status, _, body := getBody(t, client, baseURL+"/login")
+	if status != http.StatusOK || !strings.Contains(body, "Sign in with GitHub") || !strings.Contains(body, "/login/oauth2/github/start") {
+		t.Fatalf("GET /login with OAuth2 = %d, GitHub control missing\n%s", status, body)
+	}
+
+	plainURL, plainClient, plainStop := startServeForWebUI(t, "")
+	defer plainStop()
+	status, _, body = getBody(t, plainClient, plainURL+"/login")
+	if status != http.StatusOK || strings.Contains(body, "/login/oauth2/") {
+		t.Fatalf("GET /login without OAuth2 = %d, unexpected OAuth2 control\n%s", status, body)
+	}
+}

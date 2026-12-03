@@ -23,6 +23,9 @@
   {{if .OIDCEnabled}}
   <p><a class="button" href="{{.OIDCStartURL}}">Sign in with SSO</a></p>
   {{end}}
+  {{range .OAuth2Providers}}
+  <p><a class="button" href="{{.StartURL}}">Sign in with {{.Name}}</a></p>
+  {{end}}
   <p class="muted">Set a password with <code>protobay user set-password &lt;username&gt;</code>.</p>
   {{end}}
 </section>
