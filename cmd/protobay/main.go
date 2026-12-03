@@ -289,11 +289,12 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 		})
 	}
 	reg := registry.New(meta, blobs, registry.Options{
-		PublicHost:         cfg.Server.PublicHost,
-		AllowAnonymousRead: cfg.Auth.AllowAnonymousRead,
-		ValidateOnUpload:   cfg.Registry.ValidateOnUpload,
-		Compiler:           compiler.New(),
-		WriteThrottle:      writeThrottle,
+		PublicHost:             cfg.Server.PublicHost,
+		AllowAnonymousRead:     cfg.Auth.AllowAnonymousRead,
+		ValidateOnUpload:       cfg.Registry.ValidateOnUpload,
+		Compiler:               compiler.New(),
+		WriteThrottle:          writeThrottle,
+		RestrictPublicToAdmins: cfg.Registry.RestrictPublicToAdmins,
 		Quotas: registry.Quotas{
 			MaxModulesPerUser:     cfg.Registry.Quotas.MaxModulesPerUser,
 			MaxStoredBytesPerUser: cfg.Registry.Quotas.MaxStoredBytesPerUser,

@@ -193,6 +193,8 @@ func (p *OAuth2Provider) applyPreset() {
 
 type Registry struct {
 	ValidateOnUpload bool `yaml:"validate_on_upload"`
+	// T032: restrict creating or publishing public modules to admins.
+	RestrictPublicToAdmins bool `yaml:"restrict_public_to_admins"`
 	// T025: per-user write/upload rate limit.
 	WriteRateLimit WriteRateLimit `yaml:"write_rate_limit"`
 	// T026: per-account resource quotas for user-owned modules and stored bytes.
@@ -495,6 +497,8 @@ func applyEnv(cfg *Config) error {
 		envBool(&cfg.Server.H2C, "PROTOBAY_SERVER_H2C"),
 		envBool(&cfg.Auth.AllowAnonymousRead, "PROTOBAY_AUTH_ALLOW_ANONYMOUS_READ"),
 		envBool(&cfg.Registry.ValidateOnUpload, "PROTOBAY_REGISTRY_VALIDATE_ON_UPLOAD"),
+		// T032:
+		envBool(&cfg.Registry.RestrictPublicToAdmins, "PROTOBAY_REGISTRY_RESTRICT_PUBLIC_TO_ADMINS"),
 		envInt64(&cfg.Server.MaxRequestBytes, "PROTOBAY_SERVER_MAX_REQUEST_BYTES"),
 		envDuration(&cfg.Server.ShutdownTimeout, "PROTOBAY_SERVER_SHUTDOWN_TIMEOUT"),
 		// T011:

@@ -70,6 +70,9 @@ func TestDefaultMatchesSpec(t *testing.T) {
 	if cfg.Registry.ValidateOnUpload {
 		t.Error("registry.validate_on_upload = true, want false")
 	}
+	if cfg.Registry.RestrictPublicToAdmins {
+		t.Error("registry.restrict_public_to_admins = true, want false")
+	}
 	if got, want := cfg.Log.Level, "info"; got != want {
 		t.Errorf("log.level = %q, want %q", got, want)
 	}
@@ -1131,5 +1134,50 @@ registry:
 		if err := c.Validate(); err == nil {
 			t.Errorf("Validate accepted %s", name)
 		}
+	}
+}
+
+// T032:
+func TestRestrictPublicToAdminsConfig(t *testing.T) {
+	def := Default()
+	if def.Registry.RestrictPublicToAdmins {
+		t.Error("default registry.restrict_public_to_admins = true, want false")
+	}
+
+	path := writeConfig(t, `
+registry:
+  restrict_public_to_admins: true
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load yaml: %v", err)
+	}
+	if !cfg.Registry.RestrictPublicToAdmins {
+		t.Error("yaml registry.restrict_public_to_admins = false, want true")
+	}
+
+	// Env overrides YAML true -> false.
+	t.Setenv("PROTOBAY_REGISTRY_RESTRICT_PUBLIC_TO_ADMINS", "false")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("Load env false: %v", err)
+	}
+	if cfg.Registry.RestrictPublicToAdmins {
+		t.Error("env false registry.restrict_public_to_admins = true, want false")
+	}
+
+	// Env overrides default false -> true.
+	t.Setenv("PROTOBAY_REGISTRY_RESTRICT_PUBLIC_TO_ADMINS", "true")
+	cfg, err = Load("")
+	if err != nil {
+		t.Fatalf("Load env true: %v", err)
+	}
+	if !cfg.Registry.RestrictPublicToAdmins {
+		t.Error("env true registry.restrict_public_to_admins = false, want true")
+	}
+
+	t.Setenv("PROTOBAY_REGISTRY_RESTRICT_PUBLIC_TO_ADMINS", "not-a-bool")
+	if _, err := Load(""); err == nil {
+		t.Fatal("Load accepted invalid PROTOBAY_REGISTRY_RESTRICT_PUBLIC_TO_ADMINS")
 	}
 }
