@@ -8,6 +8,8 @@ push/pull, dependency resolution, FileDescriptorSet generation, organizations, b
 `buf registry login`, and a built-in web UI with API docs — against your own infrastructure,
 while remaining a drop-in target for `buf` clients.
 
+- Website: <https://protobay.dev>
+- Live demo: <https://demo.protobay.dev> (public playground)
 - Repository: <https://github.com/icycodes/protobay>
 - License: Apache-2.0 (see [LICENSE](LICENSE))
 
