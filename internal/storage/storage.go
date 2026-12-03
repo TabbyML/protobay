@@ -72,6 +72,15 @@ type User struct {
 	UpdateTime  time.Time
 }
 
+// InactiveUser describes a non-admin user whose most recent observed activity
+// is older than a cutoff, together with counts of their owned resources.
+type InactiveUser struct {
+	User
+	LastActivity time.Time
+	ModuleCount  int
+	TokenCount   int
+}
+
 type Token struct {
 	ID           string
 	UserID       string
@@ -202,7 +211,13 @@ type MetadataStore interface {
 	GetUserByID(ctx context.Context, id string) (User, error)
 	GetUserByUsername(ctx context.Context, username string) (User, error)
 	ListUsers(ctx context.Context) ([]User, error) // ordered deterministically by username
-	UpdateUser(ctx context.Context, u User) error  // Admin, Deactivated, UpdateTime
+	// ListInactiveUsers returns non-admin users whose most recent activity is
+	// strictly before cutoff, ordered by LastActivity then case-insensitive
+	// username (ties broken by id). Last activity is the max of create_time,
+	// update_time, token create_time/last_used_time, and create_time of commits
+	// on the user's modules or authored by the user.
+	ListInactiveUsers(ctx context.Context, cutoff time.Time) ([]InactiveUser, error)
+	UpdateUser(ctx context.Context, u User) error // Admin, Deactivated, UpdateTime
 	// DeleteUser transactionally deletes the user, their owned modules/commits/labels,
 	// tokens, org memberships, external identities, device authorizations, and owner row.
 	// Returns ErrNotFound if missing or not a user; ErrInUse if another owner's commit
