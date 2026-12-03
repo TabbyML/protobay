@@ -1073,3 +1073,63 @@ storage:
 		t.Error("Load accepted invalid PROTOBAY_STORAGE_GC_GRACE")
 	}
 }
+
+// T026:
+func TestQuotasConfig(t *testing.T) {
+	def := Default()
+	if def.Registry.Quotas.MaxModulesPerUser != 0 {
+		t.Errorf("default quotas.max_modules_per_user = %d, want 0 (unlimited)", def.Registry.Quotas.MaxModulesPerUser)
+	}
+	if def.Registry.Quotas.MaxStoredBytesPerUser != 0 {
+		t.Errorf("default quotas.max_stored_bytes_per_user = %d, want 0 (unlimited)", def.Registry.Quotas.MaxStoredBytesPerUser)
+	}
+
+	path := writeConfig(t, `
+registry:
+  quotas:
+    max_modules_per_user: 25
+    max_stored_bytes_per_user: 10485760
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load yaml: %v", err)
+	}
+	if cfg.Registry.Quotas.MaxModulesPerUser != 25 || cfg.Registry.Quotas.MaxStoredBytesPerUser != 10485760 {
+		t.Fatalf("yaml quotas = %+v", cfg.Registry.Quotas)
+	}
+
+	t.Setenv("PROTOBAY_REGISTRY_QUOTAS_MAX_MODULES_PER_USER", "5")
+	t.Setenv("PROTOBAY_REGISTRY_QUOTAS_MAX_STORED_BYTES_PER_USER", "2097152")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("Load env: %v", err)
+	}
+	if cfg.Registry.Quotas.MaxModulesPerUser != 5 || cfg.Registry.Quotas.MaxStoredBytesPerUser != 2097152 {
+		t.Fatalf("env quotas = %+v", cfg.Registry.Quotas)
+	}
+
+	t.Setenv("PROTOBAY_REGISTRY_QUOTAS_MAX_MODULES_PER_USER", "not-an-int")
+	if _, err := Load(""); err == nil {
+		t.Fatal("Load accepted non-integer PROTOBAY_REGISTRY_QUOTAS_MAX_MODULES_PER_USER")
+	}
+	t.Setenv("PROTOBAY_REGISTRY_QUOTAS_MAX_MODULES_PER_USER", "5")
+	t.Setenv("PROTOBAY_REGISTRY_QUOTAS_MAX_STORED_BYTES_PER_USER", "not-an-int64")
+	if _, err := Load(""); err == nil {
+		t.Fatal("Load accepted non-integer PROTOBAY_REGISTRY_QUOTAS_MAX_STORED_BYTES_PER_USER")
+	}
+
+	for name, mutate := range map[string]func(*Config){
+		"negative max_modules_per_user": func(c *Config) {
+			c.Registry.Quotas.MaxModulesPerUser = -1
+		},
+		"negative max_stored_bytes_per_user": func(c *Config) {
+			c.Registry.Quotas.MaxStoredBytesPerUser = -1
+		},
+	} {
+		c := Default()
+		mutate(&c)
+		if err := c.Validate(); err == nil {
+			t.Errorf("Validate accepted %s", name)
+		}
+	}
+}

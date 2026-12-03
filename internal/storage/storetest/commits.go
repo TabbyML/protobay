@@ -25,10 +25,10 @@ func testCommitRoundTrip(t *testing.T, s storage.MetadataStore) {
 	c.SourceControlURL = "https://git.example.com/c"
 	// Inserted unsorted; reads return files sorted bytewise by path and deps by commit id.
 	c.Files = []storage.CommitFile{
-		{Path: "z/b.proto", Type: storage.FileTypeProto, Digest: digest("zb")},
-		{Path: "LICENSE", Type: storage.FileTypeLicense, Digest: digest("lic")},
-		{Path: "a.proto", Type: storage.FileTypeProto, Digest: digest("a")},
-		{Path: "README.md", Type: storage.FileTypeDoc, Digest: digest("readme")},
+		{Path: "z/b.proto", Type: storage.FileTypeProto, Digest: digest("zb"), SizeBytes: 42},
+		{Path: "LICENSE", Type: storage.FileTypeLicense, Digest: digest("lic"), SizeBytes: 128},
+		{Path: "a.proto", Type: storage.FileTypeProto, Digest: digest("a"), SizeBytes: 15},
+		{Path: "README.md", Type: storage.FileTypeDoc, Digest: digest("readme"), SizeBytes: 64},
 	}
 	c.Deps = []storage.CommitDep{{CommitID: d2.ID, Direct: false}, {CommitID: d1.ID, Direct: true}}
 	mustCreateCommit(t, s, c)

@@ -22,6 +22,14 @@ type Compiler interface {
 	Validate(ctx context.Context, files, deps []digest.File) error
 }
 
+// Quotas configures per-account resource limits for user-owned resources (T026).
+// Zero values disable the corresponding limit (unlimited). Organization-owned
+// resources are not subject to user quotas.
+type Quotas struct {
+	MaxModulesPerUser     int
+	MaxStoredBytesPerUser int64
+}
+
 // Options configures a Service.
 type Options struct {
 	PublicHost string // e.g. "bsr.example.com" or "localhost:8443"
@@ -33,6 +41,8 @@ type Options struct {
 	// WriteThrottle enforces a per-user fixed-window write rate limit (T025).
 	// Nil disables write throttling.
 	WriteThrottle *writethrottle.Throttle
+	// Quotas enforces per-user module count and stored bytes limits (T026).
+	Quotas Quotas
 }
 
 // Service is the registry domain service.
@@ -59,7 +69,36 @@ var (
 	ErrUnauthenticated    = auth.ErrUnauthenticated
 	ErrFailedPrecondition = errors.New("registry: failed precondition")
 	ErrRateLimited        = errors.New("registry: write rate limit exceeded")
+	ErrQuotaExceeded      = errors.New("registry: quota exceeded")
 )
+
+// QuotaExceededError is returned when an operation would exceed a configured
+// per-user account quota (T026). It matches errors.Is(err, ErrQuotaExceeded)
+// and includes current usage, requested delta, and configured limit.
+type QuotaExceededError struct {
+	Resource string // "modules" or "stored_bytes"
+	Current  int64
+	Delta    int64
+	Limit    int64
+}
+
+func (e *QuotaExceededError) Error() string {
+	switch e.Resource {
+	case "modules":
+		return fmt.Sprintf("module quota exceeded: account owns %d modules, adding %d would exceed limit of %d", e.Current, e.Delta, e.Limit)
+	case "stored_bytes":
+		if e.Delta == 0 {
+			return fmt.Sprintf("storage quota exceeded: account stores %d bytes, exceeding limit of %d bytes", e.Current, e.Limit)
+		}
+		return fmt.Sprintf("storage quota exceeded: account stores %d bytes, adding %d bytes would exceed limit of %d bytes", e.Current, e.Delta, e.Limit)
+	default:
+		return fmt.Sprintf("quota exceeded for %s: current %d + %d exceeds limit of %d", e.Resource, e.Current, e.Delta, e.Limit)
+	}
+}
+
+func (e *QuotaExceededError) Unwrap() error {
+	return ErrQuotaExceeded
+}
 
 // RateLimitError is returned when an authenticated user exceeds the configured
 // per-user write rate limit. It matches errors.Is(err, ErrRateLimited) and

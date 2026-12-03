@@ -230,6 +230,18 @@ registry:
     # (env PROTOBAY_REGISTRY_WRITE_RATE_LIMIT_WINDOW)
     window: 1m
 
+  # Per-account quotas for user-owned resources (organization-owned resources
+  # are not subject to user quotas). Set a limit to 0 for unlimited.
+  quotas:
+    # Maximum number of modules a single user account may own; 0 is unlimited.
+    # (env PROTOBAY_REGISTRY_QUOTAS_MAX_MODULES_PER_USER)
+    max_modules_per_user: 0
+
+    # Maximum total bytes of distinct commit file blobs stored across a user's
+    # modules; 0 is unlimited.
+    # (env PROTOBAY_REGISTRY_QUOTAS_MAX_STORED_BYTES_PER_USER)
+    max_stored_bytes_per_user: 0
+
 webui:
   # Serve the read-only Web UI and API doc browser at "/". Anonymous visitors
   # see public modules; users who sign in at /login (password or API token)

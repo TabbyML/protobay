@@ -294,6 +294,10 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 		ValidateOnUpload:   cfg.Registry.ValidateOnUpload,
 		Compiler:           compiler.New(),
 		WriteThrottle:      writeThrottle,
+		Quotas: registry.Quotas{
+			MaxModulesPerUser:     cfg.Registry.Quotas.MaxModulesPerUser,
+			MaxStoredBytesPerUser: cfg.Registry.Quotas.MaxStoredBytesPerUser,
+		},
 	})
 	connectapi.Register(
 		srv,

@@ -108,8 +108,8 @@ type uploadPlanner struct {
 	depByModule map[string]*uploadCommit
 	// commits caches loaded dep commits by commit ID.
 	commits map[string]*uploadCommit
-	// ownerNames caches owner names by owner ID.
-	ownerNames map[string]string
+	// owners caches owners by owner ID.
+	owners map[string]storage.Owner
 }
 
 func (s *Service) upload(ctx context.Context, in UploadInput) ([]storage.Commit, error) {
@@ -126,7 +126,7 @@ func (s *Service) upload(ctx context.Context, in UploadInput) ([]storage.Commit,
 		contentByModule: make(map[string]*uploadContentNode),
 		depByModule:     make(map[string]*uploadCommit),
 		commits:         make(map[string]*uploadCommit),
-		ownerNames:      make(map[string]string),
+		owners:          make(map[string]storage.Owner),
 	}
 	if err := pl.loadContents(ctx, in.Contents); err != nil {
 		return nil, err
@@ -289,15 +289,23 @@ func (pl *uploadPlanner) loadCommit(ctx context.Context, id string) (*uploadComm
 	return uc, nil
 }
 
-func (pl *uploadPlanner) ownerName(ctx context.Context, ownerID string) (string, error) {
-	if name, ok := pl.ownerNames[ownerID]; ok {
-		return name, nil
+func (pl *uploadPlanner) owner(ctx context.Context, meta storage.MetadataStore, ownerID string) (storage.Owner, error) {
+	if o, ok := pl.owners[ownerID]; ok {
+		return o, nil
 	}
-	o, err := pl.s.meta.GetOwnerByID(ctx, ownerID)
+	o, err := meta.GetOwnerByID(ctx, ownerID)
 	if err != nil {
-		return "", fmt.Errorf("owner %s: %w", ownerID, err)
+		return storage.Owner{}, fmt.Errorf("owner %s: %w", ownerID, err)
 	}
-	pl.ownerNames[ownerID] = o.Name
+	pl.owners[ownerID] = o
+	return o, nil
+}
+
+func (pl *uploadPlanner) ownerName(ctx context.Context, ownerID string) (string, error) {
+	o, err := pl.owner(ctx, pl.s.meta, ownerID)
+	if err != nil {
+		return "", err
+	}
 	return o.Name, nil
 }
 
@@ -471,7 +479,12 @@ func (pl *uploadPlanner) planCommit(ctx context.Context, n *uploadContentNode) e
 	files := make([]storage.CommitFile, len(n.files))
 	for i, f := range n.files {
 		fileType, _ := digest.FileTypeForPath(f.Path)
-		files[i] = storage.CommitFile{Path: f.Path, Type: storage.FileType(fileType), Digest: digest.Shake256(f.Content)}
+		files[i] = storage.CommitFile{
+			Path:      f.Path,
+			Type:      storage.FileType(fileType),
+			Digest:    digest.Shake256(f.Content),
+			SizeBytes: int64(len(f.Content)),
+		}
 	}
 	n.isNew = true
 	n.commit = storage.Commit{
@@ -578,7 +591,37 @@ func (pl *uploadPlanner) putBlobs(ctx context.Context, order []*uploadContentNod
 // write creates new commits and moves labels in one transaction (§7.2 steps 8–10).
 func (pl *uploadPlanner) write(ctx context.Context, order []*uploadContentNode) error {
 	now := pl.s.timestamp()
+	maxBytes := pl.s.opts.Quotas.MaxStoredBytesPerUser
 	return pl.s.meta.WithTx(ctx, func(tx storage.MetadataStore) error {
+		var (
+			userOwners  []string
+			beforeBytes map[string]int64
+		)
+		if maxBytes > 0 {
+			beforeBytes = make(map[string]int64)
+			for _, n := range order {
+				if !n.isNew {
+					continue
+				}
+				owner, err := pl.owner(ctx, tx, n.module.OwnerID)
+				if err != nil {
+					return err
+				}
+				if owner.Kind != storage.OwnerKindUser {
+					continue
+				}
+				if _, seen := beforeBytes[owner.ID]; seen {
+					continue
+				}
+				used, err := tx.SumStoredBytesByOwner(ctx, owner.ID)
+				if err != nil {
+					return fmt.Errorf("sum stored bytes for owner %s: %w", owner.ID, err)
+				}
+				beforeBytes[owner.ID] = used
+				userOwners = append(userOwners, owner.ID)
+			}
+		}
+
 		for _, n := range order {
 			if n.isNew {
 				if err := tx.CreateCommit(ctx, n.commit); err != nil {
@@ -595,6 +638,26 @@ func (pl *uploadPlanner) write(ctx context.Context, order []*uploadContentNode) 
 			for _, name := range labelNames {
 				if _, err := tx.UpsertLabel(ctx, n.module.ID, name, n.commit.ID, pl.principal.UserID, now); err != nil {
 					return fmt.Errorf("label %q of %s: %w", name, n.input.Module, err)
+				}
+			}
+		}
+
+		// T026: enforce per-user stored-bytes quota atomically inside the write
+		// transaction before committing. Returning an error rolls back all commit
+		// and label writes from this upload.
+		for _, ownerID := range userOwners {
+			after, err := tx.SumStoredBytesByOwner(ctx, ownerID)
+			if err != nil {
+				return fmt.Errorf("sum stored bytes for owner %s: %w", ownerID, err)
+			}
+			if after > maxBytes {
+				before := beforeBytes[ownerID]
+				delta := max(after-before, 0)
+				return &QuotaExceededError{
+					Resource: "stored_bytes",
+					Current:  before,
+					Delta:    delta,
+					Limit:    maxBytes,
 				}
 			}
 		}

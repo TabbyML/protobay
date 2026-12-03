@@ -195,6 +195,8 @@ type Registry struct {
 	ValidateOnUpload bool `yaml:"validate_on_upload"`
 	// T025: per-user write/upload rate limit.
 	WriteRateLimit WriteRateLimit `yaml:"write_rate_limit"`
+	// T026: per-account resource quotas for user-owned modules and stored bytes.
+	Quotas Quotas `yaml:"quotas"`
 }
 
 // T025: WriteRateLimit configures the per-user fixed-window rate limit for
@@ -202,6 +204,13 @@ type Registry struct {
 type WriteRateLimit struct {
 	Requests int      `yaml:"requests"`
 	Window   Duration `yaml:"window"`
+}
+
+// T026: Quotas configures per-account resource quotas for user-owned resources.
+// Zero disables a limit (unlimited). Organization-owned resources are unaffected.
+type Quotas struct {
+	MaxModulesPerUser     int   `yaml:"max_modules_per_user"`
+	MaxStoredBytesPerUser int64 `yaml:"max_stored_bytes_per_user"`
 }
 
 // T014: WebUI configures the embedded read-only Web UI mounted at "/".
@@ -271,6 +280,11 @@ func Default() Config {
 			WriteRateLimit: WriteRateLimit{
 				Requests: 0,
 				Window:   Duration(time.Minute),
+			},
+			// T026:
+			Quotas: Quotas{
+				MaxModulesPerUser:     0,
+				MaxStoredBytesPerUser: 0,
 			},
 		},
 		Log: Log{
@@ -415,6 +429,13 @@ func (c Config) Validate() error {
 	if c.Registry.WriteRateLimit.Requests > 0 && c.Registry.WriteRateLimit.Window <= 0 {
 		return errors.New("config: registry.write_rate_limit.window must be positive when registry.write_rate_limit.requests > 0")
 	}
+	// T026: per-account quotas.
+	if c.Registry.Quotas.MaxModulesPerUser < 0 {
+		return fmt.Errorf("config: registry.quotas.max_modules_per_user must not be negative, got %d", c.Registry.Quotas.MaxModulesPerUser)
+	}
+	if c.Registry.Quotas.MaxStoredBytesPerUser < 0 {
+		return fmt.Errorf("config: registry.quotas.max_stored_bytes_per_user must not be negative, got %d", c.Registry.Quotas.MaxStoredBytesPerUser)
+	}
 	// T016:
 	if c.WebUI.SessionTTL <= 0 {
 		return errors.New("config: webui.session_ttl must be positive")
@@ -494,6 +515,9 @@ func applyEnv(cfg *Config) error {
 		// T025:
 		envInt(&cfg.Registry.WriteRateLimit.Requests, "PROTOBAY_REGISTRY_WRITE_RATE_LIMIT_REQUESTS"),
 		envDuration(&cfg.Registry.WriteRateLimit.Window, "PROTOBAY_REGISTRY_WRITE_RATE_LIMIT_WINDOW"),
+		// T026:
+		envInt(&cfg.Registry.Quotas.MaxModulesPerUser, "PROTOBAY_REGISTRY_QUOTAS_MAX_MODULES_PER_USER"),
+		envInt64(&cfg.Registry.Quotas.MaxStoredBytesPerUser, "PROTOBAY_REGISTRY_QUOTAS_MAX_STORED_BYTES_PER_USER"),
 	} {
 		if override != nil {
 			return override

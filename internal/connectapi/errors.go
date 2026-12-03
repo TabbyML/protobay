@@ -32,12 +32,18 @@ func toConnectError(ctx context.Context, logger *slog.Logger, err error) error {
 		ce.Meta().Set("Retry-After", strconv.Itoa(writethrottle.RetryAfterSeconds(rateErr.RetryAfter)))
 		return ce
 	}
+	var quotaErr *registry.QuotaExceededError
+	if errors.As(err, &quotaErr) {
+		return connect.NewError(connect.CodeResourceExhausted, quotaErr)
+	}
 
 	switch {
 	case errors.Is(err, registry.ErrRateLimited):
 		ce := connect.NewError(connect.CodeResourceExhausted, err)
 		ce.Meta().Set("Retry-After", "1")
 		return ce
+	case errors.Is(err, registry.ErrQuotaExceeded):
+		return connect.NewError(connect.CodeResourceExhausted, err)
 	case errors.Is(err, storage.ErrNotFound):
 		return connect.NewError(connect.CodeNotFound, err)
 	case errors.Is(err, storage.ErrAlreadyExists):

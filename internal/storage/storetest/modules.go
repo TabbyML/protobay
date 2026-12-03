@@ -209,3 +209,99 @@ func testDeleteModuleWithInternalDeps(t *testing.T, s storage.MetadataStore) {
 		}
 	}
 }
+
+// testOwnerQuotas covers CountModulesByOwner and SumStoredBytesByOwner (T026):
+// zero when empty, accurate increments as modules/commits are added, digest
+// deduplication across files/commits/modules, isolation between owners, and
+// decrements after module deletion.
+func testOwnerQuotas(t *testing.T, s storage.MetadataStore) {
+	ctx := context.Background()
+	alice := mustCreateUser(t, s, "alice")
+	bob := mustCreateUser(t, s, "bob")
+
+	// Unknown or empty owners report 0 modules and 0 stored bytes.
+	for _, ownerID := range []string{"nonexistent", alice.ID, bob.ID} {
+		if n, err := s.CountModulesByOwner(ctx, ownerID); err != nil || n != 0 {
+			t.Fatalf("CountModulesByOwner(%s) = %d, %v; want 0", ownerID, n, err)
+		}
+		if b, err := s.SumStoredBytesByOwner(ctx, ownerID); err != nil || b != 0 {
+			t.Fatalf("SumStoredBytesByOwner(%s) = %d, %v; want 0", ownerID, b, err)
+		}
+	}
+
+	// Creating modules increments only that owner's count; stored bytes stay 0 without commits.
+	m1 := mustCreateModule(t, s, alice.ID, "mod1")
+	m2 := mustCreateModule(t, s, alice.ID, "mod2")
+	bobMod := mustCreateModule(t, s, bob.ID, "bobmod")
+
+	if n, err := s.CountModulesByOwner(ctx, alice.ID); err != nil || n != 2 {
+		t.Fatalf("alice CountModulesByOwner = %d, %v; want 2", n, err)
+	}
+	if n, err := s.CountModulesByOwner(ctx, bob.ID); err != nil || n != 1 {
+		t.Fatalf("bob CountModulesByOwner = %d, %v; want 1", n, err)
+	}
+	if b, err := s.SumStoredBytesByOwner(ctx, alice.ID); err != nil || b != 0 {
+		t.Fatalf("alice SumStoredBytesByOwner without commits = %d, %v; want 0", b, err)
+	}
+
+	// First commit for alice/mod1: 100 + 250 = 350 bytes.
+	c1 := newCommit(m1, alice.ID, "c1", baseTime)
+	c1.Files = []storage.CommitFile{
+		{Path: "a.proto", Type: storage.FileTypeProto, Digest: digest("content-a"), SizeBytes: 100},
+		{Path: "b.proto", Type: storage.FileTypeProto, Digest: digest("content-b"), SizeBytes: 250},
+	}
+	mustCreateCommit(t, s, c1)
+	if b, err := s.SumStoredBytesByOwner(ctx, alice.ID); err != nil || b != 350 {
+		t.Fatalf("alice SumStoredBytesByOwner after c1 = %d, %v; want 350", b, err)
+	}
+
+	// Second commit for alice/mod1 reuses content-a (100 bytes) and adds content-c (50 bytes).
+	// Deduplicated by digest, total becomes 100 + 250 + 50 = 400 bytes.
+	c2 := newCommit(m1, alice.ID, "c2", baseTime.Add(time.Second))
+	c2.Files = []storage.CommitFile{
+		{Path: "a.proto", Type: storage.FileTypeProto, Digest: digest("content-a"), SizeBytes: 100},
+		{Path: "c.proto", Type: storage.FileTypeProto, Digest: digest("content-c"), SizeBytes: 50},
+	}
+	mustCreateCommit(t, s, c2)
+	if b, err := s.SumStoredBytesByOwner(ctx, alice.ID); err != nil || b != 400 {
+		t.Fatalf("alice SumStoredBytesByOwner after c2 = %d, %v; want 400", b, err)
+	}
+
+	// Commit in alice/mod2 reuses content-b (250 bytes) and adds content-d (200 bytes).
+	// Deduplicated across owner's modules, total becomes 400 + 200 = 600 bytes.
+	c3 := newCommit(m2, alice.ID, "c3", baseTime.Add(2*time.Second))
+	c3.Files = []storage.CommitFile{
+		{Path: "b_copy.proto", Type: storage.FileTypeProto, Digest: digest("content-b"), SizeBytes: 250},
+		{Path: "d.proto", Type: storage.FileTypeProto, Digest: digest("content-d"), SizeBytes: 200},
+	}
+	mustCreateCommit(t, s, c3)
+	if b, err := s.SumStoredBytesByOwner(ctx, alice.ID); err != nil || b != 600 {
+		t.Fatalf("alice SumStoredBytesByOwner after c3 = %d, %v; want 600", b, err)
+	}
+
+	// Bob's commit with same digest (content-a) and unique file (900 bytes) is counted only for Bob.
+	bobCommit := newCommit(bobMod, bob.ID, "bob1", baseTime)
+	bobCommit.Files = []storage.CommitFile{
+		{Path: "a.proto", Type: storage.FileTypeProto, Digest: digest("content-a"), SizeBytes: 100},
+		{Path: "big.proto", Type: storage.FileTypeProto, Digest: digest("bob-big"), SizeBytes: 900},
+	}
+	mustCreateCommit(t, s, bobCommit)
+	if b, err := s.SumStoredBytesByOwner(ctx, bob.ID); err != nil || b != 1000 {
+		t.Fatalf("bob SumStoredBytesByOwner = %d, %v; want 1000", b, err)
+	}
+	if b, err := s.SumStoredBytesByOwner(ctx, alice.ID); err != nil || b != 600 {
+		t.Fatalf("alice SumStoredBytesByOwner after bob commit = %d, %v; want 600", b, err)
+	}
+
+	// Deleting alice/mod2 decrements alice's module count to 1 and drops content-d (200 bytes)
+	// while keeping content-b (still referenced by alice/mod1).
+	if err := s.DeleteModule(ctx, m2.ID); err != nil {
+		t.Fatalf("DeleteModule(m2): %v", err)
+	}
+	if n, err := s.CountModulesByOwner(ctx, alice.ID); err != nil || n != 1 {
+		t.Fatalf("alice CountModulesByOwner after delete = %d, %v; want 1", n, err)
+	}
+	if b, err := s.SumStoredBytesByOwner(ctx, alice.ID); err != nil || b != 400 {
+		t.Fatalf("alice SumStoredBytesByOwner after delete = %d, %v; want 400", b, err)
+	}
+}
