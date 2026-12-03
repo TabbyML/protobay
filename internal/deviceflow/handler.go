@@ -5,6 +5,8 @@
 package deviceflow
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -47,17 +49,38 @@ type Mux interface {
 	Handle(pattern string, handler http.Handler)
 }
 
+// OAuth2Link describes a Web UI OAuth2 sign-in provider offered on the device
+// verification page so users can sign in through the single Web UI callback
+// and return to /oauth2/device/verify with the user code preserved.
+type OAuth2Link struct {
+	ID        string
+	Name      string
+	StartPath string
+}
+
+// Options configures optional Web UI integrations on the device-flow Handler.
+type Options struct {
+	// SessionAuth verifies an existing Web UI browser session cookie on r.
+	SessionAuth func(*http.Request) (storage.User, bool)
+	// OAuth2Providers lists Web UI OAuth2 sign-in providers rendered when the
+	// visitor is not signed in.
+	OAuth2Providers []OAuth2Link
+}
+
 // Handler serves the /oauth2/device/* HTTP endpoints.
 type Handler struct {
-	meta         storage.MetadataStore
-	cfg          config.Config
-	logger       *slog.Logger
-	now          func() time.Time
-	failDelay    time.Duration
-	passwordAuth *passwordAuthenticator
-	oidcAuth     *oidcAuthenticator
-	verifyTmpl   *template.Template
-	throttle     *loginthrottle.Throttle
+	meta            storage.MetadataStore
+	cfg             config.Config
+	logger          *slog.Logger
+	now             func() time.Time
+	failDelay       time.Duration
+	passwordAuth    *passwordAuthenticator
+	oidcAuth        *oidcAuthenticator
+	sessionAuth     func(*http.Request) (storage.User, bool)
+	oauth2Providers []OAuth2Link
+	csrfKey         [32]byte
+	verifyTmpl      *template.Template
+	throttle        *loginthrottle.Throttle
 
 	clientNamesMu sync.Mutex
 	clientNames   map[string]string
@@ -66,8 +89,8 @@ type Handler struct {
 
 // New constructs a device-flow Handler backed by meta and cfg. throttle is the
 // failed-login throttle shared with the Web UI sign-in form; nil creates a
-// default one.
-func New(meta storage.MetadataStore, cfg config.Config, logger *slog.Logger, throttle *loginthrottle.Throttle) *Handler {
+// default one. Optional Options wire Web UI session approval and OAuth2 links.
+func New(meta storage.MetadataStore, cfg config.Config, logger *slog.Logger, throttle *loginthrottle.Throttle, opts ...Options) *Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -84,6 +107,19 @@ func New(meta storage.MetadataStore, cfg config.Config, logger *slog.Logger, thr
 		verifyTmpl:  tmpl,
 		throttle:    throttle,
 		clientNames: make(map[string]string),
+	}
+	if cfg.WebUI.SessionSecret != "" {
+		h.csrfKey = sha256.Sum256([]byte("protobay-device-csrf:" + cfg.WebUI.SessionSecret))
+	} else if _, err := rand.Read(h.csrfKey[:]); err != nil {
+		panic(fmt.Sprintf("deviceflow: generate csrf key: %v", err))
+	}
+	for _, opt := range opts {
+		if opt.SessionAuth != nil {
+			h.sessionAuth = opt.SessionAuth
+		}
+		if len(opt.OAuth2Providers) > 0 {
+			h.oauth2Providers = append([]OAuth2Link(nil), opt.OAuth2Providers...)
+		}
 	}
 	h.passwordAuth = &passwordAuthenticator{meta: meta}
 	if cfg.Auth.OIDC.Issuer != "" {

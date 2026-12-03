@@ -30,11 +30,13 @@ while remaining a drop-in target for `buf` clients.
 - Bearer-token authentication with a bootstrap admin token; `protobay token list|revoke` for
   token lifecycle; optional anonymous read access to public modules.
 - Browser-based `buf registry login <host>` via the OAuth2 device flow, approved on a
-  built-in verify page with a local password or an optional OpenID Connect provider.
-- Embedded read-only web UI: owners, modules, commits, labels, a source browser, a
-  dependency graph, and API docs generated from your `.proto` files, with browser sign-in
-  (local password or API token) for private modules. No JavaScript framework or external
-  assets.
+  built-in verify page with a local password, an active Web UI browser session (reusing
+  configured OAuth2 providers like GitHub via a single callback URL), or an optional
+  OpenID Connect provider.
+- Embedded web UI: owners, modules, commits, labels, a source browser, a dependency graph,
+  API docs generated from your `.proto` files, browser sign-in (local password, API token,
+  OIDC, or OAuth2) for private modules, and self-service API token management at
+  `/settings/tokens`. No JavaScript framework or external assets.
 - TLS, or plaintext h2c (HTTP/1.1 + unencrypted HTTP/2) for TLS-terminating reverse proxies.
 - `/healthz` and `/readyz` endpoints and graceful shutdown.
 
@@ -338,7 +340,18 @@ the URL), the user signs in and approves, and `buf` stores the issued token in `
 Tokens issued this way are listed by `protobay token list` with the note
 `device login: <client>` and expire after `auth.device_flow.token_ttl` (default 90 days).
 
-The verify page accepts a local password. Set one per user:
+The verify page accepts a local password, an active Web UI session, or SSO. When the Web UI
+is enabled and you are already signed in, `/oauth2/device/verify` recognizes your browser
+session cookie and displays a CSRF-protected **Approve device login** confirmation without
+re-entering credentials. When you are not signed in and `auth.oauth2` providers are
+configured, `/oauth2/device/verify` renders **Sign in with \<Name\>** links that route
+through `/login/oauth2/<id>/start?next=/oauth2/device/verify?user_code=...` and return
+directly to the verification page after establishing the Web UI session. Because this reuses
+the Web UI OAuth2 flow, providers that allow only a single callback URL (such as GitHub OAuth
+Apps) need only `https://<public_host>/login/oauth2/<id>/callback` registered — no separate
+device-flow callback is required.
+
+To use a local password on the verify page, set one per user:
 
 ```sh
 echo 'a long passphrase' | ./bin/protobay user set-password alice --password-stdin --config protobay.yaml
@@ -432,6 +445,7 @@ When `webui.enabled` is `true` (the default), the server serves a read-only web 
 | `/<owner>/<module>/files/<ref>/<path>` | source browser; append `?raw=1` for the raw file |
 | `/<owner>/<module>/docs/<ref>` | API docs: services, RPCs, messages, enums, and comments |
 | `/<owner>/<module>/deps/<ref>` | dependency graph (SVG) and dependency tree |
+| `/settings/tokens` | self-service API token creation and revocation (signed-in users) |
 
 `<ref>` is a label name or commit ID. Set `webui.title` to rename the site.
 
@@ -458,6 +472,22 @@ CSRF tokens and `Sec-Fetch-Site` checks, and pages served to signed-in users are
 `Cache-Control: no-store`. Sessions last `webui.session_ttl`. Set `webui.session_secret`
 (at least 32 bytes, for example `openssl rand -hex 32`) so sessions survive restarts and are
 accepted by every replica; when empty, a random key is generated at startup.
+
+### API tokens (`/settings/tokens`)
+
+Signed-in users can manage their own personal access tokens from the **Tokens** link in the
+header (`/settings/tokens`). Unauthenticated visitors are redirected (303) to `/login`.
+
+- **Create token:** enter an optional note and choose an expiration (24 hours, 7 days,
+  30 days, 90 days, 1 year, or never). The raw `protobay_…` token is displayed **once**
+  alongside a ready-to-copy `echo '<token>' | buf registry login <public_host> --token-stdin`
+  command.
+- **List & revoke:** the page lists only the signed-in user's own tokens (ID, note, created,
+  expiration, last used; token hashes are never exposed) with a CSRF-protected **Revoke**
+  button per token. Ownership is verified on revoke so a user cannot revoke another user's
+  token.
+- All `/settings/tokens` responses carry `Cache-Control: no-store`, and form submissions
+  validate both the session-bound CSRF token and `Sec-Fetch-Site`.
 
 ## Storage backends
 

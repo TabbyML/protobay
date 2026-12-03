@@ -1,0 +1,77 @@
+{{define "content"}}
+<section class="tokens">
+  <h1>API tokens</h1>
+  <p class="muted">Create personal access tokens for the <code>buf</code> CLI. Each token is shown only once when created.</p>
+
+  {{if .Error}}<p class="alert" role="alert">{{.Error}}</p>{{end}}
+
+  {{if .Created}}
+  <section class="card token-created" role="status">
+    <h2>Token created{{if .Created.Note}} — {{.Created.Note}}{{end}}</h2>
+    <p>Copy this token now — it will not be shown again.</p>
+    {{template "copyblock" .Created.Token}}
+    <p>Sign in with the <code>buf</code> CLI:</p>
+    {{template "copyblock" .Created.Command}}
+  </section>
+  {{end}}
+
+  <section class="token-create">
+    <h2>Create token</h2>
+    <form method="post" action="/settings/tokens" class="auth-form token-form">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <label for="token-note">Note <span class="muted">(optional)</span></label>
+      <input id="token-note" name="note" type="text" maxlength="200" placeholder="e.g. laptop, ci" value="{{.Note}}">
+      <label for="token-expires">Expiration</label>
+      <select id="token-expires" name="expires">
+        <option value="720h"{{if eq .Expires "720h"}} selected{{end}}>30 days</option>
+        <option value="2160h"{{if or (eq .Expires "") (eq .Expires "2160h")}} selected{{end}}>90 days</option>
+        <option value="8760h"{{if eq .Expires "8760h"}} selected{{end}}>1 year</option>
+        <option value="168h"{{if eq .Expires "168h"}} selected{{end}}>7 days</option>
+        <option value="24h"{{if eq .Expires "24h"}} selected{{end}}>24 hours</option>
+        <option value="never"{{if eq .Expires "never"}} selected{{end}}>Never</option>
+      </select>
+      <button type="submit" class="button primary">Create token</button>
+    </form>
+  </section>
+
+  <section class="token-list">
+    <h2>Your tokens</h2>
+    {{if .Tokens}}
+    <div class="scroll">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Note</th>
+            <th>Created</th>
+            <th>Expires</th>
+            <th>Last used</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Tokens}}
+          <tr>
+            <td><code>{{.ID}}</code></td>
+            <td>{{if .Note}}{{.Note}}{{else}}<span class="muted">—</span>{{end}}</td>
+            <td>{{.Created}}</td>
+            <td>{{.Expires}}{{if .Expired}} <span class="badge warn">expired</span>{{end}}</td>
+            <td>{{.LastUsed}}</td>
+            <td>
+              <form method="post" action="/settings/tokens/revoke" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <input type="hidden" name="token_id" value="{{.ID}}">
+                <button type="submit" class="button danger">Revoke</button>
+              </form>
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="empty">You have no API tokens yet.</p>
+    {{end}}
+  </section>
+</section>
+{{end}}

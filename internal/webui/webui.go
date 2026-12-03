@@ -200,9 +200,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hdr.Set("X-Frame-Options", "DENY")
 	hdr.Set("Referrer-Policy", "same-origin")
 	loginPath := r.URL.Path == "/login" || r.URL.Path == "/logout"
+	tokenPath := r.URL.Path == "/settings/tokens" || r.URL.Path == "/settings/tokens/revoke"
+	postAllowed := loginPath || tokenPath
 	oidcPath := strings.HasPrefix(r.URL.Path, "/login/oidc/")
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && (r.Method != http.MethodPost || !loginPath) {
-		if loginPath {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && (r.Method != http.MethodPost || !postAllowed) {
+		if postAllowed {
 			hdr.Set("Allow", "GET, HEAD, POST")
 		} else {
 			hdr.Set("Allow", "GET, HEAD")
@@ -235,7 +237,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		hdr.Set("Cache-Control", "no-store")
 	}
 	r = r.WithContext(withViewer(auth.WithPrincipal(r.Context(), p), v))
-	if !loginPath && !oidcPath {
+	if !loginPath && !oidcPath && !tokenPath {
 		if err := h.checkBrowsable(r); err != nil {
 			if errors.Is(err, registry.ErrUnauthenticated) {
 				h.redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()))
@@ -334,7 +336,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, pag
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if page == "login" {
+	if page == "login" || page == "tokens" {
 		w.Header().Set("Cache-Control", "no-store")
 	} else if w.Header().Get("Cache-Control") == "" {
 		w.Header().Set("Cache-Control", "no-cache")

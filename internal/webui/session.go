@@ -46,6 +46,7 @@ const (
 	purposeSession     = "session"
 	purposeLoginCSRF   = "login-csrf"
 	purposeLogoutCSRF  = "logout-csrf"
+	purposeTokensCSRF  = "tokens-csrf"
 	purposeOIDCState   = "oidc-state"
 	purposeOAuth2State = "oauth2-state"
 )
@@ -169,6 +170,11 @@ func (m *sessionManager) logoutCSRFToken(s session) string {
 	return m.mac(purposeLogoutCSRF, s.Nonce)
 }
 
+// tokensCSRFToken is the /settings/tokens form token bound to session s.
+func (m *sessionManager) tokensCSRFToken(s session) string {
+	return m.mac(purposeTokensCSRF, s.Nonce)
+}
+
 // loginCSRFToken is the sign-in form token bound to the login CSRF cookie value.
 func (m *sessionManager) loginCSRFToken(cookieValue string) string {
 	return m.mac(purposeLoginCSRF, cookieValue)
@@ -229,6 +235,33 @@ func (h *Handler) sessionPrincipal(r *http.Request) (p auth.Principal, v viewer,
 	}
 	p = auth.Principal{UserID: user.ID, Username: user.Username, Admin: user.Admin}
 	return p, viewer{Username: user.Username, CSRFToken: h.sessions.logoutCSRFToken(s), session: s}, false, nil
+}
+
+// AuthenticateSession verifies the Web UI session cookie on r and returns the
+// active (non-deactivated) user. Authorization headers are ignored.
+func (h *Handler) AuthenticateSession(r *http.Request) (storage.User, bool) {
+	if h == nil {
+		return storage.User{}, false
+	}
+	c, err := r.Cookie(sessionCookieName)
+	if err != nil || c.Value == "" {
+		return storage.User{}, false
+	}
+	s, ok := h.sessions.parse(c.Value)
+	if !ok {
+		return storage.User{}, false
+	}
+	user, err := h.meta.GetUserByID(r.Context(), s.UserID)
+	if err != nil {
+		if !errors.Is(err, storage.ErrNotFound) {
+			h.logger.ErrorContext(r.Context(), "webui authenticate session lookup failed", "error", err)
+		}
+		return storage.User{}, false
+	}
+	if user.Deactivated {
+		return storage.User{}, false
+	}
+	return user, true
 }
 
 // secureCookies reports whether cookies on r get the Secure attribute: when

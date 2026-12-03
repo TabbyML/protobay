@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -310,20 +311,17 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 	// T020: one in-process failed-login throttle shared by the Web UI sign-in
 	// form and the device-flow verify page, so a lockout spans both surfaces.
 	throttle := loginthrottle.New(loginthrottle.Config{})
-	// T013:
-	if cfg.Auth.DeviceFlow.Enabled {
-		deviceflow.New(meta, cfg, logger, throttle).Register(srv)
-	} else {
-		// Reserve /oauth2/ so catch-all Web UI does not intercept disabled device-flow requests with 405.
-		srv.Handle(deviceflow.Prefix, http.NotFoundHandler())
-	}
 	// T018: warn once at startup when the Web UI runs without a stable session key.
 	if warn := sessionSecretWarning(cfg.WebUI); warn != "" {
 		logger.Warn(warn)
 	}
 	// T014: embedded Web UI (catch-all "/"; least specific pattern on the mux).
+	var (
+		ui        *webui.Handler
+		dfOptions deviceflow.Options
+	)
 	if cfg.WebUI.Enabled {
-		srv.Handle("/", webui.New(reg, meta, webui.Options{
+		ui = webui.New(reg, meta, webui.Options{
 			Title:      cfg.WebUI.Title,
 			PublicHost: cfg.Server.PublicHost,
 			Logger:     logger,
@@ -337,7 +335,30 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 			OIDC: cfg.Auth.OIDC,
 			// T030: "Sign in with <name>" on /login when auth.oauth2 is configured.
 			OAuth2: cfg.Auth.OAuth2,
-		}))
+		})
+		// T033: reuse the Web UI session and single OAuth2 callback on /oauth2/device/verify.
+		dfOptions.SessionAuth = ui.AuthenticateSession
+		for _, p := range cfg.Auth.OAuth2 {
+			name := p.Name
+			if name == "" {
+				name = p.ID
+			}
+			dfOptions.OAuth2Providers = append(dfOptions.OAuth2Providers, deviceflow.OAuth2Link{
+				ID:        p.ID,
+				Name:      name,
+				StartPath: "/login/oauth2/" + url.PathEscape(p.ID) + "/start",
+			})
+		}
+	}
+	// T013:
+	if cfg.Auth.DeviceFlow.Enabled {
+		deviceflow.New(meta, cfg, logger, throttle, dfOptions).Register(srv)
+	} else {
+		// Reserve /oauth2/ so catch-all Web UI does not intercept disabled device-flow requests with 405.
+		srv.Handle(deviceflow.Prefix, http.NotFoundHandler())
+	}
+	if ui != nil {
+		srv.Handle("/", ui)
 	}
 	return nil
 }

@@ -208,6 +208,12 @@ body {
   border-color: var(--primary);
 }
 
+.sso-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
 .divider {
   display: flex;
   align-items: center;

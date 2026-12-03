@@ -3,8 +3,14 @@ package deviceflow
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +18,15 @@ import (
 	"github.com/icycodes/protobay/internal/loginthrottle"
 	"github.com/icycodes/protobay/internal/storage"
 )
+
+const (
+	deviceCSRFCookieName = "protobay_device_csrf"
+	deviceCSRFTTL        = time.Hour
+	deviceCSRFNonceBytes = 32
+	maxVerifyFormBytes   = 64 << 10
+)
+
+var deviceCSRFValueLen = base64.RawURLEncoding.EncodedLen(deviceCSRFNonceBytes)
 
 var (
 	errInvalidCredentials = errors.New("deviceflow: invalid credentials")
@@ -62,15 +77,24 @@ func (p *passwordAuthenticator) Authenticate(ctx context.Context, r *http.Reques
 	return user, nil
 }
 
+type verifyOAuth2Link struct {
+	Name     string
+	StartURL string
+}
+
 type verifyPageData struct {
-	UserCode       string
-	ClientName     string
-	Username       string
-	Error          string
-	OIDCEnabled    bool
-	ApprovalTicket string
-	Done           bool
-	Approved       bool
+	UserCode         string
+	ClientName       string
+	Username         string
+	Error            string
+	OIDCEnabled      bool
+	OAuth2Links      []verifyOAuth2Link
+	ApprovalTicket   string
+	SessionSignedIn  bool
+	SessionCSRFToken string
+	CodeEditable     bool
+	Done             bool
+	Approved         bool
 }
 
 func setVerifySecurityHeaders(w http.ResponseWriter) {
@@ -79,11 +103,108 @@ func setVerifySecurityHeaders(w http.ResponseWriter) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Add("Vary", "Cookie")
+}
+
+func (h *Handler) signVerifyCSRF(cookieValue, userID string) string {
+	mac := hmac.New(sha256.New, h.csrfKey[:])
+	_, _ = mac.Write([]byte("device-verify-csrf\x00"))
+	_, _ = mac.Write([]byte(userID))
+	_, _ = mac.Write([]byte{0})
+	_, _ = mac.Write([]byte(cookieValue))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func (h *Handler) verifyVerifyCSRF(cookieValue, userID, got string) bool {
+	if cookieValue == "" || userID == "" || got == "" {
+		return false
+	}
+	want := h.signVerifyCSRF(cookieValue, userID)
+	return hmac.Equal([]byte(want), []byte(got))
+}
+
+func (h *Handler) secureCookies(r *http.Request) bool {
+	return h.cfg.Server.TLS.CertFile != "" || r.TLS != nil
+}
+
+func (h *Handler) ensureVerifyCSRF(w http.ResponseWriter, r *http.Request, userID string) (string, error) {
+	val := ""
+	if c, err := r.Cookie(deviceCSRFCookieName); err == nil && len(c.Value) == deviceCSRFValueLen {
+		val = c.Value
+	} else {
+		raw := make([]byte, deviceCSRFNonceBytes)
+		if _, err := rand.Read(raw); err != nil {
+			return "", fmt.Errorf("deviceflow: generate csrf nonce: %w", err)
+		}
+		val = base64.RawURLEncoding.EncodeToString(raw)
+		http.SetCookie(w, &http.Cookie{
+			Name:     deviceCSRFCookieName,
+			Value:    val,
+			Path:     "/oauth2/device/verify",
+			HttpOnly: true,
+			Secure:   h.secureCookies(r),
+			SameSite: http.SameSiteLaxMode,
+			MaxAge:   int(deviceCSRFTTL / time.Second),
+			Expires:  h.now().UTC().Add(deviceCSRFTTL),
+		})
+	}
+	return h.signVerifyCSRF(val, userID), nil
+}
+
+func (h *Handler) clearVerifyCSRFCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     deviceCSRFCookieName,
+		Value:    "",
+		Path:     "/oauth2/device/verify",
+		HttpOnly: true,
+		Secure:   h.secureCookies(r),
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+		Expires:  time.Unix(0, 0),
+	})
+}
+
+func (h *Handler) prepareSessionVerify(w http.ResponseWriter, r *http.Request, data *verifyPageData, user storage.User, codeEditable bool) bool {
+	tok, err := h.ensureVerifyCSRF(w, r, user.ID)
+	if err != nil {
+		h.logger.ErrorContext(r.Context(), "device verify csrf", "error", err)
+		h.renderVerify(w, http.StatusInternalServerError, verifyPageData{
+			Error: "Unable to load verification request.",
+		})
+		return false
+	}
+	data.SessionSignedIn = true
+	data.Username = user.Username
+	data.SessionCSRFToken = tok
+	data.CodeEditable = codeEditable
+	return true
 }
 
 func (h *Handler) renderVerify(w http.ResponseWriter, status int, data verifyPageData) {
 	setVerifySecurityHeaders(w)
 	data.OIDCEnabled = h.oidcAuth != nil
+	if !data.Done && data.ApprovalTicket == "" && !data.SessionSignedIn && len(h.oauth2Providers) > 0 {
+		verifyPath := "/oauth2/device/verify"
+		if data.UserCode != "" {
+			verifyPath += "?user_code=" + url.QueryEscape(data.UserCode)
+		}
+		nextParam := "next=" + url.QueryEscape(verifyPath)
+		data.OAuth2Links = make([]verifyOAuth2Link, 0, len(h.oauth2Providers))
+		for _, p := range h.oauth2Providers {
+			name := p.Name
+			if name == "" {
+				name = p.ID
+			}
+			sep := "?"
+			if strings.Contains(p.StartPath, "?") {
+				sep = "&"
+			}
+			data.OAuth2Links = append(data.OAuth2Links, verifyOAuth2Link{
+				Name:     name,
+				StartURL: p.StartPath + sep + nextParam,
+			})
+		}
+	}
 	var buf bytes.Buffer
 	if err := h.verifyTmpl.Execute(&buf, data); err != nil {
 		h.logger.Error("render verify template", "error", err)
@@ -109,9 +230,20 @@ func (h *Handler) handleVerifyCSS(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (h *Handler) handleVerifyGet(w http.ResponseWriter, r *http.Request) {
+	var (
+		sessionUser storage.User
+		signedIn    bool
+	)
+	if h.sessionAuth != nil {
+		sessionUser, signedIn = h.sessionAuth(r)
+	}
+
 	rawCode := strings.TrimSpace(r.URL.Query().Get("user_code"))
 	data := verifyPageData{}
 	if rawCode == "" {
+		if signedIn && !h.prepareSessionVerify(w, r, &data, sessionUser, true) {
+			return
+		}
 		h.renderVerify(w, http.StatusOK, data)
 		return
 	}
@@ -120,6 +252,9 @@ func (h *Handler) handleVerifyGet(w http.ResponseWriter, r *http.Request) {
 	data.UserCode = FormatUserCode(normCode)
 	if !IsValidUserCode(normCode) {
 		data.Error = "Invalid or expired verification code."
+		if signedIn && !h.prepareSessionVerify(w, r, &data, sessionUser, true) {
+			return
+		}
 		h.renderVerify(w, http.StatusOK, data)
 		return
 	}
@@ -128,6 +263,9 @@ func (h *Handler) handleVerifyGet(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			data.Error = "Invalid or expired verification code."
+			if signedIn && !h.prepareSessionVerify(w, r, &data, sessionUser, true) {
+				return
+			}
 			h.renderVerify(w, http.StatusOK, data)
 			return
 		}
@@ -140,10 +278,16 @@ func (h *Handler) handleVerifyGet(w http.ResponseWriter, r *http.Request) {
 	now := h.now().UTC()
 	if d.Status != storage.DeviceAuthorizationPending || !now.Before(d.ExpireTime) {
 		data.Error = "Invalid or expired verification code."
+		if signedIn && !h.prepareSessionVerify(w, r, &data, sessionUser, true) {
+			return
+		}
 		h.renderVerify(w, http.StatusOK, data)
 		return
 	}
 	data.ClientName = d.ClientName
+	if signedIn && !h.prepareSessionVerify(w, r, &data, sessionUser, false) {
+		return
+	}
 	h.renderVerify(w, http.StatusOK, data)
 }
 
@@ -154,6 +298,7 @@ func (h *Handler) handleVerifyPost(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxVerifyFormBytes)
 	if err := r.ParseForm(); err != nil {
 		h.renderVerify(w, http.StatusBadRequest, verifyPageData{
 			Error: "Invalid form submission.",
@@ -166,7 +311,14 @@ func (h *Handler) handleVerifyPost(w http.ResponseWriter, r *http.Request) {
 	formattedCode := FormatUserCode(normCode)
 	action := strings.ToLower(strings.TrimSpace(r.PostForm.Get("action")))
 	ticket := strings.TrimSpace(r.PostForm.Get("approval_ticket"))
+	authMode := strings.ToLower(strings.TrimSpace(r.PostForm.Get("auth_mode")))
+	csrfToken := r.PostForm.Get("csrf_token")
 	usernameInput := strings.TrimSpace(r.PostForm.Get("username"))
+
+	if ticket == "" && (authMode == "session" || csrfToken != "") {
+		h.handleVerifyPostSession(w, r, normCode, formattedCode, action, csrfToken)
+		return
+	}
 
 	if action != "approve" && action != "deny" {
 		h.renderVerify(w, http.StatusBadRequest, verifyPageData{
@@ -340,6 +492,160 @@ func (h *Handler) handleVerifyPost(w http.ResponseWriter, r *http.Request) {
 
 	h.logger.InfoContext(ctx, "device authorization updated",
 		"authenticator", authMethod.Name(),
+		"action", action,
+		"user", user.Username,
+		"client_id", d.ClientID,
+	)
+	h.renderVerify(w, http.StatusOK, verifyPageData{
+		UserCode:   formattedCode,
+		ClientName: d.ClientName,
+		Username:   user.Username,
+		Done:       true,
+		Approved:   action == "approve",
+	})
+}
+
+// handleVerifyPostSession completes a device verification submitted by a user
+// authenticated via an active Web UI browser session. It re-verifies the
+// session cookie and validates the double-submit HMAC CSRF token before
+// updating the device authorization.
+func (h *Handler) handleVerifyPostSession(w http.ResponseWriter, r *http.Request, normCode, formattedCode, action, csrfToken string) {
+	ctx := r.Context()
+	if h.sessionAuth == nil {
+		h.renderVerify(w, http.StatusBadRequest, verifyPageData{
+			UserCode: formattedCode,
+			Error:    "Browser session authentication is not configured.",
+		})
+		return
+	}
+	user, ok := h.sessionAuth(r)
+	if !ok {
+		h.renderVerify(w, http.StatusUnauthorized, verifyPageData{
+			UserCode: formattedCode,
+			Error:    "Your session has expired. Please sign in again.",
+		})
+		return
+	}
+
+	c, err := r.Cookie(deviceCSRFCookieName)
+	if err != nil || !h.verifyVerifyCSRF(c.Value, user.ID, csrfToken) {
+		data := verifyPageData{
+			UserCode: formattedCode,
+			Error:    "Your verification form expired or was not submitted from this site. Please try again.",
+		}
+		if !h.prepareSessionVerify(w, r, &data, user, formattedCode == "") {
+			return
+		}
+		h.renderVerify(w, http.StatusForbidden, data)
+		return
+	}
+
+	if action != "approve" && action != "deny" {
+		data := verifyPageData{
+			UserCode: formattedCode,
+			Error:    "Invalid action.",
+		}
+		if !h.prepareSessionVerify(w, r, &data, user, formattedCode == "") {
+			return
+		}
+		h.renderVerify(w, http.StatusBadRequest, data)
+		return
+	}
+
+	if !IsValidUserCode(normCode) {
+		data := verifyPageData{
+			UserCode: formattedCode,
+			Error:    "Invalid or expired verification code.",
+		}
+		if !h.prepareSessionVerify(w, r, &data, user, true) {
+			return
+		}
+		h.renderVerify(w, http.StatusBadRequest, data)
+		return
+	}
+
+	now := h.now().UTC()
+	d, err := h.meta.GetDeviceAuthorizationByUserCode(ctx, normCode)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			data := verifyPageData{
+				UserCode: formattedCode,
+				Error:    "Invalid or expired verification code.",
+			}
+			if !h.prepareSessionVerify(w, r, &data, user, true) {
+				return
+			}
+			h.renderVerify(w, http.StatusBadRequest, data)
+			return
+		}
+		h.logger.ErrorContext(ctx, "lookup device authorization by user code", "error", err)
+		h.renderVerify(w, http.StatusInternalServerError, verifyPageData{
+			UserCode: formattedCode,
+			Error:    "Unable to process verification request.",
+		})
+		return
+	}
+	if d.Status != storage.DeviceAuthorizationPending || !now.Before(d.ExpireTime) {
+		data := verifyPageData{
+			UserCode:   formattedCode,
+			ClientName: d.ClientName,
+			Error:      "Invalid or expired verification code.",
+		}
+		if !h.prepareSessionVerify(w, r, &data, user, true) {
+			return
+		}
+		h.renderVerify(w, http.StatusBadRequest, data)
+		return
+	}
+
+	newStatus := storage.DeviceAuthorizationApproved
+	if action == "deny" {
+		newStatus = storage.DeviceAuthorizationDenied
+	}
+
+	var stale bool
+	txErr := h.meta.WithTx(ctx, func(tx storage.MetadataStore) error {
+		cur, err := tx.GetDeviceAuthorizationByUserCode(ctx, normCode)
+		if err != nil {
+			if errors.Is(err, storage.ErrNotFound) {
+				stale = true
+				return nil
+			}
+			return err
+		}
+		if cur.Status != storage.DeviceAuthorizationPending || !now.Before(cur.ExpireTime) {
+			stale = true
+			return nil
+		}
+		cur.Status = newStatus
+		cur.UserID = user.ID
+		return tx.UpdateDeviceAuthorization(ctx, cur)
+	})
+	if txErr != nil {
+		h.logger.ErrorContext(ctx, "update device authorization", "error", txErr)
+		h.renderVerify(w, http.StatusInternalServerError, verifyPageData{
+			UserCode:   formattedCode,
+			ClientName: d.ClientName,
+			Error:      "Unable to save authorization decision.",
+		})
+		return
+	}
+	if stale {
+		data := verifyPageData{
+			UserCode:   formattedCode,
+			ClientName: d.ClientName,
+			Error:      "Invalid or expired verification code.",
+		}
+		if !h.prepareSessionVerify(w, r, &data, user, true) {
+			return
+		}
+		h.renderVerify(w, http.StatusBadRequest, data)
+		return
+	}
+
+	h.clearVerifyCSRFCookie(w, r)
+	h.logger.InfoContext(ctx, "device authorization updated",
+		"authenticator", "session",
 		"action", action,
 		"user", user.Username,
 		"client_id", d.ClientID,
