@@ -190,6 +190,15 @@ func (p *OAuth2Provider) applyPreset() {
 
 type Registry struct {
 	ValidateOnUpload bool `yaml:"validate_on_upload"`
+	// T025: per-user write/upload rate limit.
+	WriteRateLimit WriteRateLimit `yaml:"write_rate_limit"`
+}
+
+// T025: WriteRateLimit configures the per-user fixed-window rate limit for
+// mutating registry operations. Requests == 0 disables the limit.
+type WriteRateLimit struct {
+	Requests int      `yaml:"requests"`
+	Window   Duration `yaml:"window"`
 }
 
 // T014: WebUI configures the embedded read-only Web UI mounted at "/".
@@ -250,6 +259,13 @@ func Default() Config {
 			},
 			// T030: empty non-nil list so the example file's `oauth2: []` compares equal.
 			OAuth2: []OAuth2Provider{},
+		},
+		Registry: Registry{
+			// T025:
+			WriteRateLimit: WriteRateLimit{
+				Requests: 0,
+				Window:   Duration(time.Minute),
+			},
 		},
 		Log: Log{
 			Level:  "info",
@@ -376,6 +392,16 @@ func (c Config) Validate() error {
 	if err := validateOAuth2Providers(providers); err != nil {
 		return err
 	}
+	// T025: per-user write/upload rate limit.
+	if c.Registry.WriteRateLimit.Requests < 0 {
+		return fmt.Errorf("config: registry.write_rate_limit.requests must not be negative, got %d", c.Registry.WriteRateLimit.Requests)
+	}
+	if c.Registry.WriteRateLimit.Window < 0 {
+		return errors.New("config: registry.write_rate_limit.window must not be negative")
+	}
+	if c.Registry.WriteRateLimit.Requests > 0 && c.Registry.WriteRateLimit.Window <= 0 {
+		return errors.New("config: registry.write_rate_limit.window must be positive when registry.write_rate_limit.requests > 0")
+	}
 	// T016:
 	if c.WebUI.SessionTTL <= 0 {
 		return errors.New("config: webui.session_ttl must be positive")
@@ -449,6 +475,9 @@ func applyEnv(cfg *Config) error {
 		envBool(&cfg.WebUI.Enabled, "PROTOBAY_WEBUI_ENABLED"),
 		// T016:
 		envDuration(&cfg.WebUI.SessionTTL, "PROTOBAY_WEBUI_SESSION_TTL"),
+		// T025:
+		envInt(&cfg.Registry.WriteRateLimit.Requests, "PROTOBAY_REGISTRY_WRITE_RATE_LIMIT_REQUESTS"),
+		envDuration(&cfg.Registry.WriteRateLimit.Window, "PROTOBAY_REGISTRY_WRITE_RATE_LIMIT_WINDOW"),
 	} {
 		if override != nil {
 			return override
@@ -469,6 +498,19 @@ func envBool(dst *bool, key string) error {
 		return nil
 	}
 	parsed, err := strconv.ParseBool(v)
+	if err != nil {
+		return fmt.Errorf("config: %s: %w", key, err)
+	}
+	*dst = parsed
+	return nil
+}
+
+func envInt(dst *int, key string) error {
+	v, ok := os.LookupEnv(key)
+	if !ok {
+		return nil
+	}
+	parsed, err := strconv.Atoi(v)
 	if err != nil {
 		return fmt.Errorf("config: %s: %w", key, err)
 	}

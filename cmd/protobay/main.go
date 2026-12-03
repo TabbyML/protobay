@@ -30,6 +30,7 @@ import (
 	"github.com/icycodes/protobay/internal/storage/postgres"
 	"github.com/icycodes/protobay/internal/storage/sqlite"
 	"github.com/icycodes/protobay/internal/webui"
+	"github.com/icycodes/protobay/internal/writethrottle"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -258,11 +259,20 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 		AdminUsername: cfg.Auth.AdminUsername,
 		Logger:        logger,
 	})
+	// T025: optional per-user fixed-window write rate limiter.
+	var writeThrottle *writethrottle.Throttle
+	if cfg.Registry.WriteRateLimit.Requests > 0 {
+		writeThrottle = writethrottle.New(writethrottle.Config{
+			Requests: cfg.Registry.WriteRateLimit.Requests,
+			Window:   time.Duration(cfg.Registry.WriteRateLimit.Window),
+		})
+	}
 	reg := registry.New(meta, blobs, registry.Options{
 		PublicHost:         cfg.Server.PublicHost,
 		AllowAnonymousRead: cfg.Auth.AllowAnonymousRead,
 		ValidateOnUpload:   cfg.Registry.ValidateOnUpload,
 		Compiler:           compiler.New(),
+		WriteThrottle:      writeThrottle,
 	})
 	connectapi.Register(
 		srv,

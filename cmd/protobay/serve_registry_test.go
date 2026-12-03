@@ -126,3 +126,81 @@ func TestServeMountsRegistryServices(t *testing.T) {
 		t.Fatalf("serve exit=%d stderr=%q", code, stderr.String())
 	}
 }
+
+func TestServeEnforcesWriteRateLimit(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("allocate port: %v", err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "protobay.yaml")
+	cfgYAML := fmt.Sprintf(`server:
+  addr: %q
+  public_host: "bsr.test"
+  shutdown_timeout: 2s
+storage:
+  data_dir: %q
+registry:
+  write_rate_limit:
+    requests: 1
+    window: 1m
+`, addr, filepath.Join(dir, "data"))
+	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const adminSecret = "serve-ratelimit-admin-token"
+	t.Setenv("PROTOBAY_ADMIN_TOKEN", adminSecret)
+	t.Setenv("PROTOBAY_STORAGE_SQLITE_PATH", "")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stderr bytes.Buffer
+	done := make(chan int, 1)
+	go func() { done <- defaultCLI().run(ctx, []string{"serve", "--config", cfgPath}, io.Discard, &stderr) }()
+
+	baseURL := "http://" + addr
+	httpClient := &http.Client{}
+	defer httpClient.CloseIdleConnections()
+	waitForReady(t, httpClient, baseURL+"/readyz")
+
+	modules := modulev1connect.NewModuleServiceClient(httpClient, baseURL)
+	req1 := connect.NewRequest(&modulev1.CreateModulesRequest{Values: []*modulev1.CreateModulesRequest_Value{{
+		OwnerRef: &ownerv1.OwnerRef{Value: &ownerv1.OwnerRef_Name{Name: "acme"}},
+		Name:     "m1",
+	}}})
+	req1.Header().Set("Authorization", "Bearer "+adminSecret)
+	if _, err := modules.CreateModules(ctx, req1); err != nil {
+		t.Fatalf("1st CreateModules: %v", err)
+	}
+
+	req2 := connect.NewRequest(&modulev1.CreateModulesRequest{Values: []*modulev1.CreateModulesRequest_Value{{
+		OwnerRef: &ownerv1.OwnerRef{Value: &ownerv1.OwnerRef_Name{Name: "acme"}},
+		Name:     "m2",
+	}}})
+	req2.Header().Set("Authorization", "Bearer "+adminSecret)
+	_, err = modules.CreateModules(ctx, req2)
+	if err == nil || connect.CodeOf(err) != connect.CodeResourceExhausted {
+		t.Fatalf("2nd CreateModules err = %v, want CodeResourceExhausted", err)
+	}
+	if ce, ok := err.(*connect.Error); !ok || ce.Meta().Get("Retry-After") == "" {
+		t.Fatalf("2nd CreateModules missing Retry-After meta: %v", err)
+	}
+
+	// Read still succeeds while throttled.
+	getReq := connect.NewRequest(&modulev1.GetModulesRequest{ModuleRefs: []*modulev1.ModuleRef{{
+		Value: &modulev1.ModuleRef_Name_{Name: &modulev1.ModuleRef_Name{Owner: "acme", Module: "m1"}},
+	}}})
+	getReq.Header().Set("Authorization", "Bearer "+adminSecret)
+	if _, err := modules.GetModules(ctx, getReq); err != nil {
+		t.Fatalf("GetModules while throttled: %v", err)
+	}
+
+	httpClient.CloseIdleConnections()
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("serve exit=%d stderr=%q", code, stderr.String())
+	}
+}

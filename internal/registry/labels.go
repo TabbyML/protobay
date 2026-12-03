@@ -280,12 +280,15 @@ func memoryPageBounds(p storage.Page) (offset, limit int, err error) {
 // requiring write access to the label's module. The commit must belong to that
 // module.
 func (s *Service) CreateOrUpdateLabels(ctx context.Context, inputs []CreateOrUpdateLabelInput) ([]storage.Label, error) {
-	if len(inputs) == 0 {
-		return nil, invalidArgumentf("at least one label is required")
-	}
 	p := auth.FromContext(ctx)
 	if !p.Authenticated() {
 		return nil, ErrUnauthenticated
+	}
+	if err := s.checkWriteRate(p); err != nil {
+		return nil, err
+	}
+	if len(inputs) == 0 {
+		return nil, invalidArgumentf("at least one label is required")
 	}
 	userID := p.UserID
 	now := s.timestamp()
@@ -340,11 +343,15 @@ func (s *Service) UnarchiveLabels(ctx context.Context, refs []ModuleLabelRefInpu
 }
 
 func (s *Service) setLabelsArchived(ctx context.Context, refs []ModuleLabelRefInput, archived bool) error {
+	p := auth.FromContext(ctx)
+	if !p.Authenticated() {
+		return ErrUnauthenticated
+	}
+	if err := s.checkWriteRate(p); err != nil {
+		return err
+	}
 	if len(refs) == 0 {
 		return invalidArgumentf("at least one label ref is required")
-	}
-	if !auth.FromContext(ctx).Authenticated() {
-		return ErrUnauthenticated
 	}
 	now := s.timestamp()
 	return s.meta.WithTx(ctx, func(tx storage.MetadataStore) error {

@@ -13,6 +13,7 @@ import (
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/digest"
 	"github.com/icycodes/protobay/internal/storage"
+	"github.com/icycodes/protobay/internal/writethrottle"
 )
 
 // Compiler is implemented by internal/compiler (T007). files = the module's files,
@@ -29,6 +30,9 @@ type Options struct {
 	AllowAnonymousRead bool
 	ValidateOnUpload   bool     // T007 hook
 	Compiler           Compiler // nil = no upload validation
+	// WriteThrottle enforces a per-user fixed-window write rate limit (T025).
+	// Nil disables write throttling.
+	WriteThrottle *writethrottle.Throttle
 }
 
 // Service is the registry domain service.
@@ -54,7 +58,36 @@ var (
 	ErrPermissionDenied   = auth.ErrPermissionDenied // same value, defined in internal/auth (T004)
 	ErrUnauthenticated    = auth.ErrUnauthenticated
 	ErrFailedPrecondition = errors.New("registry: failed precondition")
+	ErrRateLimited        = errors.New("registry: write rate limit exceeded")
 )
+
+// RateLimitError is returned when an authenticated user exceeds the configured
+// per-user write rate limit. It matches errors.Is(err, ErrRateLimited) and
+// carries RetryAfter for callers setting HTTP Retry-After headers.
+type RateLimitError struct {
+	RetryAfter time.Duration
+}
+
+func (e *RateLimitError) Error() string {
+	return fmt.Sprintf("write rate limit exceeded; retry after %ds", writethrottle.RetryAfterSeconds(e.RetryAfter))
+}
+
+func (e *RateLimitError) Unwrap() error {
+	return ErrRateLimited
+}
+
+// checkWriteRate enforces the optional per-user write rate limit (T025).
+// Callers must verify p.Authenticated() first so anonymous requests fail with
+// ErrUnauthenticated and never consume quota.
+func (s *Service) checkWriteRate(p auth.Principal) error {
+	if s.opts.WriteThrottle == nil || p.UserID == "" {
+		return nil
+	}
+	if retryAfter, ok := s.opts.WriteThrottle.Allow(p.UserID); !ok {
+		return &RateLimitError{RetryAfter: retryAfter}
+	}
+	return nil
+}
 
 // invalidArgumentf returns an error wrapping ErrInvalidArgument with a client-visible message.
 func invalidArgumentf(format string, args ...any) error {
