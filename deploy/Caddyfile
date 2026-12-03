@@ -1,0 +1,28 @@
+# protobay registry front door.
+#
+# Caddy terminates TLS for demo.protobay.dev (automatic ACME/Let's Encrypt
+# certificates and an HTTP->HTTPS redirect on :80) and reverse-proxies to the
+# protobay listener on loopback. protobay runs with `server.h2c: true` and no
+# TLS certs, so Caddy speaks prior-knowledge h2c (cleartext HTTP/2) upstream.
+#
+# Install at /etc/caddy/Caddyfile, then:  sudo systemctl reload caddy
+#
+# The apex protobay.dev is served separately by the static GitHub Pages landing
+# page; do not add it here.
+
+# Optional: set the ACME account email (uncomment and edit).
+# {
+# 	email ops@protobay.dev
+# }
+
+demo.protobay.dev {
+	encode zstd gzip
+
+	reverse_proxy 127.0.0.1:8080 {
+		# protobay serves HTTP/1.1 + unencrypted HTTP/2; use h2c upstream so
+		# gRPC and Connect streaming keep HTTP/2 end to end.
+		transport http {
+			versions h2c
+		}
+	}
+}
