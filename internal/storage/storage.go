@@ -120,9 +120,10 @@ const (
 )
 
 type CommitFile struct {
-	Path   string
-	Type   FileType
-	Digest []byte // shake256 of content; blob key = hex(Digest)
+	Path      string
+	Type      FileType
+	Digest    []byte // shake256 of content; blob key = hex(Digest)
+	SizeBytes int64  // uncompressed byte length of the file content
 }
 
 type CommitDep struct {
@@ -224,6 +225,15 @@ type MetadataStore interface {
 	// DeleteModule cascades commits/labels; returns ErrInUse when another module's
 	// commit depends on one of its commits.
 	DeleteModule(ctx context.Context, id string) error
+
+	// Quotas (T026)
+	// CountModulesByOwner returns the number of modules owned by ownerID (0 when none).
+	CountModulesByOwner(ctx context.Context, ownerID string) (int, error)
+	// SumStoredBytesByOwner returns the sum of size_bytes across distinct file
+	// digests referenced by commit_files of commits belonging to modules owned by
+	// ownerID. Synthesized v1 buf.yaml/buf.lock blobs are excluded. Returns 0
+	// when ownerID owns no modules or has no stored commit files.
+	SumStoredBytesByOwner(ctx context.Context, ownerID string) (int64, error)
 
 	// Commits (CreateCommit writes commits + commit_files + commit_deps atomically)
 	CreateCommit(ctx context.Context, c Commit) error

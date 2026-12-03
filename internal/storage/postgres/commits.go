@@ -38,8 +38,8 @@ func (s *Store) CreateCommit(ctx context.Context, c storage.Commit) error {
 		}
 		for _, f := range c.Files {
 			if _, err := tx.q.Exec(ctx,
-				`INSERT INTO commit_files (commit_id, path, file_type, digest) VALUES ($1, $2, $3, $4)`,
-				c.ID, f.Path, f.Type, f.Digest); err != nil {
+				`INSERT INTO commit_files (commit_id, path, file_type, digest, size_bytes) VALUES ($1, $2, $3, $4, $5)`,
+				c.ID, f.Path, f.Type, f.Digest, f.SizeBytes); err != nil {
 				return fmt.Errorf("postgres: create commit file %s: %w", f.Path, mapWriteErr(err))
 			}
 		}
@@ -76,13 +76,13 @@ func (s *Store) GetCommitByDigest(ctx context.Context, moduleID string, b5 []byt
 func (s *Store) populateCommit(ctx context.Context, c storage.Commit) (storage.Commit, error) {
 	// Paths sort bytewise (COLLATE "C") to match SQLite's BINARY ordering.
 	files, err := s.q.Query(ctx,
-		`SELECT path, file_type, digest FROM commit_files WHERE commit_id = $1 ORDER BY path COLLATE "C"`, c.ID)
+		`SELECT path, file_type, digest, size_bytes FROM commit_files WHERE commit_id = $1 ORDER BY path COLLATE "C"`, c.ID)
 	if err != nil {
 		return storage.Commit{}, fmt.Errorf("postgres: get commit files: %w", err)
 	}
 	for files.Next() {
 		var f storage.CommitFile
-		if err := files.Scan(&f.Path, &f.Type, &f.Digest); err != nil {
+		if err := files.Scan(&f.Path, &f.Type, &f.Digest, &f.SizeBytes); err != nil {
 			files.Close()
 			return storage.Commit{}, err
 		}

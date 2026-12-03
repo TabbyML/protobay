@@ -45,6 +45,7 @@ func Run(t *testing.T, newStore NewStoreFunc) {
 		{"ListModules", testListModules},
 		{"DeleteModuleCascades", testDeleteModuleCascades},
 		{"DeleteModuleWithInternalDeps", testDeleteModuleWithInternalDeps},
+		{"OwnerQuotas", testOwnerQuotas},
 		// Commits.
 		{"CommitRoundTrip", testCommitRoundTrip},
 		{"CommitWithoutCreator", testCommitWithoutCreator},

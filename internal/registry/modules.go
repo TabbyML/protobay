@@ -74,11 +74,43 @@ func (s *Service) CreateModules(ctx context.Context, inputs []CreateModuleInput)
 	out := make([]storage.Module, 0, len(inputs))
 	err := s.meta.WithTx(ctx, func(tx storage.MetadataStore) error {
 		out = out[:0]
-		for _, in := range inputs {
+		owners := make([]storage.Owner, len(inputs))
+		var userOrder []string
+		newByUser := make(map[string]int)
+		for i, in := range inputs {
 			owner, err := ownerForCreate(ctx, tx, p, in.Owner, now)
 			if err != nil {
 				return err
 			}
+			owners[i] = owner
+			if owner.Kind == storage.OwnerKindUser {
+				if _, seen := newByUser[owner.ID]; !seen {
+					userOrder = append(userOrder, owner.ID)
+				}
+				newByUser[owner.ID]++
+			}
+		}
+		// T026: enforce per-user module count quota atomically inside the write
+		// transaction before inserting any module rows.
+		if maxMods := s.opts.Quotas.MaxModulesPerUser; maxMods > 0 {
+			for _, ownerID := range userOrder {
+				existing, err := tx.CountModulesByOwner(ctx, ownerID)
+				if err != nil {
+					return fmt.Errorf("count modules for owner %s: %w", ownerID, err)
+				}
+				adding := newByUser[ownerID]
+				if existing+adding > maxMods {
+					return &QuotaExceededError{
+						Resource: "modules",
+						Current:  int64(existing),
+						Delta:    int64(adding),
+						Limit:    int64(maxMods),
+					}
+				}
+			}
+		}
+		for i, in := range inputs {
+			owner := owners[i]
 			m := storage.Module{
 				ID:               storage.NewID(),
 				OwnerID:          owner.ID,

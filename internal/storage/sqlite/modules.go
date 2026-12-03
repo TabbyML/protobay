@@ -134,3 +134,35 @@ func (s *Store) DeleteModule(ctx context.Context, id string) error {
 		return requireAffected(res)
 	})
 }
+
+// CountModulesByOwner returns the number of modules owned by ownerID.
+func (s *Store) CountModulesByOwner(ctx context.Context, ownerID string) (int, error) {
+	var count int
+	if err := s.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM modules WHERE owner_id = ?`, ownerID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("sqlite: count modules by owner: %w", err)
+	}
+	return count, nil
+}
+
+// SumStoredBytesByOwner sums commit_files.size_bytes across distinct file
+// digests referenced by commits of modules owned by ownerID. Grouping by
+// digest reflects content-addressed deduplication; MAX(size_bytes) picks the
+// recorded size for each digest (preferring non-zero over any legacy 0 default).
+// Synthesized v1 buf.yaml/buf.lock blobs are excluded. Returns 0 when empty.
+func (s *Store) SumStoredBytesByOwner(ctx context.Context, ownerID string) (int64, error) {
+	var total int64
+	err := s.q.QueryRowContext(ctx, `
+SELECT COALESCE(SUM(size_bytes), 0)
+FROM (
+  SELECT cf.digest, MAX(cf.size_bytes) AS size_bytes
+  FROM commit_files cf
+  JOIN commits c ON c.id = cf.commit_id
+  JOIN modules m ON m.id = c.module_id
+  WHERE m.owner_id = ?
+  GROUP BY cf.digest
+)`, ownerID).Scan(&total)
+	if err != nil {
+		return 0, fmt.Errorf("sqlite: sum stored bytes by owner: %w", err)
+	}
+	return total, nil
+}

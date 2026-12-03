@@ -204,3 +204,88 @@ registry:
 		t.Fatalf("serve exit=%d stderr=%q", code, stderr.String())
 	}
 }
+
+func TestServeEnforcesQuotas(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("allocate port: %v", err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "protobay.yaml")
+	cfgYAML := fmt.Sprintf(`server:
+  addr: %q
+  public_host: "bsr.test"
+  shutdown_timeout: 2s
+storage:
+  data_dir: %q
+registry:
+  quotas:
+    max_modules_per_user: 1
+    max_stored_bytes_per_user: 40
+`, addr, filepath.Join(dir, "data"))
+	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const adminSecret = "serve-quotas-admin-token"
+	t.Setenv("PROTOBAY_ADMIN_TOKEN", adminSecret)
+	t.Setenv("PROTOBAY_STORAGE_SQLITE_PATH", "")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stderr bytes.Buffer
+	done := make(chan int, 1)
+	go func() { done <- defaultCLI().run(ctx, []string{"serve", "--config", cfgPath}, io.Discard, &stderr) }()
+
+	baseURL := "http://" + addr
+	httpClient := &http.Client{}
+	defer httpClient.CloseIdleConnections()
+	waitForReady(t, httpClient, baseURL+"/readyz")
+
+	authed := func(req connect.AnyRequest) {
+		req.Header().Set("Authorization", "Bearer "+adminSecret)
+	}
+
+	modules := modulev1connect.NewModuleServiceClient(httpClient, baseURL)
+	uploads := modulev1connect.NewUploadServiceClient(httpClient, baseURL)
+
+	// Admin user creates 1 module under own user account (1/1).
+	req1 := connect.NewRequest(&modulev1.CreateModulesRequest{Values: []*modulev1.CreateModulesRequest_Value{{
+		OwnerRef: &ownerv1.OwnerRef{Value: &ownerv1.OwnerRef_Name{Name: "admin"}},
+		Name:     "m1",
+	}}})
+	authed(req1)
+	if _, err := modules.CreateModules(ctx, req1); err != nil {
+		t.Fatalf("1st CreateModules: %v", err)
+	}
+
+	// 2nd module under admin user exceeds max_modules_per_user.
+	req2 := connect.NewRequest(&modulev1.CreateModulesRequest{Values: []*modulev1.CreateModulesRequest_Value{{
+		OwnerRef: &ownerv1.OwnerRef{Value: &ownerv1.OwnerRef_Name{Name: "admin"}},
+		Name:     "m2",
+	}}})
+	authed(req2)
+	_, err = modules.CreateModules(ctx, req2)
+	if err == nil || connect.CodeOf(err) != connect.CodeResourceExhausted {
+		t.Fatalf("2nd CreateModules err = %v, want CodeResourceExhausted", err)
+	}
+
+	// Upload exceeding max_stored_bytes_per_user (40 bytes) fails with CodeResourceExhausted.
+	upReq := connect.NewRequest(&modulev1.UploadRequest{Contents: []*modulev1.UploadRequest_Content{{
+		ModuleRef: &modulev1.ModuleRef{Value: &modulev1.ModuleRef_Name_{Name: &modulev1.ModuleRef_Name{Owner: "admin", Module: "m1"}}},
+		Files:     []*modulev1.File{{Path: "big.proto", Content: []byte("syntax = \"proto3\";\npackage big.v1;\nmessage Big {}\n")}},
+	}}})
+	authed(upReq)
+	_, err = uploads.Upload(ctx, upReq)
+	if err == nil || connect.CodeOf(err) != connect.CodeResourceExhausted {
+		t.Fatalf("oversized Upload err = %v, want CodeResourceExhausted", err)
+	}
+
+	httpClient.CloseIdleConnections()
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("serve exit=%d stderr=%q", code, stderr.String())
+	}
+}
