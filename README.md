@@ -101,8 +101,12 @@ protobay migrate  [--config <path>]                              apply database 
 protobay version                                                 print the version
 
 protobay user create <name> [--admin] [--config <path>]          create a user
+protobay user list [--json] [--config <path>]                    USERNAME, ID, ADMIN, DEACTIVATED, CREATED, UPDATED
 protobay user set-password <name> --password-stdin \
      [--config <path>]                                       set the device-login password
+protobay user deactivate <name> [--config <path>]                deactivate a user
+protobay user activate <name> [--config <path>]                  reactivate a user
+protobay user delete <name> --yes [--config <path>]              delete a user and their owned data
 
 protobay token create --user <name> [--note <text>] \
      [--expires <duration>] [--config <path>]                mint a token (printed once)

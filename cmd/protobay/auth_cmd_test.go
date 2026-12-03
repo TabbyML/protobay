@@ -251,7 +251,16 @@ func TestUserAndTokenCLIValidation(t *testing.T) {
 		wantExit int
 	}{
 		{"user missing subcommand", []string{"user"}, 2},
+		{"user unknown subcommand", []string{"user", "bogus"}, 2},
 		{"user create missing name", []string{"user", "create"}, 2},
+		{"user list extra positional", []string{"user", "list", "extra"}, 2},
+		{"user deactivate missing name", []string{"user", "deactivate"}, 2},
+		{"user activate missing name", []string{"user", "activate"}, 2},
+		{"user delete missing name", []string{"user", "delete", "--yes"}, 2},
+		{"user delete missing --yes", []string{"user", "delete", "alice"}, 2},
+		{"user deactivate unknown user", []string{"user", "deactivate", "ghost"}, 1},
+		{"user activate unknown user", []string{"user", "activate", "ghost"}, 1},
+		{"user delete unknown user", []string{"user", "delete", "ghost", "--yes"}, 1},
 		{"token missing subcommand", []string{"token"}, 2},
 		{"token create missing --user", []string{"token", "create"}, 2},
 		{"token create bad --expires", []string{"token", "create", "--user", "alice", "--expires", "-5m"}, 2},
@@ -677,5 +686,327 @@ auth:
 	cancel()
 	if code := <-done; code != 0 {
 		t.Fatalf("serve exit=%d stderr=%q", code, srvErr.String())
+	}
+}
+
+func TestUserAdminCLI(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfgPath := filepath.Join(tmpDir, "protobay.yaml")
+	dbPath := filepath.Join(tmpDir, "protobay.db")
+	cfgYAML := fmt.Sprintf("storage:\n  data_dir: %q\n  sqlite_path: %q\n", filepath.Join(tmpDir, "data"), dbPath)
+	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	c := defaultCLI()
+	var out, errOut bytes.Buffer
+
+	// 1. Empty user list (table and JSON).
+	if code := c.run(context.Background(), []string{"user", "list", "--config", cfgPath}, &out, &errOut); code != 0 {
+		t.Fatalf("user list empty exit=%d stderr=%q", code, errOut.String())
+	}
+	if strings.TrimSpace(out.String()) != "USERNAME\tID\tADMIN\tDEACTIVATED\tCREATED\tUPDATED" {
+		t.Fatalf("unexpected empty table:\n%s", out.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	if code := c.run(context.Background(), []string{"user", "list", "--json", "--config", cfgPath}, &out, &errOut); code != 0 {
+		t.Fatalf("user list --json empty exit=%d stderr=%q", code, errOut.String())
+	}
+	var emptyUsers []userListJSON
+	if err := json.Unmarshal(out.Bytes(), &emptyUsers); err != nil {
+		t.Fatalf("unmarshal empty json %q: %v", out.String(), err)
+	}
+	if emptyUsers == nil || len(emptyUsers) != 0 {
+		t.Fatalf("expected non-nil empty JSON array [], got %q", out.String())
+	}
+
+	// 2. Create users in non-sorted order plus an org (org must not appear in user list).
+	for _, args := range [][]string{
+		{"user", "create", "charlie", "--config", cfgPath},
+		{"user", "create", "alice", "--admin", "--config", cfgPath},
+		{"user", "create", "bob", "--config", cfgPath},
+		{"org", "create", "acme", "--owner", "alice", "--config", cfgPath},
+	} {
+		out.Reset()
+		errOut.Reset()
+		if code := c.run(context.Background(), args, &out, &errOut); code != 0 {
+			t.Fatalf("%v exit=%d stderr=%q", args, code, errOut.String())
+		}
+	}
+
+	// 3. user list table output is ordered deterministically by username.
+	out.Reset()
+	errOut.Reset()
+	if code := c.run(context.Background(), []string{"user", "list", "--config", cfgPath}, &out, &errOut); code != 0 {
+		t.Fatalf("user list exit=%d stderr=%q", code, errOut.String())
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("expected header + 3 users, got %d:\n%s", len(lines), out.String())
+	}
+	if lines[0] != "USERNAME\tID\tADMIN\tDEACTIVATED\tCREATED\tUPDATED" {
+		t.Fatalf("unexpected header: %q", lines[0])
+	}
+	wantNames := []string{"alice", "bob", "charlie"}
+	for i, wantName := range wantNames {
+		cols := strings.Split(lines[i+1], "\t")
+		if len(cols) != 6 {
+			t.Fatalf("row %d has %d cols, want 6: %q", i, len(cols), lines[i+1])
+		}
+		if cols[0] != wantName {
+			t.Fatalf("row %d username = %q, want %q", i, cols[0], wantName)
+		}
+		wantAdmin := "false"
+		if wantName == "alice" {
+			wantAdmin = "true"
+		}
+		if cols[2] != wantAdmin || cols[3] != "false" {
+			t.Fatalf("row %d admin=%q deactivated=%q, want %q false", i, cols[2], cols[3], wantAdmin)
+		}
+		if _, err := time.Parse(time.RFC3339, cols[4]); err != nil {
+			t.Fatalf("row %d invalid CREATED %q: %v", i, cols[4], err)
+		}
+		if _, err := time.Parse(time.RFC3339, cols[5]); err != nil {
+			t.Fatalf("row %d invalid UPDATED %q: %v", i, cols[5], err)
+		}
+	}
+
+	// 4. user deactivate bob & verify in DB + user list --json.
+	out.Reset()
+	errOut.Reset()
+	if code := c.run(context.Background(), []string{"user", "deactivate", "bob", "--config", cfgPath}, &out, &errOut); code != 0 {
+		t.Fatalf("user deactivate bob exit=%d stderr=%q", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "deactivated user bob") {
+		t.Fatalf("unexpected deactivate stdout: %q", out.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	if code := c.run(context.Background(), []string{"user", "list", "--json", "--config", cfgPath}, &out, &errOut); code != 0 {
+		t.Fatalf("user list --json exit=%d stderr=%q", code, errOut.String())
+	}
+	var listed []userListJSON
+	if err := json.Unmarshal(out.Bytes(), &listed); err != nil {
+		t.Fatalf("unmarshal json: %v\n%s", err, out.String())
+	}
+	if len(listed) != 3 {
+		t.Fatalf("json list len = %d, want 3", len(listed))
+	}
+	if listed[0].Username != "alice" || !listed[0].Admin || listed[0].Deactivated {
+		t.Fatalf("alice entry = %+v", listed[0])
+	}
+	if listed[1].Username != "bob" || listed[1].Admin || !listed[1].Deactivated {
+		t.Fatalf("bob entry after deactivate = %+v", listed[1])
+	}
+	if listed[1].CreateTime.IsZero() || listed[1].UpdateTime.IsZero() {
+		t.Fatalf("bob timestamps should be set: %+v", listed[1])
+	}
+
+	// 5. user activate bob & verify.
+	out.Reset()
+	errOut.Reset()
+	if code := c.run(context.Background(), []string{"user", "activate", "--config", cfgPath, "bob"}, &out, &errOut); code != 0 {
+		t.Fatalf("user activate bob exit=%d stderr=%q", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "activated user bob") {
+		t.Fatalf("unexpected activate stdout: %q", out.String())
+	}
+
+	meta, err := sqlite.Open(context.Background(), dbPath)
+	if err != nil {
+		t.Fatalf("sqlite.Open: %v", err)
+	}
+	bobUser, err := meta.GetUserByUsername(context.Background(), "bob")
+	if err != nil || bobUser.Deactivated {
+		t.Fatalf("bob after activate = %+v, %v; want Deactivated=false", bobUser, err)
+	}
+
+	// Populate dependent data for bob (token, module, commit, label, org membership,
+	// external identity, device authorization) to verify user delete cleans everything up.
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	bobTokHash := auth.HashToken("protobay_bob_test_token")
+	if err := meta.CreateToken(context.Background(), storage.Token{
+		ID: storage.NewID(), UserID: bobUser.ID, Hash: bobTokHash, Note: "dev", CreateTime: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bobMod := storage.Module{
+		ID: storage.NewID(), OwnerID: bobUser.ID, Name: "bobapi", Visibility: storage.VisibilityPublic,
+		CreateTime: now, UpdateTime: now,
+	}
+	if err := meta.CreateModule(context.Background(), bobMod); err != nil {
+		t.Fatal(err)
+	}
+	bobCommit := storage.Commit{
+		ID: storage.NewID(), OwnerID: bobUser.ID, ModuleID: bobMod.ID,
+		B5Digest: make([]byte, 64), B4Digest: make([]byte, 64), V1BufYAMLDigest: make([]byte, 64),
+		CreatedByUserID: bobUser.ID, CreateTime: now,
+	}
+	if err := meta.CreateCommit(context.Background(), bobCommit); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := meta.UpsertLabel(context.Background(), bobMod.ID, "main", bobCommit.ID, bobUser.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	acmeOrg, err := meta.GetOwnerByName(context.Background(), "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := meta.PutOrgMember(context.Background(), storage.OrgMember{
+		OrgID: acmeOrg.ID, UserID: bobUser.ID, Role: storage.OrgRoleMember, CreateTime: now, UpdateTime: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := meta.CreateExternalIdentity(context.Background(), storage.ExternalIdentity{
+		Provider: "github", Subject: "bob-gh-1", UserID: bobUser.ID, CreateTime: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := meta.CreateDeviceAuthorization(context.Background(), storage.DeviceAuthorization{
+		ID: storage.NewID(), DeviceCodeHash: auth.HashToken("dev-code-bob"), UserCode: "BOBDEV01",
+		ClientID: "cli", Status: storage.DeviceAuthorizationApproved, UserID: bobUser.ID,
+		CreateTime: now, ExpireTime: now.Add(time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Set up cross-owner dependency: alice's module commit depends on charlie's module commit.
+	aliceUser, err := meta.GetUserByUsername(context.Background(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	charlieUser, err := meta.GetUserByUsername(context.Background(), "charlie")
+	if err != nil {
+		t.Fatal(err)
+	}
+	charlieMod := storage.Module{
+		ID: storage.NewID(), OwnerID: charlieUser.ID, Name: "sharedlib", Visibility: storage.VisibilityPublic,
+		CreateTime: now, UpdateTime: now,
+	}
+	if err := meta.CreateModule(context.Background(), charlieMod); err != nil {
+		t.Fatal(err)
+	}
+	charlieCommit := storage.Commit{
+		ID: storage.NewID(), OwnerID: charlieUser.ID, ModuleID: charlieMod.ID,
+		B5Digest: make([]byte, 64), B4Digest: make([]byte, 64), V1BufYAMLDigest: make([]byte, 64),
+		CreatedByUserID: charlieUser.ID, CreateTime: now,
+	}
+	if err := meta.CreateCommit(context.Background(), charlieCommit); err != nil {
+		t.Fatal(err)
+	}
+	aliceMod := storage.Module{
+		ID: storage.NewID(), OwnerID: aliceUser.ID, Name: "consumer", Visibility: storage.VisibilityPublic,
+		CreateTime: now, UpdateTime: now,
+	}
+	if err := meta.CreateModule(context.Background(), aliceMod); err != nil {
+		t.Fatal(err)
+	}
+	aliceCommit := storage.Commit{
+		ID: storage.NewID(), OwnerID: aliceUser.ID, ModuleID: aliceMod.ID,
+		B5Digest: make([]byte, 64), B4Digest: make([]byte, 64), V1BufYAMLDigest: make([]byte, 64),
+		CreatedByUserID: aliceUser.ID, CreateTime: now,
+		Deps: []storage.CommitDep{{CommitID: charlieCommit.ID, Direct: true}},
+	}
+	if err := meta.CreateCommit(context.Background(), aliceCommit); err != nil {
+		t.Fatal(err)
+	}
+	_ = meta.Close()
+
+	// 6. user delete bob without --yes must refuse with clear error and non-zero exit, leaving bob intact.
+	out.Reset()
+	errOut.Reset()
+	if code := c.run(context.Background(), []string{"user", "delete", "bob", "--config", cfgPath}, &out, &errOut); code == 0 {
+		t.Fatalf("user delete without --yes succeeded, want non-zero exit (stdout=%q)", out.String())
+	}
+	if !strings.Contains(errOut.String(), "--yes") {
+		t.Fatalf("expected stderr to mention --yes, got %q", errOut.String())
+	}
+
+	// Verify bob still exists.
+	meta, err = sqlite.Open(context.Background(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := meta.GetUserByUsername(context.Background(), "bob"); err != nil {
+		t.Fatalf("bob should still exist after refused delete: %v", err)
+	}
+	_ = meta.Close()
+
+	// 7. user delete bob --yes deletes bob and all dependent rows.
+	out.Reset()
+	errOut.Reset()
+	if code := c.run(context.Background(), []string{"user", "delete", "bob", "--yes", "--config", cfgPath}, &out, &errOut); code != 0 {
+		t.Fatalf("user delete bob --yes exit=%d stderr=%q", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "deleted user bob") {
+		t.Fatalf("unexpected delete stdout: %q", out.String())
+	}
+
+	meta, err = sqlite.Open(context.Background(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := meta.GetUserByUsername(context.Background(), "bob"); err == nil {
+		t.Fatal("bob still exists after delete")
+	}
+	if _, err := meta.GetModuleByID(context.Background(), bobMod.ID); err == nil {
+		t.Fatal("bob's module still exists after delete")
+	}
+	if _, err := meta.GetExternalIdentity(context.Background(), "github", "bob-gh-1"); err == nil {
+		t.Fatal("bob's external identity still exists after delete")
+	}
+	if _, err := meta.GetDeviceAuthorizationByUserCode(context.Background(), "BOBDEV01"); err == nil {
+		t.Fatal("bob's device auth still exists after delete")
+	}
+	if toks, err := meta.ListTokensForUser(context.Background(), bobUser.ID); err != nil || len(toks) != 0 {
+		t.Fatalf("bob's tokens = %+v, %v; want empty", toks, err)
+	}
+	_ = meta.Close()
+
+	// 8. user delete on already-deleted / unknown user returns exit 1.
+	out.Reset()
+	errOut.Reset()
+	if code := c.run(context.Background(), []string{"user", "delete", "bob", "--yes", "--config", cfgPath}, &out, &errOut); code != 1 {
+		t.Fatalf("user delete missing exit=%d, want 1 (stderr=%q)", code, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "not found") {
+		t.Fatalf("expected 'not found' on stderr, got %q", errOut.String())
+	}
+
+	// 9. user delete charlie --yes fails with exit 1 because alice's commit depends on charlie's commit.
+	out.Reset()
+	errOut.Reset()
+	if code := c.run(context.Background(), []string{"user", "delete", "charlie", "--yes", "--config", cfgPath}, &out, &errOut); code != 1 {
+		t.Fatalf("user delete charlie (in use) exit=%d, want 1 (stderr=%q)", code, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "depend") {
+		t.Fatalf("expected dependency message on stderr, got %q", errOut.String())
+	}
+
+	// 10. user deactivate / activate unknown user return exit 1.
+	for _, sub := range []string{"deactivate", "activate"} {
+		out.Reset()
+		errOut.Reset()
+		if code := c.run(context.Background(), []string{"user", sub, "nobody", "--config", cfgPath}, &out, &errOut); code != 1 {
+			t.Fatalf("user %s nobody exit=%d, want 1", sub, code)
+		}
+		if !strings.Contains(errOut.String(), "not found") {
+			t.Fatalf("user %s nobody stderr=%q, want 'not found'", sub, errOut.String())
+		}
+	}
+
+	// 11. Usage includes all new subcommands.
+	out.Reset()
+	errOut.Reset()
+	if code := c.run(context.Background(), []string{"user"}, &out, &errOut); code != 2 {
+		t.Fatalf("user no args exit=%d, want 2", code)
+	}
+	for _, sub := range []string{"user create", "user list", "user set-password", "user deactivate", "user activate", "user delete"} {
+		if !strings.Contains(errOut.String(), sub) {
+			t.Fatalf("user usage missing %q:\n%s", sub, errOut.String())
+		}
 	}
 }
