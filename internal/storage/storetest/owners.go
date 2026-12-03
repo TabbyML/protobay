@@ -141,6 +141,174 @@ func testListUsers(t *testing.T, s storage.MetadataStore) {
 	}
 }
 
+func testListInactiveUsers(t *testing.T, s storage.MetadataStore) {
+	ctx := context.Background()
+	cutoff := baseTime.Add(30 * 24 * time.Hour)
+
+	// Empty store returns no inactive users.
+	got, err := s.ListInactiveUsers(ctx, cutoff)
+	if err != nil {
+		t.Fatalf("ListInactiveUsers empty: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("ListInactiveUsers empty = %+v, want none", got)
+	}
+
+	// Old organization is never returned.
+	org := mustCreateOrg(t, s, "acme", baseTime)
+
+	createUser := func(u storage.User) storage.User {
+		t.Helper()
+		if err := s.CreateUser(ctx, u); err != nil {
+			t.Fatalf("CreateUser(%s): %v", u.Username, err)
+		}
+		return u
+	}
+
+	// 1. Old admin user: must never be returned.
+	createUser(storage.User{
+		ID: storage.NewID(), Username: "oldadmin", Admin: true,
+		CreateTime: baseTime, UpdateTime: baseTime,
+	})
+
+	// 2. Newly created user (at exact cutoff boundary): strictly before cutoff, so NOT inactive.
+	createUser(storage.User{
+		ID: storage.NewID(), Username: "boundary",
+		CreateTime: cutoff, UpdateTime: cutoff,
+	})
+	// Newly created user after cutoff: NOT inactive.
+	createUser(storage.User{
+		ID: storage.NewID(), Username: "fresh",
+		CreateTime: cutoff.Add(time.Hour), UpdateTime: cutoff.Add(time.Hour),
+	})
+
+	// 3. Old user recently deactivated (UpdateTime bumped >= cutoff): NOT inactive.
+	deactRecent := createUser(storage.User{
+		ID: storage.NewID(), Username: "deact-recent",
+		CreateTime: baseTime, UpdateTime: baseTime,
+	})
+	deactRecent.Deactivated = true
+	deactRecent.UpdateTime = cutoff.Add(time.Minute)
+	if err := s.UpdateUser(ctx, deactRecent); err != nil {
+		t.Fatalf("UpdateUser(deact-recent): %v", err)
+	}
+
+	// 4. Old user with an old token whose LastUsedTime is recent: NOT inactive.
+	tokUsedRecent := createUser(storage.User{
+		ID: storage.NewID(), Username: "tok-used-recent",
+		CreateTime: baseTime, UpdateTime: baseTime,
+	})
+	tok1 := storage.Token{
+		ID: storage.NewID(), UserID: tokUsedRecent.ID, Hash: hash32("tok-used-recent"),
+		CreateTime: baseTime.Add(time.Hour),
+	}
+	if err := s.CreateToken(ctx, tok1); err != nil {
+		t.Fatalf("CreateToken: %v", err)
+	}
+	if err := s.TouchToken(ctx, tok1.ID, cutoff.Add(time.Second)); err != nil {
+		t.Fatalf("TouchToken: %v", err)
+	}
+
+	// 5. Old user with a recently created (unused) token: NOT inactive.
+	tokCreatedRecent := createUser(storage.User{
+		ID: storage.NewID(), Username: "tok-created-recent",
+		CreateTime: baseTime, UpdateTime: baseTime,
+	})
+	if err := s.CreateToken(ctx, storage.Token{
+		ID: storage.NewID(), UserID: tokCreatedRecent.ID, Hash: hash32("tok-created-recent"),
+		CreateTime: cutoff.Add(time.Second),
+	}); err != nil {
+		t.Fatalf("CreateToken: %v", err)
+	}
+
+	// 6. Old user who recently authored a commit on an org module: NOT inactive.
+	orgCommitter := createUser(storage.User{
+		ID: storage.NewID(), Username: "org-committer",
+		CreateTime: baseTime, UpdateTime: baseTime,
+	})
+	orgMod := mustCreateModule(t, s, org.ID, "shared")
+	mustCreateCommit(t, s, newCommit(orgMod, orgCommitter.ID, "org-recent", cutoff.Add(time.Minute)))
+
+	// 7. Old user with a recent commit on their own module: NOT inactive.
+	ownCommitter := createUser(storage.User{
+		ID: storage.NewID(), Username: "own-committer",
+		CreateTime: baseTime, UpdateTime: baseTime,
+	})
+	ownMod := mustCreateModule(t, s, ownCommitter.ID, "personal")
+	mustCreateCommit(t, s, newCommit(ownMod, ownCommitter.ID, "own-recent", cutoff.Add(time.Minute)))
+
+	// 8. Inactive user A: no modules, no tokens, only old create/update time.
+	idleBare := createUser(storage.User{
+		ID: storage.NewID(), Username: "idle-bare",
+		CreateTime: baseTime, UpdateTime: baseTime.Add(time.Hour),
+	})
+
+	// 9. Inactive user B: 2 modules, 2 tokens (one touched, one untouched), old commit;
+	// max activity is the touched token's LastUsedTime.
+	idleTokMax := createUser(storage.User{
+		ID: storage.NewID(), Username: "idle-tok",
+		CreateTime: baseTime, UpdateTime: baseTime,
+	})
+	m1 := mustCreateModule(t, s, idleTokMax.ID, "mod1")
+	mustCreateModule(t, s, idleTokMax.ID, "mod2")
+	mustCreateCommit(t, s, newCommit(m1, idleTokMax.ID, "idle-tok-c1", baseTime.Add(2*time.Hour)))
+	tokOldA := storage.Token{
+		ID: storage.NewID(), UserID: idleTokMax.ID, Hash: hash32("idle-tok-a"),
+		CreateTime: baseTime.Add(3 * time.Hour),
+	}
+	tokOldB := storage.Token{
+		ID: storage.NewID(), UserID: idleTokMax.ID, Hash: hash32("idle-tok-b"),
+		CreateTime: baseTime.Add(4 * time.Hour),
+	}
+	if err := s.CreateToken(ctx, tokOldA); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateToken(ctx, tokOldB); err != nil {
+		t.Fatal(err)
+	}
+	tokUsedAt := baseTime.Add(5 * time.Hour)
+	if err := s.TouchToken(ctx, tokOldA.ID, tokUsedAt); err != nil {
+		t.Fatal(err)
+	}
+
+	// 10. Inactive user C: 1 module, 0 tokens, max activity is commit CreateTime.
+	idleCommitMax := createUser(storage.User{
+		ID: storage.NewID(), Username: "idle-commit",
+		CreateTime: baseTime, UpdateTime: baseTime,
+	})
+	mc := mustCreateModule(t, s, idleCommitMax.ID, "lib")
+	commitAt := baseTime.Add(10 * time.Hour)
+	mustCreateCommit(t, s, newCommit(mc, idleCommitMax.ID, "idle-commit-c1", commitAt))
+
+	got, err = s.ListInactiveUsers(ctx, cutoff)
+	if err != nil {
+		t.Fatalf("ListInactiveUsers: %v", err)
+	}
+	want := []storage.InactiveUser{
+		{
+			User:         idleBare,
+			LastActivity: baseTime.Add(time.Hour),
+			ModuleCount:  0,
+			TokenCount:   0,
+		},
+		{
+			User:         idleTokMax,
+			LastActivity: tokUsedAt,
+			ModuleCount:  2,
+			TokenCount:   2,
+		},
+		{
+			User:         idleCommitMax,
+			LastActivity: commitAt,
+			ModuleCount:  1,
+			TokenCount:   0,
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ListInactiveUsers =\n%+v\nwant:\n%+v", got, want)
+	}
+}
+
 func testDeleteUser(t *testing.T, s storage.MetadataStore) {
 	ctx := context.Background()
 

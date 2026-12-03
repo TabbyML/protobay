@@ -45,7 +45,7 @@ const usage = `Usage: protobay <command> [flags]
 Commands:
   serve    start the registry server
   migrate  apply database migrations
-  user     manage users (user create|list|set-password|deactivate|activate|delete)
+  user     manage users (user create|list|set-password|deactivate|activate|delete|reap)
   token    manage access tokens (token create|list|revoke)
   org      manage organizations (org create <name>, org member add|remove|list)
   blob     manage content-addressed blobs (blob gc [--dry-run] [--grace <duration>] [--yes])

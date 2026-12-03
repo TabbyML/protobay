@@ -26,7 +26,9 @@ import (
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/config"
 	"github.com/icycodes/protobay/internal/deviceflow"
+	"github.com/icycodes/protobay/internal/digest"
 	"github.com/icycodes/protobay/internal/storage"
+	"github.com/icycodes/protobay/internal/storage/blobfs"
 	"github.com/icycodes/protobay/internal/storage/sqlite"
 )
 
@@ -258,6 +260,14 @@ func TestUserAndTokenCLIValidation(t *testing.T) {
 		{"user activate missing name", []string{"user", "activate"}, 2},
 		{"user delete missing name", []string{"user", "delete", "--yes"}, 2},
 		{"user delete missing --yes", []string{"user", "delete", "alice"}, 2},
+		{"user reap missing --older-than", []string{"user", "reap", "--yes"}, 2},
+		{"user reap zero --older-than", []string{"user", "reap", "--older-than", "0s", "--yes"}, 2},
+		{"user reap negative --older-than", []string{"user", "reap", "--older-than", "-24h", "--yes"}, 2},
+		{"user reap zero days --older-than", []string{"user", "reap", "--older-than", "0d", "--yes"}, 2},
+		{"user reap bad --older-than", []string{"user", "reap", "--older-than", "bogus", "--yes"}, 2},
+		{"user reap negative --grace", []string{"user", "reap", "--older-than", "30d", "--grace", "-1s", "--yes"}, 2},
+		{"user reap missing --yes", []string{"user", "reap", "--older-than", "30d"}, 2},
+		{"user reap extra positional", []string{"user", "reap", "--older-than", "30d", "--yes", "extra"}, 2},
 		{"user deactivate unknown user", []string{"user", "deactivate", "ghost"}, 1},
 		{"user activate unknown user", []string{"user", "activate", "ghost"}, 1},
 		{"user delete unknown user", []string{"user", "delete", "ghost", "--yes"}, 1},
@@ -1004,9 +1014,366 @@ func TestUserAdminCLI(t *testing.T) {
 	if code := c.run(context.Background(), []string{"user"}, &out, &errOut); code != 2 {
 		t.Fatalf("user no args exit=%d, want 2", code)
 	}
-	for _, sub := range []string{"user create", "user list", "user set-password", "user deactivate", "user activate", "user delete"} {
+	for _, sub := range []string{"user create", "user list", "user set-password", "user deactivate", "user activate", "user delete", "user reap"} {
 		if !strings.Contains(errOut.String(), sub) {
 			t.Fatalf("user usage missing %q:\n%s", sub, errOut.String())
 		}
+	}
+}
+
+func TestParseAgeDuration(t *testing.T) {
+	valid := []struct {
+		in   string
+		want time.Duration
+	}{
+		{"720h", 720 * time.Hour},
+		{"30m", 30 * time.Minute},
+		{"1d", 24 * time.Hour},
+		{"30d", 30 * 24 * time.Hour},
+		{"7d12h", 7*24*time.Hour + 12*time.Hour},
+	}
+	for _, tc := range valid {
+		got, err := parseAgeDuration(tc.in)
+		if err != nil || got != tc.want {
+			t.Errorf("parseAgeDuration(%q) = %v, %v; want %v, nil", tc.in, got, err, tc.want)
+		}
+	}
+	invalid := []string{"", "0s", "-1h", "0d", "-5d", "30d-1h", "d", "abc", "1000000000d"}
+	for _, in := range invalid {
+		if got, err := parseAgeDuration(in); err == nil {
+			t.Errorf("parseAgeDuration(%q) = %v, nil; want error", in, got)
+		}
+	}
+}
+
+func TestUserReapCLI(t *testing.T) {
+	dir := t.TempDir()
+	dataDir := filepath.Join(dir, "data")
+	dbPath := filepath.Join(dataDir, "protobay.db")
+	blobRoot := filepath.Join(dataDir, "blobs")
+	cfgPath := filepath.Join(dir, "protobay.yaml")
+	cfgYAML := fmt.Sprintf("storage:\n  data_dir: %q\n  sqlite_path: %q\n  gc_grace: 24h\n", dataDir, dbPath)
+	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	t.Setenv("PROTOBAY_STORAGE_DATA_DIR", dataDir)
+	t.Setenv("PROTOBAY_STORAGE_SQLITE_PATH", dbPath)
+	t.Setenv("PROTOBAY_STORAGE_METADATA_BACKEND", "sqlite")
+	t.Setenv("PROTOBAY_STORAGE_BLOBS_BACKEND", "fs")
+	t.Setenv("PROTOBAY_STORAGE_GC_GRACE", "24h")
+
+	ctx := context.Background()
+	meta, err := sqlite.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("sqlite.Open: %v", err)
+	}
+	blobs, err := blobfs.New(blobRoot)
+	if err != nil {
+		t.Fatalf("blobfs.New: %v", err)
+	}
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	oldTime := now.Add(-60 * 24 * time.Hour)
+	recentTime := now.Add(-2 * time.Hour)
+
+	mustUser := func(u storage.User) storage.User {
+		t.Helper()
+		if err := meta.CreateUser(ctx, u); err != nil {
+			t.Fatalf("CreateUser(%s): %v", u.Username, err)
+		}
+		return u
+	}
+	putBlob := func(content []byte) (string, []byte) {
+		t.Helper()
+		d := digest.Shake256(content)
+		key := hex.EncodeToString(d)
+		if err := blobs.Put(ctx, key, content); err != nil {
+			t.Fatalf("blobs.Put: %v", err)
+		}
+		return key, d
+	}
+	blobExists := func(key string) bool {
+		_, err := os.Stat(filepath.Join(blobRoot, "shake256", key[:2], key))
+		return err == nil
+	}
+
+	// 1. Old admin user: never reaped.
+	oldAdmin := mustUser(storage.User{
+		ID: storage.NewID(), Username: "oldadmin", Admin: true,
+		CreateTime: oldTime, UpdateTime: oldTime,
+	})
+	// 2. Recently created active user: not reaped.
+	activeFresh := mustUser(storage.User{
+		ID: storage.NewID(), Username: "active-fresh",
+		CreateTime: recentTime, UpdateTime: recentTime,
+	})
+	// 3. Old user with recently used token: not reaped.
+	activeTokUser := mustUser(storage.User{
+		ID: storage.NewID(), Username: "active-tok",
+		CreateTime: oldTime, UpdateTime: oldTime,
+	})
+	activeTok := storage.Token{
+		ID: storage.NewID(), UserID: activeTokUser.ID, Hash: auth.HashToken("active-tok-secret"),
+		Note: "ci", CreateTime: oldTime,
+	}
+	if err := meta.CreateToken(ctx, activeTok); err != nil {
+		t.Fatal(err)
+	}
+	if err := meta.TouchToken(ctx, activeTok.ID, recentTime); err != nil {
+		t.Fatal(err)
+	}
+	// 4. Old user deactivated recently (UpdateTime recent): not reaped.
+	activeDeact := mustUser(storage.User{
+		ID: storage.NewID(), Username: "active-deact",
+		CreateTime: oldTime, UpdateTime: oldTime,
+	})
+	activeDeact.Deactivated = true
+	activeDeact.UpdateTime = recentTime
+	if err := meta.UpdateUser(ctx, activeDeact); err != nil {
+		t.Fatal(err)
+	}
+
+	// 5. Idle user with 1 module, 1 commit (2 blobs), and 1 old token: will be reaped + blobs reclaimed.
+	idleSolo := mustUser(storage.User{
+		ID: storage.NewID(), Username: "idle-solo",
+		CreateTime: oldTime, UpdateTime: oldTime,
+	})
+	if err := meta.CreateToken(ctx, storage.Token{
+		ID: storage.NewID(), UserID: idleSolo.ID, Hash: auth.HashToken("idle-solo-tok"),
+		Note: "old", CreateTime: oldTime.Add(time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	idleSoloMod := storage.Module{
+		ID: storage.NewID(), OwnerID: idleSolo.ID, Name: "soloapi",
+		Visibility: storage.VisibilityPublic, State: storage.ModuleStateActive,
+		DefaultLabelName: "main", CreateTime: oldTime, UpdateTime: oldTime,
+	}
+	if err := meta.CreateModule(ctx, idleSoloMod); err != nil {
+		t.Fatal(err)
+	}
+	soloProtoKey, soloProtoDig := putBlob([]byte("syntax = \"proto3\"; package idle.solo.v1;\n"))
+	soloYAMLKey, soloYAMLDig := putBlob([]byte("version: v1\nname: bsr.test/idle-solo/soloapi\n"))
+	if err := meta.CreateCommit(ctx, storage.Commit{
+		ID: storage.NewID(), OwnerID: idleSolo.ID, ModuleID: idleSoloMod.ID,
+		B5Digest: digest.Shake256([]byte("solo-b5")), B4Digest: digest.Shake256([]byte("solo-b4")),
+		V1BufYAMLDigest: soloYAMLDig, CreatedByUserID: idleSolo.ID, CreateTime: oldTime.Add(2 * time.Hour),
+		Files: []storage.CommitFile{{Path: "solo.proto", Type: storage.FileTypeProto, Digest: soloProtoDig}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 6. Idle user whose commit is depended on by active-fresh's commit: must be skipped (ErrInUse), not abort reap.
+	idleInUse := mustUser(storage.User{
+		ID: storage.NewID(), Username: "idle-inuse",
+		CreateTime: oldTime, UpdateTime: oldTime,
+	})
+	idleInUseMod := storage.Module{
+		ID: storage.NewID(), OwnerID: idleInUse.ID, Name: "sharedlib",
+		Visibility: storage.VisibilityPublic, State: storage.ModuleStateActive,
+		DefaultLabelName: "main", CreateTime: oldTime, UpdateTime: oldTime,
+	}
+	if err := meta.CreateModule(ctx, idleInUseMod); err != nil {
+		t.Fatal(err)
+	}
+	inUseProtoKey, inUseProtoDig := putBlob([]byte("syntax = \"proto3\"; package idle.inuse.v1;\n"))
+	inUseYAMLKey, inUseYAMLDig := putBlob([]byte("version: v1\nname: bsr.test/idle-inuse/sharedlib\n"))
+	idleInUseCommit := storage.Commit{
+		ID: storage.NewID(), OwnerID: idleInUse.ID, ModuleID: idleInUseMod.ID,
+		B5Digest: digest.Shake256([]byte("inuse-b5")), B4Digest: digest.Shake256([]byte("inuse-b4")),
+		V1BufYAMLDigest: inUseYAMLDig, CreatedByUserID: idleInUse.ID, CreateTime: oldTime.Add(time.Hour),
+		Files: []storage.CommitFile{{Path: "lib.proto", Type: storage.FileTypeProto, Digest: inUseProtoDig}},
+	}
+	if err := meta.CreateCommit(ctx, idleInUseCommit); err != nil {
+		t.Fatal(err)
+	}
+
+	activeMod := storage.Module{
+		ID: storage.NewID(), OwnerID: activeFresh.ID, Name: "app",
+		Visibility: storage.VisibilityPublic, State: storage.ModuleStateActive,
+		DefaultLabelName: "main", CreateTime: recentTime, UpdateTime: recentTime,
+	}
+	if err := meta.CreateModule(ctx, activeMod); err != nil {
+		t.Fatal(err)
+	}
+	activeProtoKey, activeProtoDig := putBlob([]byte("syntax = \"proto3\"; package active.app.v1;\n"))
+	activeYAMLKey, activeYAMLDig := putBlob([]byte("version: v1\nname: bsr.test/active-fresh/app\n"))
+	if err := meta.CreateCommit(ctx, storage.Commit{
+		ID: storage.NewID(), OwnerID: activeFresh.ID, ModuleID: activeMod.ID,
+		B5Digest: digest.Shake256([]byte("active-b5")), B4Digest: digest.Shake256([]byte("active-b4")),
+		V1BufYAMLDigest: activeYAMLDig, CreatedByUserID: activeFresh.ID, CreateTime: recentTime,
+		Files: []storage.CommitFile{{Path: "app.proto", Type: storage.FileTypeProto, Digest: activeProtoDig}},
+		Deps:  []storage.CommitDep{{CommitID: idleInUseCommit.ID, Direct: true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = meta.Close()
+
+	c := defaultCLI()
+	var out, errOut bytes.Buffer
+
+	// Step 1: Real run without --yes refuses with exit 2 and deletes nothing.
+	if code := c.run(ctx, []string{"user", "reap", "--older-than", "30d", "--config", cfgPath}, &out, &errOut); code != 2 {
+		t.Fatalf("user reap without --yes exit=%d, want 2 (stderr=%q)", code, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "--yes") {
+		t.Fatalf("expected stderr to mention --yes, got %q", errOut.String())
+	}
+
+	// Step 2: --dry-run lists inactive users and totals without deleting anything.
+	out.Reset()
+	errOut.Reset()
+	if code := c.run(ctx, []string{"user", "reap", "--older-than", "30d", "--dry-run", "--config", cfgPath}, &out, &errOut); code != 0 {
+		t.Fatalf("user reap --dry-run exit=%d stderr=%q", code, errOut.String())
+	}
+	dryOut := out.String()
+	if !strings.Contains(dryOut, "USERNAME\tID\tLAST_ACTIVITY\tMODULES\tTOKENS") {
+		t.Fatalf("dry-run missing header:\n%s", dryOut)
+	}
+	if !strings.Contains(dryOut, "idle-solo\t"+idleSolo.ID) || !strings.Contains(dryOut, "idle-inuse\t"+idleInUse.ID) {
+		t.Fatalf("dry-run missing expected idle users:\n%s", dryOut)
+	}
+	for _, keep := range []string{"oldadmin", "active-fresh", "active-tok", "active-deact"} {
+		if strings.Contains(dryOut, keep) {
+			t.Fatalf("dry-run unexpectedly listed %q:\n%s", keep, dryOut)
+		}
+	}
+	if !strings.Contains(dryOut, "dry-run: 2 inactive users (2 modules, 1 tokens)") {
+		t.Fatalf("dry-run missing expected totals:\n%s", dryOut)
+	}
+	// Verify dry-run deleted nothing.
+	if !blobExists(soloProtoKey) || !blobExists(soloYAMLKey) {
+		t.Fatal("dry-run deleted blobs")
+	}
+
+	// Step 3: Real reap with --yes and --grace 0s reaps idle-solo, skips idle-inuse,
+	// reclaims idle-solo's blobs, and preserves active/admin users and their blobs.
+	out.Reset()
+	errOut.Reset()
+	if code := c.run(ctx, []string{"user", "reap", "--older-than", "30d", "--yes", "--grace", "0s", "--config", cfgPath}, &out, &errOut); code != 0 {
+		t.Fatalf("user reap --yes exit=%d stderr=%q", code, errOut.String())
+	}
+	reapOut := out.String()
+	if !strings.Contains(reapOut, "reaped user idle-solo") {
+		t.Fatalf("reap stdout missing idle-solo:\n%s", reapOut)
+	}
+	if !strings.Contains(errOut.String(), "skipped user idle-inuse") {
+		t.Fatalf("reap stderr missing skipped idle-inuse:\n%s", errOut.String())
+	}
+	if !strings.Contains(reapOut, "summary: reaped 1 users, skipped 1 users; reclaimed 2 blobs") {
+		t.Fatalf("unexpected reap summary:\n%s", reapOut)
+	}
+
+	// Verify DB state.
+	meta, err = sqlite.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer meta.Close()
+	if _, err := meta.GetUserByID(ctx, idleSolo.ID); err == nil {
+		t.Fatal("idle-solo still exists after reap")
+	}
+	for _, preserved := range []storage.User{oldAdmin, activeFresh, activeTokUser, activeDeact, idleInUse} {
+		if _, err := meta.GetUserByID(ctx, preserved.ID); err != nil {
+			t.Fatalf("user %s was unexpectedly deleted: %v", preserved.Username, err)
+		}
+	}
+
+	// Verify blob state: idle-solo blobs reclaimed; active and idle-inuse blobs preserved.
+	for _, gone := range []string{soloProtoKey, soloYAMLKey} {
+		if blobExists(gone) {
+			t.Fatalf("orphaned blob %s was not reclaimed by chained blob GC", gone)
+		}
+	}
+	for _, kept := range []string{inUseProtoKey, inUseYAMLKey, activeProtoKey, activeYAMLKey} {
+		if !blobExists(kept) {
+			t.Fatalf("referenced blob %s was unexpectedly deleted", kept)
+		}
+	}
+}
+
+func TestUserReapDefaultGraceFromConfig(t *testing.T) {
+	dir := t.TempDir()
+	dataDir := filepath.Join(dir, "data")
+	dbPath := filepath.Join(dataDir, "protobay.db")
+	blobRoot := filepath.Join(dataDir, "blobs")
+	cfgPath := filepath.Join(dir, "protobay.yaml")
+	cfgYAML := fmt.Sprintf("storage:\n  data_dir: %q\n  sqlite_path: %q\n  gc_grace: 24h\n", dataDir, dbPath)
+	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PROTOBAY_STORAGE_DATA_DIR", dataDir)
+	t.Setenv("PROTOBAY_STORAGE_SQLITE_PATH", dbPath)
+	t.Setenv("PROTOBAY_STORAGE_METADATA_BACKEND", "sqlite")
+	t.Setenv("PROTOBAY_STORAGE_BLOBS_BACKEND", "fs")
+	t.Setenv("PROTOBAY_STORAGE_GC_GRACE", "24h")
+
+	ctx := context.Background()
+	meta, err := sqlite.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobs, err := blobfs.New(blobRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	oldTime := now.Add(-60 * 24 * time.Hour)
+
+	idle := storage.User{ID: storage.NewID(), Username: "idle-old", CreateTime: oldTime, UpdateTime: oldTime}
+	if err := meta.CreateUser(ctx, idle); err != nil {
+		t.Fatal(err)
+	}
+	mod := storage.Module{
+		ID: storage.NewID(), OwnerID: idle.ID, Name: "m",
+		Visibility: storage.VisibilityPublic, State: storage.ModuleStateActive,
+		DefaultLabelName: "main", CreateTime: oldTime, UpdateTime: oldTime,
+	}
+	if err := meta.CreateModule(ctx, mod); err != nil {
+		t.Fatal(err)
+	}
+
+	// Write two blobs for the commit: backdate proto blob past 24h grace, keep yaml blob fresh
+	// (simulating a recent unreferenced upload protected by cfg.Storage.GCGrace).
+	protoContent := []byte("syntax = \"proto3\"; package grace.v1;\n")
+	yamlContent := []byte("version: v1\nname: bsr.test/idle-old/m\n")
+	protoDig := digest.Shake256(protoContent)
+	yamlDig := digest.Shake256(yamlContent)
+	protoKey := hex.EncodeToString(protoDig)
+	yamlKey := hex.EncodeToString(yamlDig)
+	if err := blobs.Put(ctx, protoKey, protoContent); err != nil {
+		t.Fatal(err)
+	}
+	if err := blobs.Put(ctx, yamlKey, yamlContent); err != nil {
+		t.Fatal(err)
+	}
+	oldBlobTime := now.Add(-48 * time.Hour)
+	if err := os.Chtimes(filepath.Join(blobRoot, "shake256", protoKey[:2], protoKey), oldBlobTime, oldBlobTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := meta.CreateCommit(ctx, storage.Commit{
+		ID: storage.NewID(), OwnerID: idle.ID, ModuleID: mod.ID,
+		B5Digest: digest.Shake256([]byte("g-b5")), B4Digest: digest.Shake256([]byte("g-b4")),
+		V1BufYAMLDigest: yamlDig, CreatedByUserID: idle.ID, CreateTime: oldTime,
+		Files: []storage.CommitFile{{Path: "g.proto", Type: storage.FileTypeProto, Digest: protoDig}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = meta.Close()
+
+	// Run without --grace: defaults to storage.gc_grace (24h).
+	var out, errOut bytes.Buffer
+	if code := defaultCLI().run(ctx, []string{"user", "reap", "--older-than", "720h", "--yes", "--config", cfgPath}, &out, &errOut); code != 0 {
+		t.Fatalf("user reap default grace exit=%d stderr=%q", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "summary: reaped 1 users, skipped 0 users; reclaimed 1 blobs") {
+		t.Fatalf("unexpected summary:\n%s", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(blobRoot, "shake256", protoKey[:2], protoKey)); err == nil {
+		t.Fatal("old orphaned blob was not reclaimed")
+	}
+	if _, err := os.Stat(filepath.Join(blobRoot, "shake256", yamlKey[:2], yamlKey)); err != nil {
+		t.Fatalf("fresh blob should be protected by storage.gc_grace=24h: %v", err)
 	}
 }

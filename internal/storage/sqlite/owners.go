@@ -110,6 +110,71 @@ func (s *Store) ListUsers(ctx context.Context) ([]storage.User, error) {
 	return out, nil
 }
 
+// ListInactiveUsers returns non-admin users whose most recent activity is
+// strictly before cutoff, ordered by last_activity ASC, lower(username) ASC, id ASC.
+func (s *Store) ListInactiveUsers(ctx context.Context, cutoff time.Time) ([]storage.InactiveUser, error) {
+	const query = `WITH activity AS (
+  SELECT
+    o.id,
+    o.name,
+    u.is_admin,
+    u.deactivated,
+    o.create_time,
+    o.update_time,
+    MAX(
+      o.create_time,
+      o.update_time,
+      COALESCE((SELECT MAX(t.create_time) FROM tokens t WHERE t.user_id = u.id), o.create_time),
+      COALESCE((SELECT MAX(t.last_used_time) FROM tokens t WHERE t.user_id = u.id), o.create_time),
+      COALESCE((SELECT MAX(c.create_time) FROM commits c WHERE c.owner_id = u.id OR c.created_by_user_id = u.id), o.create_time)
+    ) AS last_activity,
+    (SELECT COUNT(*) FROM modules m WHERE m.owner_id = u.id) AS module_count,
+    (SELECT COUNT(*) FROM tokens t WHERE t.user_id = u.id) AS token_count
+  FROM users u
+  JOIN owners o ON o.id = u.id
+  WHERE u.is_admin = 0
+)
+SELECT id, name, is_admin, deactivated, create_time, update_time, last_activity, module_count, token_count
+FROM activity
+WHERE last_activity < ?
+ORDER BY last_activity ASC, lower(name) ASC, id ASC`
+
+	rows, err := s.q.QueryContext(ctx, query, micros(cutoff))
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: list inactive users: %w", err)
+	}
+	defer rows.Close()
+
+	var out []storage.InactiveUser
+	for rows.Next() {
+		var (
+			iu                           storage.InactiveUser
+			create, update, lastActivity int64
+		)
+		if err := rows.Scan(
+			&iu.ID,
+			&iu.Username,
+			&iu.Admin,
+			&iu.Deactivated,
+			&create,
+			&update,
+			&lastActivity,
+			&iu.ModuleCount,
+			&iu.TokenCount,
+		); err != nil {
+			return nil, mapReadErr(err)
+		}
+		iu.CreateTime = fromMicros(create)
+		iu.UpdateTime = fromMicros(update)
+		iu.LastActivity = fromMicros(lastActivity)
+		out = append(out, iu)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("sqlite: list inactive users: %w", err)
+	}
+	return out, nil
+}
+
 // UpdateUser persists Admin, Deactivated and UpdateTime.
 func (s *Store) UpdateUser(ctx context.Context, u storage.User) error {
 	return s.withTx(ctx, func(tx *Store) error {

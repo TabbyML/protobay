@@ -7,11 +7,15 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/blobgc"
+	"github.com/icycodes/protobay/internal/config"
 	"github.com/icycodes/protobay/internal/deviceflow"
 	"github.com/icycodes/protobay/internal/storage"
 )
@@ -24,6 +28,7 @@ const (
   protobay user deactivate <name> [--config <path>]
   protobay user activate <name> [--config <path>]
   protobay user delete <name> --yes [--config <path>]
+  protobay user reap --older-than <duration> [--dry-run] [--yes] [--grace <duration>] [--config <path>]
 `
 	tokenUsage = `Usage:
   protobay token create --user <name> [--note <text>] [--expires <duration>] [--config <path>]
@@ -50,6 +55,8 @@ func (c cli) runUser(ctx context.Context, args []string, stdout, stderr io.Write
 		return c.runUserSetDeactivated(ctx, "user activate", args[1:], false, stdout, stderr)
 	case "delete":
 		return c.runUserDelete(ctx, args[1:], stdout, stderr)
+	case "reap":
+		return c.runUserReap(ctx, args[1:], stdout, stderr)
 	default:
 		fmt.Fprint(stderr, userUsage)
 		return 2
@@ -299,6 +306,189 @@ func (c cli) runUserDelete(ctx context.Context, args []string, stdout, stderr io
 	}
 	fmt.Fprintf(stdout, "deleted user %s (id=%s)\n", user.Username, user.ID)
 	return 0
+}
+
+// runUserReap finds non-admin users whose most recent activity is older than
+// --older-than, deletes them transactionally (skipping users whose commits are
+// depended on by another owner), and chains into blob GC to reclaim orphaned blobs.
+func (c cli) runUserReap(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("user reap", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	configPath := flags.String("config", "", "path to the YAML config file")
+	olderThanStr := flags.String("older-than", "", "reap non-admin users inactive for longer than this duration (e.g. 720h, 30d)")
+	dryRun := flags.Bool("dry-run", false, "list inactive users without deleting anything")
+	yes := flags.Bool("yes", false, "confirm deletion of inactive users and their owned data")
+	grace := flags.Duration("grace", blobgc.DefaultGrace, "only delete unreferenced blobs older than this during post-reap GC")
+
+	pos, err := parseFlagsInterspersed(flags, args)
+	if err != nil {
+		return 2
+	}
+	if len(pos) != 0 {
+		fmt.Fprint(stderr, userUsage)
+		return 2
+	}
+	if *olderThanStr == "" {
+		fmt.Fprintln(stderr, "protobay: --older-than is required")
+		return 2
+	}
+	olderThan, err := parseAgeDuration(*olderThanStr)
+	if err != nil {
+		fmt.Fprintf(stderr, "protobay: invalid --older-than duration %q: %v\n", *olderThanStr, err)
+		return 2
+	}
+	if *grace < 0 {
+		fmt.Fprintln(stderr, "protobay: --grace must not be negative")
+		return 2
+	}
+	graceSet := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "grace" {
+			graceSet = true
+		}
+	})
+	if !*dryRun && !*yes {
+		fmt.Fprintln(stderr, "protobay: refusing to reap users without --yes (pass --yes to confirm deletion, or --dry-run to preview)")
+		return 2
+	}
+
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "protobay: %v\n", err)
+		return 1
+	}
+	effectiveGrace := time.Duration(cfg.Storage.GCGrace)
+	if graceSet {
+		effectiveGrace = *grace
+	}
+
+	openMeta := c.openMeta
+	if openMeta == nil {
+		openMeta = openMetadataStore
+	}
+	meta, err := openMeta(ctx, cfg.Storage)
+	if err != nil {
+		fmt.Fprintf(stderr, "protobay: open metadata store: %v\n", err)
+		return 1
+	}
+	defer meta.Close()
+
+	var blobs storage.BlobStore
+	if !*dryRun {
+		openBlobs := c.openBlobs
+		if openBlobs == nil {
+			openBlobs = openBlobStore
+		}
+		blobs, err = openBlobs(cfg.Storage)
+		if err != nil {
+			fmt.Fprintf(stderr, "protobay: open blob store: %v\n", err)
+			return 1
+		}
+	}
+
+	cutoff := time.Now().UTC().Add(-olderThan)
+	inactive, err := meta.ListInactiveUsers(ctx, cutoff)
+	if err != nil {
+		fmt.Fprintf(stderr, "protobay: list inactive users: %v\n", err)
+		return 1
+	}
+
+	if *dryRun {
+		var totalModules, totalTokens int
+		fmt.Fprintln(stdout, "USERNAME\tID\tLAST_ACTIVITY\tMODULES\tTOKENS")
+		for _, u := range inactive {
+			totalModules += u.ModuleCount
+			totalTokens += u.TokenCount
+			fmt.Fprintf(stdout, "%s\t%s\t%s\t%d\t%d\n",
+				u.Username,
+				u.ID,
+				u.LastActivity.UTC().Format(time.RFC3339),
+				u.ModuleCount,
+				u.TokenCount,
+			)
+		}
+		fmt.Fprintf(stdout, "dry-run: %d inactive users (%d modules, %d tokens) older than %s (cutoff %s) would be reaped\n",
+			len(inactive), totalModules, totalTokens, *olderThanStr, cutoff.Format(time.RFC3339))
+		return 0
+	}
+
+	var reaped, skipped, failed int
+	for _, u := range inactive {
+		if err := meta.DeleteUser(ctx, u.ID); err != nil {
+			switch {
+			case errors.Is(err, storage.ErrInUse):
+				skipped++
+				fmt.Fprintf(stderr, "protobay: skipped user %s (id=%s): commits in another owner's module depend on this user's modules\n", u.Username, u.ID)
+			case errors.Is(err, storage.ErrNotFound):
+				skipped++
+				fmt.Fprintf(stderr, "protobay: skipped user %s (id=%s): user no longer exists\n", u.Username, u.ID)
+			default:
+				failed++
+				fmt.Fprintf(stderr, "protobay: delete user %s (id=%s): %v\n", u.Username, u.ID, err)
+			}
+			continue
+		}
+		reaped++
+		fmt.Fprintf(stdout, "reaped user %s (id=%s, last_activity=%s, modules=%d, tokens=%d)\n",
+			u.Username, u.ID, u.LastActivity.UTC().Format(time.RFC3339), u.ModuleCount, u.TokenCount)
+	}
+
+	gcRes, gcErr := blobgc.New(meta, blobs).RunOnce(ctx, effectiveGrace)
+	if gcErr != nil {
+		fmt.Fprintf(stderr, "protobay: blob gc: %v\n", gcErr)
+	}
+	for _, de := range gcRes.Errors {
+		fmt.Fprintf(stderr, "protobay: delete blob %s: %v\n", de.Key, de.Err)
+	}
+	fmt.Fprintf(stdout, "summary: reaped %d users, skipped %d users; reclaimed %d blobs (%d bytes)\n",
+		reaped, skipped, gcRes.Deleted, gcRes.DeletedBytes)
+	if failed > 0 || gcErr != nil || len(gcRes.Errors) > 0 {
+		return 1
+	}
+	return 0
+}
+
+// parseAgeDuration parses a positive duration string for --older-than.
+// It accepts standard Go durations (e.g. "720h", "30m") as well as a leading
+// day component such as "30d" or "7d12h" (1d = 24h).
+func parseAgeDuration(raw string) (time.Duration, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, errors.New("empty duration")
+	}
+	if d, err := time.ParseDuration(s); err == nil {
+		if d <= 0 {
+			return 0, errors.New("must be positive")
+		}
+		return d, nil
+	}
+	if idx := strings.IndexByte(s, 'd'); idx > 0 {
+		days, err := strconv.ParseInt(s[:idx], 10, 64)
+		if err != nil || days <= 0 {
+			return 0, errors.New("must be a positive duration")
+		}
+		const maxDays = math.MaxInt64 / int64(24*time.Hour)
+		if days > maxDays {
+			return 0, errors.New("duration overflows")
+		}
+		total := time.Duration(days) * 24 * time.Hour
+		rest := s[idx+1:]
+		if rest != "" {
+			if strings.HasPrefix(rest, "+") || strings.HasPrefix(rest, "-") {
+				return 0, errors.New("invalid duration")
+			}
+			rem, err := time.ParseDuration(rest)
+			if err != nil || rem < 0 {
+				return 0, errors.New("invalid duration")
+			}
+			if total > math.MaxInt64-rem {
+				return 0, errors.New("duration overflows")
+			}
+			total += rem
+		}
+		return total, nil
+	}
+	return 0, errors.New("invalid duration")
 }
 
 func (c cli) runToken(ctx context.Context, args []string, stdout, stderr io.Writer) int {

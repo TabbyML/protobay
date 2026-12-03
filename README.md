@@ -109,6 +109,8 @@ protobay user set-password <name> --password-stdin \
 protobay user deactivate <name> [--config <path>]                deactivate a user
 protobay user activate <name> [--config <path>]                  reactivate a user
 protobay user delete <name> --yes [--config <path>]              delete a user and their owned data
+protobay user reap --older-than <duration> [--dry-run] [--yes] \
+     [--grace <duration>] [--config <path>]                  reap idle non-admin users and run blob GC
 
 protobay token create --user <name> [--note <text>] \
      [--expires <duration>] [--config <path>]                mint a token (printed once)
@@ -158,6 +160,21 @@ To run the same garbage collector automatically inside `protobay serve`, set
 the scanned/deleted counts, bytes reclaimed, and status via structured logs, and stops cleanly
 on shutdown. Scheduled GC assumes a single writer (no distributed lock): with multiple replicas,
 enable it on at most one replica or run `protobay blob gc` from an external scheduler.
+
+Idle-user reaping example:
+
+```sh
+./bin/protobay user reap --older-than 30d --dry-run --config protobay.yaml   # preview idle users
+./bin/protobay user reap --older-than 30d --yes --config protobay.yaml       # delete them and run blob GC
+```
+
+`user reap` finds non-admin users whose most recent activity (account creation/update, token
+creation or last use, or commits on their modules or authored by them) is strictly older than
+`--older-than` (accepts Go durations such as `720h` or day suffixes such as `30d`). Admin
+users are never reaped, and any user whose commits are depended on by another owner's module
+is skipped rather than aborting the pass. `--dry-run` lists candidates and totals without
+deleting; a real run requires `--yes` and chains into blob GC using `--grace` (defaulting to
+`storage.gc_grace`) to reclaim orphaned blobs.
 
 ### Health endpoints
 
