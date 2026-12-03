@@ -43,11 +43,58 @@ func TestAuthorizationURL(t *testing.T) {
 	}
 }
 
+func TestExchangeCodeFormCredentials(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("method = %s, want POST", r.Method)
+		}
+		if r.Header.Get("Authorization") != "" {
+			t.Errorf("unexpected Authorization header %q; credentials must be in form body", r.Header.Get("Authorization"))
+		}
+		if r.Header.Get("Accept") != "application/json" {
+			t.Errorf("Accept = %q, want application/json", r.Header.Get("Accept"))
+		}
+		if r.FormValue("client_id") != "cid" || r.FormValue("client_secret") != "csec" {
+			t.Errorf("form client credentials = (%q, %q), want (cid, csec)", r.FormValue("client_id"), r.FormValue("client_secret"))
+			http.Error(w, "invalid client", http.StatusUnauthorized)
+			return
+		}
+		if r.FormValue("grant_type") != "authorization_code" ||
+			r.FormValue("code") != "code-123" ||
+			r.FormValue("redirect_uri") != "https://reg.example.com/cb" ||
+			r.FormValue("code_verifier") != "verifier-123" {
+			t.Errorf("unexpected form values: %v", r.PostForm)
+			http.Error(w, "bad form", http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok-xyz"})
+	}))
+	defer srv.Close()
+
+	c := New(config.OAuth2Provider{
+		ID:            "github",
+		ClientID:      "cid",
+		ClientSecret:  "csec",
+		TokenEndpoint: srv.URL,
+	}, "https://reg.example.com/cb")
+
+	tok, err := c.ExchangeCode(context.Background(), "code-123", "verifier-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tok != "tok-xyz" {
+		t.Fatalf("access_token = %q, want tok-xyz", tok)
+	}
+}
+
 func TestFetchIdentityNumericSubject(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer tok" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
+		}
+		if r.Header.Get("User-Agent") != "protobay" {
+			t.Errorf("User-Agent = %q, want protobay", r.Header.Get("User-Agent"))
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"login": "octocat", "id": json.Number("42")})
 	}))

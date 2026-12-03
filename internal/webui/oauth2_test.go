@@ -35,13 +35,16 @@ func newMockOAuth2Provider(t *testing.T, clientID, clientSecret string) *mockOAu
 	p := &mockOAuth2Provider{clientID: clientID, clientSecret: clientSecret, username: "alice", subject: "1"}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
-		user, pass, ok := r.BasicAuth()
-		if !ok || user != p.clientID || pass != p.clientSecret {
-			http.Error(w, "invalid client auth", http.StatusUnauthorized)
+		if r.Header.Get("Authorization") != "" {
+			http.Error(w, "unexpected authorization header", http.StatusBadRequest)
 			return
 		}
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, "bad form", http.StatusBadRequest)
+			return
+		}
+		if r.FormValue("client_id") != p.clientID || r.FormValue("client_secret") != p.clientSecret {
+			http.Error(w, "invalid client auth", http.StatusUnauthorized)
 			return
 		}
 		if r.PostForm.Get("grant_type") != "authorization_code" || r.PostForm.Get("code") != "mock-auth-code" {
@@ -64,6 +67,10 @@ func newMockOAuth2Provider(t *testing.T, clientID, clientSecret string) *mockOAu
 	mux.HandleFunc("GET /user", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer mock-access-token" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if r.Header.Get("User-Agent") != "protobay" {
+			http.Error(w, "missing user-agent", http.StatusForbidden)
 			return
 		}
 		p.mu.Lock()
@@ -350,5 +357,44 @@ func TestOAuth2RejectsReservedUsername(t *testing.T) {
 	wantPage(t, r, "reserved username", http.StatusBadRequest, msgOAuth2InvalidUser)
 	if b.cookie(t, sessionCookieName) != "" {
 		t.Fatal("session issued for a reserved username")
+	}
+}
+
+func TestOAuth2NormalizesMixedCaseUsername(t *testing.T) {
+	p := newMockOAuth2Provider(t, "c1", "s1")
+	p.setIdentity("OctoCat", "42")
+	env, srv := newOAuth2Env(t, oauth2Cfg("github", p, false, true))
+	b := newBrowser(t, srv.URL)
+
+	state := startOAuth2(t, b, "github", p, false, "/")
+	r := b.get(t, "/login/oauth2/github/callback?code=mock-auth-code&state="+url.QueryEscape(state))
+	if r.status != http.StatusSeeOther {
+		t.Fatalf("callback = %d\n%s", r.status, r.body)
+	}
+	ctx := context.Background()
+	u, err := env.meta.GetUserByUsername(ctx, "octocat")
+	if err != nil {
+		t.Fatalf("GetUserByUsername(octocat): %v", err)
+	}
+	id, err := env.meta.GetExternalIdentity(ctx, "github", "42")
+	if err != nil || id.UserID != u.ID {
+		t.Fatalf("identity = %+v, %v; want user %s", id, err, u.ID)
+	}
+	wantPage(t, b.get(t, "/"), "/", http.StatusOK, `id="viewer-name">octocat<`)
+}
+
+func TestOAuth2StateBoundToProvider(t *testing.T) {
+	p := newMockOAuth2Provider(t, "c1", "s1")
+	_, srv := newOAuth2Env(t,
+		oauth2Cfg("alpha", p, false, true),
+		oauth2Cfg("beta", p, false, true),
+	)
+	b := newBrowser(t, srv.URL)
+
+	state := startOAuth2(t, b, "alpha", p, false, "/")
+	r := b.get(t, "/login/oauth2/beta/callback?code=mock-auth-code&state="+url.QueryEscape(state))
+	wantPage(t, r, "cross-provider state replay", http.StatusBadRequest, msgOAuth2StateRejected)
+	if b.cookie(t, sessionCookieName) != "" {
+		t.Fatal("session issued for a state from another provider")
 	}
 }

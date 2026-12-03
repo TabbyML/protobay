@@ -542,7 +542,7 @@ func (h *Handler) oauth2Start(w http.ResponseWriter, r *http.Request, provider s
 		h.renderError(w, r, http.StatusInternalServerError)
 		return
 	}
-	state, err := h.signAuthState(purposeOAuth2State, nonce, next, verifier)
+	state, err := h.signAuthState(purposeOAuth2State+":"+client.ID(), nonce, next, verifier)
 	if err != nil {
 		h.logger.Error("webui oauth2 state", "error", err)
 		h.renderError(w, r, http.StatusInternalServerError)
@@ -586,7 +586,7 @@ func (h *Handler) oauth2Callback(w http.ResponseWriter, r *http.Request, provide
 		h.renderLogin(w, r, http.StatusBadRequest, loginData{Next: "/", Error: "Missing authorization code or state."})
 		return
 	}
-	nonce, nextRaw, verifier, err := h.verifyAuthState(purposeOAuth2State, state)
+	nonce, nextRaw, verifier, err := h.verifyAuthState(purposeOAuth2State+":"+client.ID(), state)
 	if err != nil {
 		h.clearCookie(w, r, oauth2StateCookieName)
 		h.renderLogin(w, r, http.StatusBadRequest, loginData{Next: "/", Error: msgOAuth2StateRejected})
@@ -619,6 +619,7 @@ func (h *Handler) oauth2Callback(w http.ResponseWriter, r *http.Request, provide
 		h.renderLogin(w, r, http.StatusBadGateway, loginData{Next: next, Error: msgOAuth2Failed})
 		return
 	}
+	username = strings.ToLower(strings.TrimSpace(username))
 	if err := oidc.ValidateUsername(username); err != nil {
 		h.clearCookie(w, r, oauth2StateCookieName)
 		h.logger.WarnContext(ctx, "webui oauth2 username rejected", "provider", client.ID(), "username", username, "error", err)

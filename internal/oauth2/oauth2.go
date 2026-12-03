@@ -96,13 +96,17 @@ func (c *Client) AuthorizationURL(state, codeChallenge string) (string, error) {
 	return authURL.String(), nil
 }
 
-// ExchangeCode trades an authorization code for an access token. The client
-// authenticates with HTTP Basic; codeVerifier is sent when non-empty (PKCE).
+// ExchangeCode trades an authorization code for an access token. Client
+// credentials are sent in the application/x-www-form-urlencoded request body
+// (RFC 6749 §2.3.1, required by GitHub and accepted by GitLab/Gitea);
+// codeVerifier is sent when non-empty (PKCE).
 func (c *Client) ExchangeCode(ctx context.Context, code, codeVerifier string) (string, error) {
 	form := url.Values{
-		"grant_type":   {"authorization_code"},
-		"code":         {code},
-		"redirect_uri": {c.redirectURL},
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"redirect_uri":  {c.redirectURL},
+		"client_id":     {c.cfg.ClientID},
+		"client_secret": {c.cfg.ClientSecret},
 	}
 	if codeVerifier != "" {
 		form.Set("code_verifier", codeVerifier)
@@ -113,7 +117,6 @@ func (c *Client) ExchangeCode(ctx context.Context, code, codeVerifier string) (s
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	req.SetBasicAuth(c.cfg.ClientID, c.cfg.ClientSecret)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -145,6 +148,7 @@ func (c *Client) FetchIdentity(ctx context.Context, accessToken string) (usernam
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "protobay")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
