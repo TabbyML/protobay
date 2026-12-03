@@ -104,6 +104,244 @@ func testUserCRUD(t *testing.T, s storage.MetadataStore) {
 	}
 }
 
+func testListUsers(t *testing.T, s storage.MetadataStore) {
+	ctx := context.Background()
+
+	got, err := s.ListUsers(ctx)
+	if err != nil {
+		t.Fatalf("ListUsers empty: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("ListUsers empty = %+v, want none", got)
+	}
+
+	// Organizations must not appear in ListUsers.
+	mustCreateOrg(t, s, "acme", baseTime)
+
+	charlie := storage.User{ID: storage.NewID(), Username: "charlie", Admin: false, Deactivated: true,
+		CreateTime: baseTime.Add(2 * time.Second), UpdateTime: baseTime.Add(5 * time.Second)}
+	alice := storage.User{ID: storage.NewID(), Username: "Alice", Admin: true, Deactivated: false,
+		CreateTime: baseTime, UpdateTime: baseTime.Add(time.Second)}
+	bob := storage.User{ID: storage.NewID(), Username: "bob", Admin: false, Deactivated: false,
+		CreateTime: baseTime.Add(time.Second), UpdateTime: baseTime.Add(3 * time.Second)}
+
+	for _, u := range []storage.User{charlie, alice, bob} {
+		if err := s.CreateUser(ctx, u); err != nil {
+			t.Fatalf("CreateUser(%s): %v", u.Username, err)
+		}
+	}
+
+	got, err = s.ListUsers(ctx)
+	if err != nil {
+		t.Fatalf("ListUsers: %v", err)
+	}
+	want := []storage.User{alice, bob, charlie}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ListUsers = %+v, want %+v", got, want)
+	}
+}
+
+func testDeleteUser(t *testing.T, s storage.MetadataStore) {
+	ctx := context.Background()
+
+	// Missing user => ErrNotFound.
+	if err := s.DeleteUser(ctx, "missing"); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("DeleteUser(missing) err = %v, want ErrNotFound", err)
+	}
+
+	// Organizations cannot be deleted with DeleteUser => ErrNotFound and org stays intact.
+	org := mustCreateOrg(t, s, "acme", baseTime)
+	if err := s.DeleteUser(ctx, org.ID); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("DeleteUser(org) err = %v, want ErrNotFound", err)
+	}
+	if _, err := s.GetOwnerByID(ctx, org.ID); err != nil {
+		t.Fatalf("org missing after DeleteUser(org): %v", err)
+	}
+
+	alice := mustCreateUser(t, s, "alice")
+	bob := mustCreateUser(t, s, "bob")
+
+	// Tokens for alice and bob.
+	aliceTok := storage.Token{ID: storage.NewID(), UserID: alice.ID, Hash: hash32("alice-tok"), Note: "laptop", CreateTime: baseTime}
+	bobTok := storage.Token{ID: storage.NewID(), UserID: bob.ID, Hash: hash32("bob-tok"), Note: "ci", CreateTime: baseTime}
+	if err := s.CreateToken(ctx, aliceTok); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateToken(ctx, bobTok); err != nil {
+		t.Fatal(err)
+	}
+
+	// Two modules owned by alice, where m2 depends on m1 (internal cross-module dep),
+	// with files, commits, and labels + label history.
+	m1 := mustCreateModule(t, s, alice.ID, "base")
+	m2 := mustCreateModule(t, s, alice.ID, "app")
+	c1 := newCommit(m1, alice.ID, "alice-c1", baseTime)
+	c1.Files = []storage.CommitFile{{Path: "base.proto", Type: storage.FileTypeProto, Digest: digest("base-file")}}
+	mustCreateCommit(t, s, c1)
+
+	c2 := newCommit(m2, alice.ID, "alice-c2", baseTime.Add(time.Second))
+	c2.Files = []storage.CommitFile{{Path: "app.proto", Type: storage.FileTypeProto, Digest: digest("app-file")}}
+	c2.Deps = []storage.CommitDep{{CommitID: c1.ID, Direct: true}}
+	mustCreateCommit(t, s, c2)
+
+	aliceLabel, err := s.UpsertLabel(ctx, m2.ID, "main", c2.ID, alice.ID, baseTime.Add(2*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Bob also has his own module/commit.
+	bobMod := mustCreateModule(t, s, bob.ID, "bobmod")
+	bobCommit := mustCreateCommit(t, s, newCommit(bobMod, bob.ID, "bob-c1", baseTime))
+
+	// Org memberships for alice and bob; alice also authors a commit and label in the org's module.
+	if err := s.PutOrgMember(ctx, storage.OrgMember{OrgID: org.ID, UserID: alice.ID, Role: storage.OrgRoleOwner, CreateTime: baseTime, UpdateTime: baseTime}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutOrgMember(ctx, storage.OrgMember{OrgID: org.ID, UserID: bob.ID, Role: storage.OrgRoleMember, CreateTime: baseTime, UpdateTime: baseTime}); err != nil {
+		t.Fatal(err)
+	}
+	orgMod := mustCreateModule(t, s, org.ID, "shared")
+	orgCommit := mustCreateCommit(t, s, newCommit(orgMod, alice.ID, "org-c1", baseTime))
+	orgLabel, err := s.UpsertLabel(ctx, orgMod.ID, "main", orgCommit.ID, alice.ID, baseTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// External identities for alice and bob.
+	if err := s.CreateExternalIdentity(ctx, storage.ExternalIdentity{Provider: "github", Subject: "alice-sub", UserID: alice.ID, CreateTime: baseTime}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateExternalIdentity(ctx, storage.ExternalIdentity{Provider: "github", Subject: "bob-sub", UserID: bob.ID, CreateTime: baseTime}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Device authorizations for alice and bob.
+	aliceDev := storage.DeviceAuthorization{
+		ID: storage.NewID(), DeviceCodeHash: hash32("alice-dev"), UserCode: "ALICECOD",
+		ClientID: "c1", ClientName: "buf", Status: storage.DeviceAuthorizationApproved,
+		UserID: alice.ID, CreateTime: baseTime, ExpireTime: baseTime.Add(time.Hour),
+	}
+	bobDev := storage.DeviceAuthorization{
+		ID: storage.NewID(), DeviceCodeHash: hash32("bob-dev"), UserCode: "BOBCODE1",
+		ClientID: "c2", ClientName: "buf", Status: storage.DeviceAuthorizationApproved,
+		UserID: bob.ID, CreateTime: baseTime, ExpireTime: baseTime.Add(time.Hour),
+	}
+	if err := s.CreateDeviceAuthorization(ctx, aliceDev); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateDeviceAuthorization(ctx, bobDev); err != nil {
+		t.Fatal(err)
+	}
+
+	// Delete alice.
+	if err := s.DeleteUser(ctx, alice.ID); err != nil {
+		t.Fatalf("DeleteUser(alice): %v", err)
+	}
+	// Deleting again returns ErrNotFound.
+	if err := s.DeleteUser(ctx, alice.ID); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("DeleteUser(alice) twice err = %v, want ErrNotFound", err)
+	}
+
+	// Alice user & owner rows are gone.
+	if _, err := s.GetUserByID(ctx, alice.ID); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("GetUserByID(alice) err = %v, want ErrNotFound", err)
+	}
+	if _, err := s.GetUserByUsername(ctx, "alice"); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("GetUserByUsername(alice) err = %v, want ErrNotFound", err)
+	}
+	if _, err := s.GetOwnerByID(ctx, alice.ID); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("GetOwnerByID(alice) err = %v, want ErrNotFound", err)
+	}
+	if _, err := s.GetOwnerByName(ctx, "alice"); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("GetOwnerByName(alice) err = %v, want ErrNotFound", err)
+	}
+
+	// Tokens cascaded.
+	if _, err := s.GetTokenByID(ctx, aliceTok.ID); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("GetTokenByID(aliceTok) err = %v, want ErrNotFound", err)
+	}
+	if toks, err := s.ListTokensForUser(ctx, alice.ID); err != nil || len(toks) != 0 {
+		t.Fatalf("ListTokensForUser(alice) = %+v, %v; want empty", toks, err)
+	}
+
+	// Modules, commits, labels cascaded.
+	for _, mid := range []string{m1.ID, m2.ID} {
+		if _, err := s.GetModuleByID(ctx, mid); !errors.Is(err, storage.ErrNotFound) {
+			t.Fatalf("GetModuleByID(%s) err = %v, want ErrNotFound", mid, err)
+		}
+	}
+	for _, cid := range []string{c1.ID, c2.ID} {
+		if _, err := s.GetCommit(ctx, cid); !errors.Is(err, storage.ErrNotFound) {
+			t.Fatalf("GetCommit(%s) err = %v, want ErrNotFound", cid, err)
+		}
+	}
+	if _, err := s.GetLabelByID(ctx, aliceLabel.ID); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("GetLabelByID(aliceLabel) err = %v, want ErrNotFound", err)
+	}
+
+	// Org membership cascaded; org commit and label preserved with cleared user attribution.
+	members, err := s.ListOrgMembers(ctx, org.ID)
+	if err != nil || len(members) != 1 || members[0].UserID != bob.ID {
+		t.Fatalf("ListOrgMembers after delete = %+v, %v; want only bob", members, err)
+	}
+	gotOrgCommit, err := s.GetCommit(ctx, orgCommit.ID)
+	if err != nil || gotOrgCommit.CreatedByUserID != "" {
+		t.Fatalf("orgCommit after delete = %+v, %v; want empty CreatedByUserID", gotOrgCommit, err)
+	}
+	gotOrgLabel, err := s.GetLabelByID(ctx, orgLabel.ID)
+	if err != nil || gotOrgLabel.UpdatedByUserID != "" {
+		t.Fatalf("orgLabel after delete = %+v, %v; want empty UpdatedByUserID", gotOrgLabel, err)
+	}
+
+	// External identity and device authorization cascaded.
+	if _, err := s.GetExternalIdentity(ctx, "github", "alice-sub"); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("GetExternalIdentity(alice) err = %v, want ErrNotFound", err)
+	}
+	if _, err := s.GetExternalIdentityByUser(ctx, alice.ID); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("GetExternalIdentityByUser(alice) err = %v, want ErrNotFound", err)
+	}
+	if _, err := s.GetDeviceAuthorizationByUserCode(ctx, aliceDev.UserCode); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("GetDeviceAuthorization(alice) err = %v, want ErrNotFound", err)
+	}
+
+	// Bob and all of bob's data remain untouched.
+	users, err := s.ListUsers(ctx)
+	if err != nil || len(users) != 1 || users[0].ID != bob.ID {
+		t.Fatalf("ListUsers after delete = %+v, %v; want only bob", users, err)
+	}
+	if _, err := s.GetTokenByID(ctx, bobTok.ID); err != nil {
+		t.Fatalf("bobTok missing: %v", err)
+	}
+	if _, err := s.GetCommit(ctx, bobCommit.ID); err != nil {
+		t.Fatalf("bobCommit missing: %v", err)
+	}
+	if _, err := s.GetExternalIdentity(ctx, "github", "bob-sub"); err != nil {
+		t.Fatalf("bob external identity missing: %v", err)
+	}
+	if _, err := s.GetDeviceAuthorizationByUserCode(ctx, bobDev.UserCode); err != nil {
+		t.Fatalf("bob device auth missing: %v", err)
+	}
+
+	// ErrInUse: deleting a user whose module commit is depended on by another owner's commit
+	// fails with ErrInUse and leaves the user and their data intact.
+	carol := mustCreateUser(t, s, "carol")
+	carolMod := mustCreateModule(t, s, carol.ID, "lib")
+	carolCommit := mustCreateCommit(t, s, newCommit(carolMod, carol.ID, "carol-c1", baseTime))
+	bobDep := newCommit(bobMod, bob.ID, "bob-c2", baseTime.Add(time.Minute))
+	bobDep.Deps = []storage.CommitDep{{CommitID: carolCommit.ID, Direct: true}}
+	mustCreateCommit(t, s, bobDep)
+
+	if err := s.DeleteUser(ctx, carol.ID); !errors.Is(err, storage.ErrInUse) {
+		t.Fatalf("DeleteUser(carol) with external dependent err = %v, want ErrInUse", err)
+	}
+	if _, err := s.GetUserByID(ctx, carol.ID); err != nil {
+		t.Fatalf("carol removed despite ErrInUse: %v", err)
+	}
+	if _, err := s.GetCommit(ctx, carolCommit.ID); err != nil {
+		t.Fatalf("carolCommit removed despite ErrInUse: %v", err)
+	}
+}
+
 func testUpdateOwner(t *testing.T, s storage.MetadataStore) {
 	ctx := context.Background()
 	o := mustCreateOrg(t, s, "acme", baseTime)

@@ -88,6 +88,27 @@ func (s *Store) GetUserByUsername(ctx context.Context, username string) (storage
 	return scanUser(s.q.QueryRow(ctx, userSelect+` WHERE lower(o.name) = lower($1)`, username))
 }
 
+// ListUsers returns all users ordered deterministically by case-insensitive username (ties broken by id).
+func (s *Store) ListUsers(ctx context.Context) ([]storage.User, error) {
+	rows, err := s.q.Query(ctx, userSelect+` ORDER BY lower(o.name), o.id`)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list users: %w", err)
+	}
+	defer rows.Close()
+	var out []storage.User
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: list users: %w", err)
+	}
+	return out, nil
+}
+
 // UpdateUser persists Admin, Deactivated and UpdateTime.
 func (s *Store) UpdateUser(ctx context.Context, u storage.User) error {
 	return s.withTx(ctx, func(tx *Store) error {
@@ -102,6 +123,64 @@ func (s *Store) UpdateUser(ctx context.Context, u storage.User) error {
 		if _, err := tx.q.Exec(ctx,
 			`UPDATE owners SET update_time = $1 WHERE id = $2`, micros(u.UpdateTime), u.ID); err != nil {
 			return fmt.Errorf("postgres: update user owner: %w", err)
+		}
+		return nil
+	})
+}
+
+// DeleteUser transactionally deletes the user and all dependent rows (tokens,
+// user-owned modules/commits/labels, org memberships, external identities,
+// device authorizations, and the owner row). It returns storage.ErrNotFound
+// when userID is not an existing user and storage.ErrInUse when another owner's
+// commit depends on one of the user's commits.
+func (s *Store) DeleteUser(ctx context.Context, userID string) error {
+	return s.withTx(ctx, func(tx *Store) error {
+		var exists int
+		if err := tx.q.QueryRow(ctx, `SELECT 1 FROM users WHERE id = $1`, userID).Scan(&exists); err != nil {
+			return mapReadErr(err)
+		}
+		var inUse bool
+		if err := tx.q.QueryRow(ctx, `SELECT EXISTS (
+  SELECT 1 FROM commit_deps d
+  JOIN commits dep ON dep.id = d.dep_commit_id
+  JOIN commits c ON c.id = d.commit_id
+  WHERE dep.owner_id = $1 AND c.owner_id <> $1)`, userID).Scan(&inUse); err != nil {
+			return fmt.Errorf("postgres: check user commit dependents: %w", err)
+		}
+		if inUse {
+			return storage.ErrInUse
+		}
+		// Drop dep edges from this user's commits first so the RESTRICT on
+		// commit_deps.dep_commit_id cannot fire on edges between commits owned
+		// by this user.
+		if _, err := tx.q.Exec(ctx,
+			`DELETE FROM commit_deps WHERE commit_id IN (SELECT id FROM commits WHERE owner_id = $1)`, userID); err != nil {
+			return fmt.Errorf("postgres: delete user commit deps: %w", err)
+		}
+		// Deleting user-owned modules cascades commits, commit_files, labels, and label_history.
+		if _, err := tx.q.Exec(ctx, `DELETE FROM modules WHERE owner_id = $1`, userID); err != nil {
+			return fmt.Errorf("postgres: delete user modules: %w", mapDeleteErr(err))
+		}
+		for _, stmt := range []struct {
+			name string
+			sql  string
+		}{
+			{"tokens", `DELETE FROM tokens WHERE user_id = $1`},
+			{"org_members", `DELETE FROM org_members WHERE user_id = $1`},
+			{"external_identities", `DELETE FROM external_identities WHERE user_id = $1`},
+			{"device_authorizations", `DELETE FROM device_authorizations WHERE user_id = $1`},
+		} {
+			if _, err := tx.q.Exec(ctx, stmt.sql, userID); err != nil {
+				return fmt.Errorf("postgres: delete user %s: %w", stmt.name, err)
+			}
+		}
+		// Deleting users sets created_by_user_id / updated_by_user_id to NULL on
+		// commits/labels/label_history in other owners' modules.
+		if _, err := tx.q.Exec(ctx, `DELETE FROM users WHERE id = $1`, userID); err != nil {
+			return fmt.Errorf("postgres: delete user: %w", err)
+		}
+		if _, err := tx.q.Exec(ctx, `DELETE FROM owners WHERE id = $1`, userID); err != nil {
+			return fmt.Errorf("postgres: delete user owner: %w", mapDeleteErr(err))
 		}
 		return nil
 	})

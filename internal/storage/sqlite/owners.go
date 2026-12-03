@@ -89,6 +89,27 @@ func (s *Store) GetUserByUsername(ctx context.Context, username string) (storage
 	return scanUser(s.q.QueryRowContext(ctx, userSelect+` WHERE o.name = ?`, username))
 }
 
+// ListUsers returns all users ordered deterministically by case-insensitive username (ties broken by id).
+func (s *Store) ListUsers(ctx context.Context) ([]storage.User, error) {
+	rows, err := s.q.QueryContext(ctx, userSelect+` ORDER BY lower(o.name), o.id`)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: list users: %w", err)
+	}
+	defer rows.Close()
+	var out []storage.User
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("sqlite: list users: %w", err)
+	}
+	return out, nil
+}
+
 // UpdateUser persists Admin, Deactivated and UpdateTime.
 func (s *Store) UpdateUser(ctx context.Context, u storage.User) error {
 	return s.withTx(ctx, func(tx *Store) error {
@@ -103,6 +124,70 @@ func (s *Store) UpdateUser(ctx context.Context, u storage.User) error {
 		if _, err := tx.q.ExecContext(ctx,
 			`UPDATE owners SET update_time = ? WHERE id = ?`, micros(u.UpdateTime), u.ID); err != nil {
 			return fmt.Errorf("sqlite: update user owner: %w", err)
+		}
+		return nil
+	})
+}
+
+// DeleteUser transactionally deletes the user and all dependent rows (tokens,
+// user-owned modules/commits/labels, org memberships, external identities,
+// device authorizations, and the owner row). It returns storage.ErrNotFound
+// when userID is not an existing user and storage.ErrInUse when another owner's
+// commit depends on one of the user's commits.
+func (s *Store) DeleteUser(ctx context.Context, userID string) error {
+	return s.withTx(ctx, func(tx *Store) error {
+		var exists int
+		if err := tx.q.QueryRowContext(ctx, `SELECT 1 FROM users WHERE id = ?`, userID).Scan(&exists); err != nil {
+			return mapReadErr(err)
+		}
+		var inUse bool
+		if err := tx.q.QueryRowContext(ctx, `SELECT EXISTS (
+  SELECT 1 FROM commit_deps d
+  JOIN commits dep ON dep.id = d.dep_commit_id
+  JOIN commits c ON c.id = d.commit_id
+  WHERE dep.owner_id = ? AND c.owner_id <> ?)`, userID, userID).Scan(&inUse); err != nil {
+			return fmt.Errorf("sqlite: check user commit dependents: %w", err)
+		}
+		if inUse {
+			return storage.ErrInUse
+		}
+		// Drop dep edges from this user's commits first so the RESTRICT on
+		// commit_deps.dep_commit_id cannot fire on edges between commits owned
+		// by this user.
+		if _, err := tx.q.ExecContext(ctx,
+			`DELETE FROM commit_deps WHERE commit_id IN (SELECT id FROM commits WHERE owner_id = ?)`, userID); err != nil {
+			return fmt.Errorf("sqlite: delete user commit deps: %w", err)
+		}
+		// Deleting user-owned modules cascades commits, commit_files, labels, and label_history.
+		if _, err := tx.q.ExecContext(ctx, `DELETE FROM modules WHERE owner_id = ?`, userID); err != nil {
+			if sqliteCode(err) == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY {
+				return fmt.Errorf("%w: %v", storage.ErrInUse, err)
+			}
+			return fmt.Errorf("sqlite: delete user modules: %w", err)
+		}
+		for _, stmt := range []struct {
+			name string
+			sql  string
+		}{
+			{"tokens", `DELETE FROM tokens WHERE user_id = ?`},
+			{"org_members", `DELETE FROM org_members WHERE user_id = ?`},
+			{"external_identities", `DELETE FROM external_identities WHERE user_id = ?`},
+			{"device_authorizations", `DELETE FROM device_authorizations WHERE user_id = ?`},
+		} {
+			if _, err := tx.q.ExecContext(ctx, stmt.sql, userID); err != nil {
+				return fmt.Errorf("sqlite: delete user %s: %w", stmt.name, err)
+			}
+		}
+		// Deleting users sets created_by_user_id / updated_by_user_id to NULL on
+		// commits/labels/label_history in other owners' modules.
+		if _, err := tx.q.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, userID); err != nil {
+			return fmt.Errorf("sqlite: delete user: %w", err)
+		}
+		if _, err := tx.q.ExecContext(ctx, `DELETE FROM owners WHERE id = ?`, userID); err != nil {
+			if sqliteCode(err) == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY {
+				return fmt.Errorf("%w: %v", storage.ErrInUse, err)
+			}
+			return fmt.Errorf("sqlite: delete user owner: %w", err)
 		}
 		return nil
 	})

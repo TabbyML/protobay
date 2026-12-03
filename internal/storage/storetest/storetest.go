@@ -31,6 +31,8 @@ func Run(t *testing.T, newStore NewStoreFunc) {
 		// Owners and users.
 		{"OwnerCRUD", testOwnerCRUD},
 		{"UserCRUD", testUserCRUD},
+		{"ListUsers", testListUsers},
+		{"DeleteUser", testDeleteUser},
 		{"UpdateOwner", testUpdateOwner},
 		{"DeleteOwner", testDeleteOwner},
 		{"ListOwners", testListOwners},

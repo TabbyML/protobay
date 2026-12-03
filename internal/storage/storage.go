@@ -200,7 +200,13 @@ type MetadataStore interface {
 	CreateUser(ctx context.Context, u User) error // inserts owners(kind=user) + users in one tx
 	GetUserByID(ctx context.Context, id string) (User, error)
 	GetUserByUsername(ctx context.Context, username string) (User, error)
-	UpdateUser(ctx context.Context, u User) error // Admin, Deactivated, UpdateTime
+	ListUsers(ctx context.Context) ([]User, error) // ordered deterministically by username
+	UpdateUser(ctx context.Context, u User) error  // Admin, Deactivated, UpdateTime
+	// DeleteUser transactionally deletes the user, their owned modules/commits/labels,
+	// tokens, org memberships, external identities, device authorizations, and owner row.
+	// Returns ErrNotFound if missing or not a user; ErrInUse if another owner's commit
+	// depends on one of the user's commits.
+	DeleteUser(ctx context.Context, userID string) error
 
 	// Tokens
 	CreateToken(ctx context.Context, t Token) error

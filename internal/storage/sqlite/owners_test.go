@@ -118,3 +118,63 @@ func TestUserCRUD(t *testing.T) {
 		t.Fatalf("UpdateUser missing err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestDeleteUserNoOrphanedRows(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+
+	u := storage.User{ID: storage.NewID(), Username: "alice", CreateTime: baseTime, UpdateTime: baseTime}
+	if err := s.CreateUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateToken(ctx, storage.Token{
+		ID: storage.NewID(), UserID: u.ID, Hash: make([]byte, 32), Note: "t", CreateTime: baseTime,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m := storage.Module{
+		ID: storage.NewID(), OwnerID: u.ID, Name: "mod", Visibility: storage.VisibilityPublic,
+		CreateTime: baseTime, UpdateTime: baseTime,
+	}
+	if err := s.CreateModule(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	c := storage.Commit{
+		ID: storage.NewID(), OwnerID: u.ID, ModuleID: m.ID,
+		B5Digest: make([]byte, 64), B4Digest: make([]byte, 64), V1BufYAMLDigest: make([]byte, 64),
+		CreatedByUserID: u.ID, CreateTime: baseTime,
+		Files: []storage.CommitFile{{Path: "a.proto", Type: storage.FileTypeProto, Digest: make([]byte, 64)}},
+	}
+	if err := s.CreateCommit(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertLabel(ctx, m.ID, "main", c.ID, u.ID, baseTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateExternalIdentity(ctx, storage.ExternalIdentity{
+		Provider: "github", Subject: "1", UserID: u.ID, CreateTime: baseTime,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateDeviceAuthorization(ctx, storage.DeviceAuthorization{
+		ID: storage.NewID(), DeviceCodeHash: make([]byte, 32), UserCode: "ABCDEFGH",
+		ClientID: "cli", Status: storage.DeviceAuthorizationApproved, UserID: u.ID,
+		CreateTime: baseTime, ExpireTime: baseTime.Add(time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.DeleteUser(ctx, u.ID); err != nil {
+		t.Fatalf("DeleteUser: %v", err)
+	}
+
+	for _, table := range []string{
+		"owners", "users", "tokens", "modules", "commits",
+		"commit_files", "commit_deps", "labels", "label_history",
+		"org_members", "external_identities", "device_authorizations",
+	} {
+		if n := countRows(t, s, table); n != 0 {
+			t.Errorf("table %s has %d orphaned row(s) after DeleteUser, want 0", table, n)
+		}
+	}
+}
