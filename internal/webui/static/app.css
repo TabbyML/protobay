@@ -93,6 +93,8 @@ h4 { font-size: 1rem; margin: 0 0 .4rem; }
 }
 button.button { cursor: pointer; font: inherit; font-size: 13px; }
 .button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.button.danger { color: var(--danger); border-color: var(--danger); background: var(--bg); }
+.button.danger:hover { background: var(--danger); color: #ffffff; }
 .meta { color: var(--muted); }
 .digest { font-family: var(--mono); font-size: 12px; }
 pre.doc {
@@ -146,9 +148,12 @@ pre.doc {
 .auth { max-width: 380px; margin: 48px auto; }
 .auth-form { display: grid; gap: 6px; margin: 16px 0; }
 .auth-form label { font-weight: 600; font-size: 14px; margin-top: 8px; }
-.auth-form input {
+.auth-form input, .auth-form select {
   padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px;
   background: var(--bg); color: var(--fg); font: inherit;
 }
 .auth-form .button { margin-top: 12px; padding: 6px 12px; justify-self: start; }
+.token-form { max-width: 420px; }
+.token-created { border-color: var(--accent); margin: 16px 0; }
+.token-created h2 { margin-top: 0; }
 .alert { border: 1px solid var(--danger); color: var(--danger); border-radius: 6px; padding: 8px 12px; }

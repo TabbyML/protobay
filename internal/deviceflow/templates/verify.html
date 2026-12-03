@@ -47,6 +47,34 @@
           <button type="submit" name="action" value="deny" class="btn btn-danger">Deny</button>
         </div>
       </form>
+      {{else if .SessionSignedIn}}
+      {{if and .UserCode (not .CodeEditable)}}
+      <div class="code-banner">
+        <span class="code-label">Verification Code</span>
+        <span class="code-value">{{.UserCode}}</span>
+      </div>
+      {{end}}
+      {{if .ClientName}}
+      <p class="client-info">Client: <strong>{{.ClientName}}</strong></p>
+      {{end}}
+      <p class="client-info">Signed in as <strong>{{.Username}}</strong></p>
+
+      <form method="POST" action="/oauth2/device/verify" class="form">
+        <input type="hidden" name="auth_mode" value="session">
+        <input type="hidden" name="csrf_token" value="{{.SessionCSRFToken}}">
+        {{if .CodeEditable}}
+        <div class="field">
+          <label for="user_code">Verification Code</label>
+          <input id="user_code" name="user_code" type="text" value="{{.UserCode}}" placeholder="XXXX-XXXX" autocomplete="off" spellcheck="false" required>
+        </div>
+        {{else}}
+        <input type="hidden" name="user_code" value="{{.UserCode}}">
+        {{end}}
+        <div class="actions">
+          <button type="submit" name="action" value="approve" class="btn btn-primary">Approve device login</button>
+          <button type="submit" name="action" value="deny" class="btn btn-danger">Deny</button>
+        </div>
+      </form>
       {{else}}
       {{if .UserCode}}
       <div class="code-banner">
@@ -77,19 +105,26 @@
         </div>
       </form>
 
-      {{if .OIDCEnabled}}
+      {{if or .OIDCEnabled .OAuth2Links}}
       <div class="divider"><span>or</span></div>
-      {{if .UserCode}}
-      <a class="btn btn-sso" href="/oauth2/device/oidc/start?user_code={{.UserCode}}">Sign in with SSO</a>
-      {{else}}
-      <form method="GET" action="/oauth2/device/oidc/start" class="form">
-        <div class="field">
-          <label for="sso_user_code">Verification Code for SSO</label>
-          <input id="sso_user_code" name="user_code" type="text" placeholder="XXXX-XXXX" autocomplete="off" spellcheck="false" required>
-        </div>
-        <button type="submit" class="btn btn-sso">Sign in with SSO</button>
-      </form>
-      {{end}}
+      <div class="sso-actions">
+        {{if .OIDCEnabled}}
+        {{if .UserCode}}
+        <a class="btn btn-sso" href="/oauth2/device/oidc/start?user_code={{.UserCode}}">Sign in with SSO</a>
+        {{else}}
+        <form method="GET" action="/oauth2/device/oidc/start" class="form">
+          <div class="field">
+            <label for="sso_user_code">Verification Code for SSO</label>
+            <input id="sso_user_code" name="user_code" type="text" placeholder="XXXX-XXXX" autocomplete="off" spellcheck="false" required>
+          </div>
+          <button type="submit" class="btn btn-sso">Sign in with SSO</button>
+        </form>
+        {{end}}
+        {{end}}
+        {{range .OAuth2Links}}
+        <a class="btn btn-sso" href="{{.StartURL}}">Sign in with {{.Name}}</a>
+        {{end}}
+      </div>
       {{end}}
       {{end}}
     </section>

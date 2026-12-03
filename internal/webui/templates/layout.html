@@ -16,6 +16,7 @@
     <nav class="account" aria-label="Account">
       {{if .Viewer.Username}}
       <span class="viewer">Signed in as <strong id="viewer-name">{{.Viewer.Username}}</strong></span>
+      <a class="button" href="/settings/tokens">Tokens</a>
       <form method="post" action="/logout" class="inline-form">
         <input type="hidden" name="csrf_token" value="{{.Viewer.CSRFToken}}">
         <button type="submit" class="button">Sign out</button>
