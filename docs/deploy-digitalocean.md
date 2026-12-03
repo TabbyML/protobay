@@ -41,14 +41,22 @@ Everything below is run on the Droplet as a user with `sudo`, unless a step says
 
 ## 2. DNS
 
-At your DNS provider, add:
+`protobay.dev` is registered and its DNS is managed in **Cloudflare**; records are added in
+the Cloudflare dashboard (or API).
 
-| Type | Name | Value |
-|---|---|---|
-| `A` | `demo` | Droplet IPv4 |
-| `AAAA` | `demo` | Droplet IPv6 (only if IPv6 is enabled) |
+Create these records for the `demo` subdomain:
 
-Leave the apex `protobay.dev` (and `www`) pointed at GitHub Pages.
+| Type | Name | Value | Proxy status |
+|---|---|---|---|
+| `A` | `demo` | Droplet public IPv4 | DNS only (grey cloud / proxy OFF) |
+| `AAAA` | `demo` | Droplet public IPv6 (only if IPv6 is enabled) | DNS only (grey cloud / proxy OFF) |
+
+The proxy must be **off** so Caddy can complete the ACME (Let's Encrypt HTTP-01) challenge for
+`demo.protobay.dev`. The alternative is to keep the Cloudflare proxy on with a Cloudflare
+Origin Certificate and SSL mode **Full (strict)**.
+
+The apex `protobay.dev` and `www` are served by the static GitHub Pages landing page (also via
+Cloudflare DNS) and are out of scope for this runbook.
 
 Caddy's ACME issuance needs the name to resolve before it can get a certificate, so verify:
 
