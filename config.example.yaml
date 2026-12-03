@@ -44,6 +44,24 @@ storage:
   # (env PROTOBAY_STORAGE_SQLITE_PATH)
   sqlite_path: ""
 
+  # Periodic blob garbage collection in `protobay serve`. Deletes unreferenced
+  # blobs older than gc_grace. 0s disables scheduled GC (run `protobay blob gc`
+  # manually instead).
+  #
+  # Single-writer assumption: scheduled GC has no distributed lock or leader
+  # election. When running multiple replicas against shared storage (PostgreSQL
+  # + S3), enable gc_interval on at most one designated replica, or leave it 0s
+  # and run `protobay blob gc` from a single external cron/job.
+  # (env PROTOBAY_STORAGE_GC_INTERVAL)
+  gc_interval: 0s
+
+  # Grace window for blob garbage collection: unreferenced blobs newer than this
+  # are never deleted, protecting in-flight uploads whose commit has not been
+  # recorded yet. Used by both scheduled GC and `protobay blob gc` (unless
+  # --grace is passed).
+  # (env PROTOBAY_STORAGE_GC_GRACE)
+  gc_grace: 24h
+
   # Metadata store (users, tokens, organizations, modules, commits, labels).
   metadata:
     # One of sqlite, postgres. (env PROTOBAY_STORAGE_METADATA_BACKEND)

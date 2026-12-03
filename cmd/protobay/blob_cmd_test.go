@@ -4,12 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/icycodes/protobay/internal/blobgc"
 	"github.com/icycodes/protobay/internal/digest"
 	"github.com/icycodes/protobay/internal/storage"
 	"github.com/icycodes/protobay/internal/storage/blobfs"
@@ -40,6 +46,8 @@ func newGCFixture(t *testing.T) gcFixture {
 	t.Setenv("PROTOBAY_STORAGE_SQLITE_PATH", "")
 	t.Setenv("PROTOBAY_STORAGE_BLOBS_BACKEND", "fs")
 	t.Setenv("PROTOBAY_STORAGE_METADATA_BACKEND", "sqlite")
+	t.Setenv("PROTOBAY_STORAGE_GC_INTERVAL", "0s")
+	t.Setenv("PROTOBAY_STORAGE_GC_GRACE", "24h")
 
 	ctx := context.Background()
 	meta, err := sqlite.Open(ctx, filepath.Join(dataDir, "protobay.db"))
@@ -216,12 +224,166 @@ func TestPlanBlobGC(t *testing.T) {
 	}
 	referenced := map[string]struct{}{"referenced": {}}
 
-	plan := planBlobGC(blobs, referenced, now, time.Hour)
+	plan := blobgc.FilterCandidates(blobs, referenced, now, time.Hour)
 	if len(plan) != 1 || plan[0].Key != "old" {
 		t.Fatalf("plan(grace=1h) = %+v, want only old", plan)
 	}
-	plan = planBlobGC(blobs, referenced, now, 0)
+	plan = blobgc.FilterCandidates(blobs, referenced, now, 0)
 	if len(plan) != 2 {
 		t.Fatalf("plan(grace=0) = %+v, want old and fresh", plan)
+	}
+}
+
+func TestBlobGCUsesConfiguredGraceUnlessFlagOverrides(t *testing.T) {
+	f := newGCFixture(t)
+	// Backdate orphan is 48h old; set gc_grace=72h so config grace protects it.
+	t.Setenv("PROTOBAY_STORAGE_GC_GRACE", "72h")
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"blob", "gc", "--config", f.configPath, "--yes"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("gc exit=%d stderr=%q", code, stderr.String())
+	}
+	if !f.exists(t, f.orphan) {
+		t.Fatal("orphan was deleted despite storage.gc_grace=72h")
+	}
+
+	// Explicit --grace flag overrides storage.gc_grace.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"blob", "gc", "--config", f.configPath, "--yes", "--grace", "1h"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("gc override exit=%d stderr=%q", code, stderr.String())
+	}
+	if f.exists(t, f.orphan) {
+		t.Fatal("orphan was not deleted when --grace 1h overrode storage.gc_grace")
+	}
+	if !f.exists(t, f.recent) {
+		t.Fatal("recent orphan was deleted despite --grace 1h")
+	}
+}
+
+// syncBuffer is a goroutine-safe bytes.Buffer for inspecting serve logs under -race.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestServeScheduledBlobGC(t *testing.T) {
+	f := newGCFixture(t)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("allocate port: %v", err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+
+	cfgYAML := fmt.Sprintf("server:\n  addr: %q\n  public_host: \"bsr.test\"\n  shutdown_timeout: 2s\nstorage:\n  data_dir: %q\n  gc_interval: 20ms\n  gc_grace: 1h\n",
+		addr, filepath.Dir(f.blobRoot))
+	if err := os.WriteFile(f.configPath, []byte(cfgYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PROTOBAY_STORAGE_GC_INTERVAL", "20ms")
+	t.Setenv("PROTOBAY_STORAGE_GC_GRACE", "1h")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stderr syncBuffer
+	done := make(chan int, 1)
+	go func() {
+		done <- defaultCLI().run(ctx, []string{"serve", "--config", f.configPath}, io.Discard, &stderr)
+	}()
+
+	httpClient := &http.Client{}
+	defer httpClient.CloseIdleConnections()
+	waitForReady(t, httpClient, "http://"+addr+"/readyz")
+
+	deadline := time.Now().Add(3 * time.Second)
+	for f.exists(t, f.orphan) || !strings.Contains(stderr.String(), "blob gc completed") {
+		if time.Now().After(deadline) {
+			cancel()
+			<-done
+			t.Fatalf("scheduled GC did not complete and delete orphan; stderr:\n%s", stderr.String())
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	// Recent orphan and referenced blobs must still exist.
+	if !f.exists(t, f.recent) {
+		t.Fatal("scheduled GC deleted recent orphan within grace window")
+	}
+	for _, key := range f.referenced {
+		if !f.exists(t, key) {
+			t.Fatalf("scheduled GC deleted referenced blob %s", key)
+		}
+	}
+
+	httpClient.CloseIdleConnections()
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("serve exit=%d stderr=%q", code, stderr.String())
+	}
+
+	logs := stderr.String()
+	for _, want := range []string{"blob gc started", "blob gc completed", "status=ok", "deleted=1", "reclaimed_bytes=", "blob gc stopped"} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("serve logs missing %q:\n%s", want, logs)
+		}
+	}
+}
+
+func TestServeScheduledBlobGCDisabledWhenZero(t *testing.T) {
+	f := newGCFixture(t)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("allocate port: %v", err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+
+	cfgYAML := fmt.Sprintf("server:\n  addr: %q\n  public_host: \"bsr.test\"\n  shutdown_timeout: 2s\nstorage:\n  data_dir: %q\n  gc_interval: 0s\n  gc_grace: 1h\n",
+		addr, filepath.Dir(f.blobRoot))
+	if err := os.WriteFile(f.configPath, []byte(cfgYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PROTOBAY_STORAGE_GC_INTERVAL", "0s")
+	t.Setenv("PROTOBAY_STORAGE_GC_GRACE", "1h")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stderr bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- defaultCLI().run(ctx, []string{"serve", "--config", f.configPath}, io.Discard, &stderr)
+	}()
+
+	httpClient := &http.Client{}
+	defer httpClient.CloseIdleConnections()
+	waitForReady(t, httpClient, "http://"+addr+"/readyz")
+	time.Sleep(60 * time.Millisecond)
+
+	httpClient.CloseIdleConnections()
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("serve exit=%d stderr=%q", code, stderr.String())
+	}
+
+	if !f.exists(t, f.orphan) {
+		t.Fatal("orphan was deleted even though storage.gc_interval is 0")
+	}
+	if strings.Contains(stderr.String(), "blob gc started") {
+		t.Fatalf("unexpected blob gc log when disabled:\n%s", stderr.String())
 	}
 }

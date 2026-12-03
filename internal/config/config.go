@@ -64,6 +64,9 @@ type Storage struct {
 	Blobs BlobStorage `yaml:"blobs"`
 	// T012:
 	Metadata MetadataStorage `yaml:"metadata"`
+	// T029: scheduled blob garbage collection in `protobay serve`.
+	GCInterval Duration `yaml:"gc_interval"`
+	GCGrace    Duration `yaml:"gc_grace"`
 }
 
 // T012: MetadataStorage selects and configures the metadata store backend.
@@ -234,6 +237,9 @@ func Default() Config {
 			Metadata: MetadataStorage{
 				Backend: "sqlite",
 			},
+			// T029:
+			GCInterval: 0,
+			GCGrace:    Duration(24 * time.Hour),
 		},
 		Auth: Auth{
 			AdminUsername:      "admin",
@@ -337,6 +343,13 @@ func (c Config) Validate() error {
 		(c.Storage.Metadata.Backend == "sqlite" && c.Storage.SQLitePath == "")) {
 		return errors.New("config: storage.data_dir must not be empty")
 	}
+	// T029:
+	if c.Storage.GCInterval < 0 {
+		return errors.New("config: storage.gc_interval must not be negative")
+	}
+	if c.Storage.GCGrace < 0 {
+		return errors.New("config: storage.gc_grace must not be negative")
+	}
 	// T013:
 	if c.Auth.DeviceFlow.CodeTTL <= 0 {
 		return errors.New("config: auth.device_flow.code_ttl must be positive")
@@ -439,6 +452,9 @@ func applyEnv(cfg *Config) error {
 		envDuration(&cfg.Server.ShutdownTimeout, "PROTOBAY_SERVER_SHUTDOWN_TIMEOUT"),
 		// T011:
 		envBool(&cfg.Storage.Blobs.S3.UsePathStyle, "PROTOBAY_STORAGE_BLOBS_S3_USE_PATH_STYLE"),
+		// T029:
+		envDuration(&cfg.Storage.GCInterval, "PROTOBAY_STORAGE_GC_INTERVAL"),
+		envDuration(&cfg.Storage.GCGrace, "PROTOBAY_STORAGE_GC_GRACE"),
 		// T013:
 		envBool(&cfg.Auth.DeviceFlow.Enabled, "PROTOBAY_AUTH_DEVICE_FLOW_ENABLED"),
 		envDuration(&cfg.Auth.DeviceFlow.CodeTTL, "PROTOBAY_AUTH_DEVICE_FLOW_CODE_TTL"),

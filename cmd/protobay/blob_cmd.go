@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/hex"
 	"flag"
 	"fmt"
 	"io"
@@ -11,18 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/icycodes/protobay/internal/blobgc"
 	"github.com/icycodes/protobay/internal/config"
-	"github.com/icycodes/protobay/internal/storage"
 )
 
 const blobUsage = `Usage:
   protobay blob gc [--dry-run] [--grace <duration>] [--yes] [--config <path>]
 `
-
-// defaultBlobGrace is how old an unreferenced blob must be before blob gc
-// deletes it. The window keeps blobs uploaded by a commit that has not yet been
-// recorded in the metadata store.
-const defaultBlobGrace = 24 * time.Hour
 
 func (c cli) runBlob(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
@@ -45,7 +39,7 @@ func (c cli) runBlobGC(ctx context.Context, args []string, stdout, stderr io.Wri
 	flags.SetOutput(stderr)
 	configPath := flags.String("config", "", "path to the YAML config file")
 	dryRun := flags.Bool("dry-run", false, "report unreferenced blobs without deleting them")
-	grace := flags.Duration("grace", defaultBlobGrace, "only delete unreferenced blobs older than this")
+	grace := flags.Duration("grace", blobgc.DefaultGrace, "only delete unreferenced blobs older than this")
 	yes := flags.Bool("yes", false, "delete without an interactive confirmation")
 	if err := flags.Parse(args); err != nil {
 		return 2
@@ -54,12 +48,23 @@ func (c cli) runBlobGC(ctx context.Context, args []string, stdout, stderr io.Wri
 		fmt.Fprintln(stderr, "protobay: --grace must not be negative")
 		return 2
 	}
+	graceSet := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "grace" {
+			graceSet = true
+		}
+	})
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "protobay: %v\n", err)
 		return 1
 	}
+	effectiveGrace := time.Duration(cfg.Storage.GCGrace)
+	if graceSet {
+		effectiveGrace = *grace
+	}
+
 	openMeta := c.openMeta
 	if openMeta == nil {
 		openMeta = openMetadataStore
@@ -81,39 +86,24 @@ func (c cli) runBlobGC(ctx context.Context, args []string, stdout, stderr io.Wri
 		return 1
 	}
 
-	// List blobs first, then scan references. A blob uploaded after the list is
-	// not a candidate at all; a commit recorded after the scan is protected by
-	// the grace window.
-	all, err := blobs.List(ctx)
+	runner := blobgc.New(meta, blobs)
+	plan, err := runner.Plan(ctx, effectiveGrace)
 	if err != nil {
-		fmt.Fprintf(stderr, "protobay: list blobs: %v\n", err)
-		return 1
-	}
-	referenced := make(map[string]struct{})
-	if err := meta.ScanBlobReferences(ctx, func(digest []byte) error {
-		referenced[hex.EncodeToString(digest)] = struct{}{}
-		return nil
-	}); err != nil {
-		fmt.Fprintf(stderr, "protobay: scan blob references: %v\n", err)
+		fmt.Fprintf(stderr, "protobay: %v\n", err)
 		return 1
 	}
 
-	plan := planBlobGC(all, referenced, time.Now(), *grace)
-	var planBytes int64
-	for _, b := range plan {
-		planBytes += b.Size
-	}
 	fmt.Fprintf(stdout, "scanned %d blobs, %d referenced; %d unreferenced older than %s\n",
-		len(all), len(referenced), len(plan), *grace)
-	for _, b := range plan {
+		plan.Scanned, plan.Referenced, len(plan.Candidates), effectiveGrace)
+	for _, b := range plan.Candidates {
 		fmt.Fprintf(stdout, "would delete %s (%d bytes)\n", b.Key, b.Size)
 	}
 
 	if *dryRun {
-		fmt.Fprintf(stdout, "dry-run: %d blobs (%d bytes) would be deleted\n", len(plan), planBytes)
+		fmt.Fprintf(stdout, "dry-run: %d blobs (%d bytes) would be deleted\n", len(plan.Candidates), plan.Bytes)
 		return 0
 	}
-	if len(plan) == 0 {
+	if len(plan.Candidates) == 0 {
 		fmt.Fprintln(stdout, "nothing to delete")
 		return 0
 	}
@@ -123,7 +113,7 @@ func (c cli) runBlobGC(ctx context.Context, args []string, stdout, stderr io.Wri
 		in = os.Stdin
 	}
 	if !*yes {
-		ok, err := confirmBlobGC(stdout, in, len(plan), planBytes)
+		ok, err := confirmBlobGC(stdout, in, len(plan.Candidates), plan.Bytes)
 		if err != nil {
 			fmt.Fprintf(stderr, "protobay: read confirmation: %v\n", err)
 			return 1
@@ -134,40 +124,15 @@ func (c cli) runBlobGC(ctx context.Context, args []string, stdout, stderr io.Wri
 		}
 	}
 
-	var deleted int
-	var deletedBytes int64
-	var failures int
-	for _, b := range plan {
-		if err := blobs.Delete(ctx, b.Key); err != nil {
-			fmt.Fprintf(stderr, "protobay: delete %s: %v\n", b.Key, err)
-			failures++
-			continue
-		}
-		deleted++
-		deletedBytes += b.Size
+	res := runner.Delete(ctx, plan)
+	for _, de := range res.Errors {
+		fmt.Fprintf(stderr, "protobay: delete %s: %v\n", de.Key, de.Err)
 	}
-	fmt.Fprintf(stdout, "deleted %d blobs (%d bytes); %d errors\n", deleted, deletedBytes, failures)
-	if failures > 0 {
+	fmt.Fprintf(stdout, "deleted %d blobs (%d bytes); %d errors\n", res.Deleted, res.DeletedBytes, len(res.Errors))
+	if len(res.Errors) > 0 {
 		return 1
 	}
 	return 0
-}
-
-// planBlobGC returns the blobs that are not in referenced and whose modification
-// time is older than grace.
-func planBlobGC(blobs []storage.BlobInfo, referenced map[string]struct{}, now time.Time, grace time.Duration) []storage.BlobInfo {
-	cutoff := now.Add(-grace)
-	var out []storage.BlobInfo
-	for _, b := range blobs {
-		if _, ok := referenced[b.Key]; ok {
-			continue
-		}
-		if !b.ModTime.Before(cutoff) {
-			continue
-		}
-		out = append(out, b)
-	}
-	return out
 }
 
 // confirmBlobGC prompts on out and reads one line from in, accepting only
