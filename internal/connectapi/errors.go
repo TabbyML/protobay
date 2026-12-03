@@ -6,11 +6,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strconv"
 
 	"connectrpc.com/connect"
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/registry"
 	"github.com/icycodes/protobay/internal/storage"
+	"github.com/icycodes/protobay/internal/writethrottle"
 )
 
 // toConnectError maps domain and storage sentinel errors to Connect error codes
@@ -24,8 +26,18 @@ func toConnectError(ctx context.Context, logger *slog.Logger, err error) error {
 	if errors.As(err, &connectErr) {
 		return connectErr
 	}
+	var rateErr *registry.RateLimitError
+	if errors.As(err, &rateErr) {
+		ce := connect.NewError(connect.CodeResourceExhausted, rateErr)
+		ce.Meta().Set("Retry-After", strconv.Itoa(writethrottle.RetryAfterSeconds(rateErr.RetryAfter)))
+		return ce
+	}
 
 	switch {
+	case errors.Is(err, registry.ErrRateLimited):
+		ce := connect.NewError(connect.CodeResourceExhausted, err)
+		ce.Meta().Set("Retry-After", "1")
+		return ce
 	case errors.Is(err, storage.ErrNotFound):
 		return connect.NewError(connect.CodeNotFound, err)
 	case errors.Is(err, storage.ErrAlreadyExists):

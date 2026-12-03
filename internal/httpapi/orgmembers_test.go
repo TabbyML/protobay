@@ -10,12 +10,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/registry"
 	"github.com/icycodes/protobay/internal/storage"
 	"github.com/icycodes/protobay/internal/storage/blobfs"
 	"github.com/icycodes/protobay/internal/storage/sqlite"
+	"github.com/icycodes/protobay/internal/writethrottle"
 )
 
 const testAdminToken = "httpapi-admin-token"
@@ -208,5 +210,79 @@ func TestRoleNames(t *testing.T) {
 	}
 	if RoleName(storage.OrgRoleOwner) != "owner" || RoleName(storage.OrgRoleMember) != "member" {
 		t.Error("RoleName mismatch")
+	}
+}
+
+func TestOrgMembersAPIRateLimit(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	meta, err := sqlite.Open(ctx, filepath.Join(dir, "protobay.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = meta.Close() })
+	blobs, err := blobfs.New(filepath.Join(dir, "blobs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"alice", "bob"} {
+		if _, err := auth.CreateUser(ctx, meta, name, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	aliceToken, _, err := auth.CreateToken(ctx, meta, "alice", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.AdminCreateOrganization(ctx, meta, "acme", "", "alice"); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	th := writethrottle.New(writethrottle.Config{Requests: 1, Window: time.Minute, Now: func() time.Time { return now }})
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	authn := auth.NewAuthenticator(meta, auth.Config{AdminToken: testAdminToken, AdminUsername: "admin", Logger: logger})
+	reg := registry.New(meta, blobs, registry.Options{PublicHost: "bsr.example.com", AllowAnonymousRead: true, WriteThrottle: th})
+	mux := http.NewServeMux()
+	mux.Handle(Prefix, New(reg, authn, logger))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	// 1st PUT consumes Alice's single slot.
+	req, _ := http.NewRequest(http.MethodPut, srv.URL+"/api/v1/orgs/acme/members/bob", strings.NewReader(`{"role":"member"}`))
+	req.Header.Set("Authorization", bearer(aliceToken))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("1st PUT status = %d, want 200", resp.StatusCode)
+	}
+
+	// 2nd write returns 429 Too Many Requests + Retry-After.
+	req, _ = http.NewRequest(http.MethodDelete, srv.URL+"/api/v1/orgs/acme/members/bob", nil)
+	req.Header.Set("Authorization", bearer(aliceToken))
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodyBytes, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	wantError(t, resp.StatusCode, string(bodyBytes), http.StatusTooManyRequests, "resource_exhausted")
+	if got := resp.Header.Get("Retry-After"); got != "60" {
+		t.Fatalf("Retry-After = %q, want %q", got, "60")
+	}
+
+	// GET remains unaffected.
+	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/api/v1/orgs/acme/members", nil)
+	req.Header.Set("Authorization", bearer(aliceToken))
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET while throttled = %d, want 200", resp.StatusCode)
 	}
 }

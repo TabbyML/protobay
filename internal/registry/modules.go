@@ -52,6 +52,9 @@ func (s *Service) CreateModules(ctx context.Context, inputs []CreateModuleInput)
 	if !p.Authenticated() {
 		return nil, ErrUnauthenticated
 	}
+	if err := s.checkWriteRate(p); err != nil {
+		return nil, err
+	}
 	if len(inputs) == 0 {
 		return nil, invalidArgumentf("at least one module is required")
 	}
@@ -221,8 +224,12 @@ func (s *Service) ListModules(ctx context.Context, in ListModulesInput) ([]stora
 
 // UpdateModules applies all updates atomically and returns the updated modules in request order.
 func (s *Service) UpdateModules(ctx context.Context, inputs []UpdateModuleInput) ([]storage.Module, error) {
-	if !auth.FromContext(ctx).Authenticated() {
+	p := auth.FromContext(ctx)
+	if !p.Authenticated() {
 		return nil, ErrUnauthenticated
+	}
+	if err := s.checkWriteRate(p); err != nil {
+		return nil, err
 	}
 	if len(inputs) == 0 {
 		return nil, invalidArgumentf("at least one module is required")
@@ -284,8 +291,12 @@ func (s *Service) UpdateModules(ctx context.Context, inputs []UpdateModuleInput)
 // depended on by another module's commits fails with storage.ErrInUse
 // (FailedPrecondition).
 func (s *Service) DeleteModules(ctx context.Context, refs []ModuleRefInput) error {
-	if !auth.FromContext(ctx).Authenticated() {
+	p := auth.FromContext(ctx)
+	if !p.Authenticated() {
 		return ErrUnauthenticated
+	}
+	if err := s.checkWriteRate(p); err != nil {
+		return err
 	}
 	if len(refs) == 0 {
 		return invalidArgumentf("at least one module ref is required")

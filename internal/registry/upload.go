@@ -46,6 +46,13 @@ const maxUploadAttempts = 3
 // commits with the same B5) and moves labels. It returns one commit per content
 // in request order.
 func (s *Service) Upload(ctx context.Context, in UploadInput) ([]storage.Commit, error) {
+	p := auth.FromContext(ctx)
+	if !p.Authenticated() {
+		return nil, ErrUnauthenticated
+	}
+	if err := s.checkWriteRate(p); err != nil {
+		return nil, err
+	}
 	for attempt := 1; ; attempt++ {
 		commits, err := s.upload(ctx, in)
 		if errors.Is(err, errConcurrentUpload) && attempt < maxUploadAttempts {

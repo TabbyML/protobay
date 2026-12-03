@@ -10,12 +10,14 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/registry"
 	"github.com/icycodes/protobay/internal/storage"
+	"github.com/icycodes/protobay/internal/writethrottle"
 )
 
 // Prefix is the server mux pattern the handler is mounted under.
@@ -153,7 +155,16 @@ func (h *Handler) removeMember(w http.ResponseWriter, r *http.Request) {
 // writeErr maps domain errors to HTTP statuses like connectapi.toConnectError;
 // unknown errors are logged and masked.
 func (h *Handler) writeErr(w http.ResponseWriter, r *http.Request, err error) {
+	var rateErr *registry.RateLimitError
+	if errors.As(err, &rateErr) {
+		w.Header().Set("Retry-After", strconv.Itoa(writethrottle.RetryAfterSeconds(rateErr.RetryAfter)))
+		writeError(w, http.StatusTooManyRequests, "resource_exhausted", rateErr.Error())
+		return
+	}
 	switch {
+	case errors.Is(err, registry.ErrRateLimited):
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusTooManyRequests, "resource_exhausted", err.Error())
 	case errors.Is(err, storage.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, storage.ErrAlreadyExists):

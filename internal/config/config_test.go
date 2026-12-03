@@ -932,3 +932,72 @@ func TestValidateOAuth2Providers(t *testing.T) {
 		t.Error("Validate accepted provider without userinfo_endpoint")
 	}
 }
+
+// T025:
+func TestWriteRateLimitConfig(t *testing.T) {
+	def := Default()
+	if def.Registry.WriteRateLimit.Requests != 0 {
+		t.Errorf("default write_rate_limit.requests = %d, want 0 (disabled)", def.Registry.WriteRateLimit.Requests)
+	}
+	if got := time.Duration(def.Registry.WriteRateLimit.Window); got != time.Minute {
+		t.Errorf("default write_rate_limit.window = %v, want 1m", got)
+	}
+
+	path := writeConfig(t, `
+registry:
+  write_rate_limit:
+    requests: 30
+    window: 2m
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load yaml: %v", err)
+	}
+	if cfg.Registry.WriteRateLimit.Requests != 30 || time.Duration(cfg.Registry.WriteRateLimit.Window) != 2*time.Minute {
+		t.Fatalf("yaml write_rate_limit = %+v", cfg.Registry.WriteRateLimit)
+	}
+
+	t.Setenv("PROTOBAY_REGISTRY_WRITE_RATE_LIMIT_REQUESTS", "10")
+	t.Setenv("PROTOBAY_REGISTRY_WRITE_RATE_LIMIT_WINDOW", "30s")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("Load env: %v", err)
+	}
+	if cfg.Registry.WriteRateLimit.Requests != 10 || time.Duration(cfg.Registry.WriteRateLimit.Window) != 30*time.Second {
+		t.Fatalf("env write_rate_limit = %+v", cfg.Registry.WriteRateLimit)
+	}
+
+	t.Setenv("PROTOBAY_REGISTRY_WRITE_RATE_LIMIT_REQUESTS", "not-an-int")
+	if _, err := Load(""); err == nil {
+		t.Fatal("Load accepted non-integer PROTOBAY_REGISTRY_WRITE_RATE_LIMIT_REQUESTS")
+	}
+	t.Setenv("PROTOBAY_REGISTRY_WRITE_RATE_LIMIT_REQUESTS", "10")
+	t.Setenv("PROTOBAY_REGISTRY_WRITE_RATE_LIMIT_WINDOW", "not-a-duration")
+	if _, err := Load(""); err == nil {
+		t.Fatal("Load accepted invalid PROTOBAY_REGISTRY_WRITE_RATE_LIMIT_WINDOW")
+	}
+
+	// Valid disabled configuration with zero window.
+	zeroDisabled := Default()
+	zeroDisabled.Registry.WriteRateLimit = WriteRateLimit{Requests: 0, Window: 0}
+	if err := zeroDisabled.Validate(); err != nil {
+		t.Errorf("Validate rejected disabled write_rate_limit with 0 window: %v", err)
+	}
+
+	for name, mutate := range map[string]func(*Config){
+		"negative requests": func(c *Config) { c.Registry.WriteRateLimit.Requests = -1 },
+		"negative window":   func(c *Config) { c.Registry.WriteRateLimit.Window = Duration(-time.Second) },
+		"zero window when enabled": func(c *Config) {
+			c.Registry.WriteRateLimit = WriteRateLimit{Requests: 5, Window: 0}
+		},
+		"negative window when enabled": func(c *Config) {
+			c.Registry.WriteRateLimit = WriteRateLimit{Requests: 5, Window: Duration(-time.Minute)}
+		},
+	} {
+		c := Default()
+		mutate(&c)
+		if err := c.Validate(); err == nil {
+			t.Errorf("Validate accepted %s", name)
+		}
+	}
+}

@@ -47,6 +47,9 @@ func (s *Service) CreateOrganizations(ctx context.Context, inputs []CreateOrgani
 	if !p.Authenticated() {
 		return nil, ErrUnauthenticated
 	}
+	if err := s.checkWriteRate(p); err != nil {
+		return nil, err
+	}
 	if len(inputs) == 0 {
 		return nil, invalidArgumentf("at least one organization is required")
 	}
@@ -194,6 +197,9 @@ func (s *Service) UpdateOrganizations(ctx context.Context, inputs []UpdateOrgani
 	if !p.Authenticated() {
 		return nil, ErrUnauthenticated
 	}
+	if err := s.checkWriteRate(p); err != nil {
+		return nil, err
+	}
 	if len(inputs) == 0 {
 		return nil, invalidArgumentf("at least one organization is required")
 	}
@@ -231,6 +237,9 @@ func (s *Service) DeleteOrganizations(ctx context.Context, refs []OwnerRefInput)
 	if !p.Authenticated() {
 		return ErrUnauthenticated
 	}
+	if err := s.checkWriteRate(p); err != nil {
+		return err
+	}
 	if len(refs) == 0 {
 		return invalidArgumentf("at least one organization ref is required")
 	}
@@ -267,6 +276,9 @@ func (s *Service) PutOrgMember(ctx context.Context, org OwnerRefInput, username 
 	if !p.Authenticated() {
 		return OrgMemberInfo{}, ErrUnauthenticated
 	}
+	if err := s.checkWriteRate(p); err != nil {
+		return OrgMemberInfo{}, err
+	}
 	if err := validateOrgRole(role); err != nil {
 		return OrgMemberInfo{}, err
 	}
@@ -292,6 +304,9 @@ func (s *Service) RemoveOrgMember(ctx context.Context, org OwnerRefInput, userna
 	p := auth.FromContext(ctx)
 	if !p.Authenticated() {
 		return ErrUnauthenticated
+	}
+	if err := s.checkWriteRate(p); err != nil {
+		return err
 	}
 	return s.meta.WithTx(ctx, func(tx storage.MetadataStore) error {
 		o, err := resolveManagedOrg(ctx, tx, p, org)
