@@ -265,6 +265,15 @@ type MetadataStore interface {
 	UpdateDeviceAuthorization(ctx context.Context, d DeviceAuthorization) error // Status, UserID, LastPollTime
 	DeleteExpiredDeviceAuthorizations(ctx context.Context, before time.Time) (deleted int64, err error)
 
+	// Phase 2 (T030): external OAuth2 identities. A (provider, subject) pair is
+	// the stable external account; it maps to exactly one protobay user.
+	// CreateExternalIdentity returns ErrAlreadyExists when the pair is taken and
+	// ErrNotFound when UserID does not exist.
+	CreateExternalIdentity(ctx context.Context, id ExternalIdentity) error
+	GetExternalIdentity(ctx context.Context, provider, subject string) (ExternalIdentity, error)
+	// GetExternalIdentityByUser returns one identity for the user, ErrNotFound when none.
+	GetExternalIdentityByUser(ctx context.Context, userID string) (ExternalIdentity, error)
+
 	// Phase 2 (T021): blob garbage collection
 	// ScanBlobReferences calls fn once for every distinct blob digest still
 	// referenced by metadata: each commit_files.digest plus the synthesized v1
@@ -312,6 +321,16 @@ const (
 	DeviceAuthorizationDenied   DeviceAuthorizationStatus = 3
 	DeviceAuthorizationConsumed DeviceAuthorizationStatus = 4 // token issued; terminal
 )
+
+// ExternalIdentity links an external OAuth2 provider account to a protobay
+// user. Provider is the configured provider id; Subject is the provider's
+// stable account identifier (the subject_claim value).
+type ExternalIdentity struct {
+	Provider   string
+	Subject    string
+	UserID     string
+	CreateTime time.Time
+}
 
 // DeviceAuthorization is one RFC 8628 device-flow grant.
 type DeviceAuthorization struct {

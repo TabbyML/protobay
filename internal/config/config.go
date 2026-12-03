@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -95,6 +97,8 @@ type Auth struct {
 	// T013:
 	DeviceFlow DeviceFlowConfig `yaml:"device_flow"`
 	OIDC       OIDCConfig       `yaml:"oidc"`
+	// T030: generic OAuth2 authorization-code providers (a list, GitHub preset by id).
+	OAuth2 []OAuth2Provider `yaml:"oauth2"`
 }
 
 // T013: DeviceFlowConfig configures the RFC 8628 OAuth2 device authorization flow.
@@ -113,6 +117,75 @@ type OIDCConfig struct {
 	RedirectURL     string `yaml:"redirect_url"`
 	UsernameClaim   string `yaml:"username_claim"`
 	AutoCreateUsers bool   `yaml:"auto_create_users"`
+}
+
+// T030: OAuth2Provider configures one generic OAuth2 authorization-code
+// provider for the Web UI (a provider with no OIDC discovery: GitHub, GitLab,
+// Gitea, ...). The provider is selected by ID, which is also the URL segment
+// in /login/oauth2/<id>/start; known IDs are pre-filled from oauth2Presets.
+type OAuth2Provider struct {
+	ID                    string   `yaml:"id"`
+	Name                  string   `yaml:"name"`
+	ClientID              string   `yaml:"client_id"`
+	ClientSecret          string   `yaml:"client_secret"`
+	AuthorizationEndpoint string   `yaml:"authorization_endpoint"`
+	TokenEndpoint         string   `yaml:"token_endpoint"`
+	UserinfoEndpoint      string   `yaml:"userinfo_endpoint"`
+	Scopes                []string `yaml:"scopes"`
+	UsernameClaim         string   `yaml:"username_claim"`
+	SubjectClaim          string   `yaml:"subject_claim"`
+	PKCE                  bool     `yaml:"pkce"`
+	AutoCreateUsers       bool     `yaml:"auto_create_users"`
+}
+
+// oauth2IDPattern constrains provider IDs to a URL-safe path segment.
+var oauth2IDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// oauth2Presets are the built-in provider presets, keyed by lower-case ID.
+// GitHub is the reference plain-OAuth2 provider: it exposes no OIDC discovery
+// and its GET https://api.github.com/user JSON carries "login" (the username)
+// and "id" (the numeric, stable account id used as the subject).
+var oauth2Presets = map[string]OAuth2Provider{
+	"github": {
+		Name:                  "GitHub",
+		AuthorizationEndpoint: "https://github.com/login/oauth/authorize",
+		TokenEndpoint:         "https://github.com/login/oauth/access_token",
+		UserinfoEndpoint:      "https://api.github.com/user",
+		Scopes:                []string{"read:user"},
+		UsernameClaim:         "login",
+		SubjectClaim:          "id",
+	},
+}
+
+// applyPreset fills unset fields from the preset registered for p.ID. Explicit
+// values win, so a preset can be partially overridden (for example a GitHub
+// Enterprise host). Unknown IDs are left untouched.
+func (p *OAuth2Provider) applyPreset() {
+	preset, ok := oauth2Presets[strings.ToLower(strings.TrimSpace(p.ID))]
+	if !ok {
+		return
+	}
+	if p.Name == "" {
+		p.Name = preset.Name
+	}
+	if p.AuthorizationEndpoint == "" {
+		p.AuthorizationEndpoint = preset.AuthorizationEndpoint
+	}
+	if p.TokenEndpoint == "" {
+		p.TokenEndpoint = preset.TokenEndpoint
+	}
+	if p.UserinfoEndpoint == "" {
+		p.UserinfoEndpoint = preset.UserinfoEndpoint
+	}
+	if len(p.Scopes) == 0 {
+		p.Scopes = append([]string(nil), preset.Scopes...)
+	}
+	if p.UsernameClaim == "" {
+		p.UsernameClaim = preset.UsernameClaim
+	}
+	if p.SubjectClaim == "" {
+		p.SubjectClaim = preset.SubjectClaim
+	}
 }
 
 type Registry struct {
@@ -175,6 +248,8 @@ func Default() Config {
 			OIDC: OIDCConfig{
 				UsernameClaim: "preferred_username",
 			},
+			// T030: empty non-nil list so the example file's `oauth2: []` compares equal.
+			OAuth2: []OAuth2Provider{},
 		},
 		Log: Log{
 			Level:  "info",
@@ -206,6 +281,10 @@ func Load(path string) (Config, error) {
 	}
 	if err := applyEnv(&cfg); err != nil {
 		return Config{}, err
+	}
+	// T030: fill provider fields left to a built-in preset (e.g. GitHub).
+	for i := range cfg.Auth.OAuth2 {
+		cfg.Auth.OAuth2[i].applyPreset()
 	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -287,6 +366,15 @@ func (c Config) Validate() error {
 				return fmt.Errorf("config: auth.oidc.redirect_url %q must be a valid http(s) URL", c.Auth.OIDC.RedirectURL)
 			}
 		}
+	}
+	// T030: generic OAuth2 providers. Validate a preset-applied copy so a
+	// provider given as just `id` + client credentials is accepted here too.
+	providers := append([]OAuth2Provider(nil), c.Auth.OAuth2...)
+	for i := range providers {
+		providers[i].applyPreset()
+	}
+	if err := validateOAuth2Providers(providers); err != nil {
+		return err
 	}
 	// T016:
 	if c.WebUI.SessionTTL <= 0 {
@@ -412,6 +500,62 @@ func envDuration(dst *Duration, key string) error {
 	}
 	*dst = Duration(parsed)
 	return nil
+}
+
+// T030: validateOAuth2Providers rejects providers the Web UI cannot run: empty
+// or duplicated IDs, missing client credentials and non-https endpoints.
+func validateOAuth2Providers(providers []OAuth2Provider) error {
+	seen := make(map[string]bool, len(providers))
+	for i, p := range providers {
+		if p.ID == "" {
+			return fmt.Errorf("config: auth.oauth2[%d].id must not be empty", i)
+		}
+		if !oauth2IDPattern.MatchString(p.ID) {
+			return fmt.Errorf("config: auth.oauth2[%d].id %q must be URL-safe (letters, digits, '.', '_', '-')", i, p.ID)
+		}
+		key := strings.ToLower(p.ID)
+		if seen[key] {
+			return fmt.Errorf("config: auth.oauth2 provider id %q is duplicated", p.ID)
+		}
+		seen[key] = true
+		if p.ClientID == "" {
+			return fmt.Errorf("config: auth.oauth2[%d] (%s) client_id must not be empty", i, p.ID)
+		}
+		if p.ClientSecret == "" {
+			return fmt.Errorf("config: auth.oauth2[%d] (%s) client_secret must not be empty", i, p.ID)
+		}
+		for _, ep := range []struct{ name, raw string }{
+			{"authorization_endpoint", p.AuthorizationEndpoint},
+			{"token_endpoint", p.TokenEndpoint},
+			{"userinfo_endpoint", p.UserinfoEndpoint},
+		} {
+			if err := validateOAuth2Endpoint(ep.raw); err != nil {
+				return fmt.Errorf("config: auth.oauth2[%d] (%s) %s: %w", i, p.ID, ep.name, err)
+			}
+		}
+	}
+	return nil
+}
+
+// T030: validateOAuth2Endpoint requires an http(s) URL with a host, https
+// except on loopback hosts (127.0.0.1/localhost) which the tests use.
+func validateOAuth2Endpoint(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("%q must be a valid http(s) URL", raw)
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		host := u.Hostname()
+		if host == "127.0.0.1" || host == "localhost" {
+			return nil
+		}
+		return fmt.Errorf("%q must use https:// (http:// is only allowed for localhost/127.0.0.1)", raw)
+	default:
+		return fmt.Errorf("%q must use https://", raw)
+	}
 }
 
 // T013: validateOIDCIssuer enforces https:// for OIDC issuers, permitting

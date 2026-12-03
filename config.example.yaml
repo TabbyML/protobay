@@ -152,6 +152,51 @@ auth:
     # (env PROTOBAY_AUTH_OIDC_AUTO_CREATE_USERS)
     auto_create_users: false
 
+  # Generic OAuth2 authorization-code providers shown as "Sign in with <name>"
+  # on the Web UI /login page (T030). Unlike OIDC, these providers expose no
+  # discovery document: endpoints, scopes and claims are configured here. The
+  # list is empty by default; add a provider to enable it. There is no env
+  # override for the list; configure it in YAML.
+  oauth2: []
+  # GitHub is the reference preset: give `id: github` and the preset fills the
+  # endpoints, scopes and claims below, so only client_id/client_secret are
+  # required. Register the callback
+  #   https://<public_host>/login/oauth2/<id>/callback
+  # as the OAuth app's redirect URI. GitHub's GET /user JSON exposes "login"
+  # (username) and "id" (numeric subject); GitHub OAuth Apps do not support
+  # PKCE, so leave pkce unset. Set auto_create_users: true to allow one-click
+  # sign-up of new playground users.
+  #
+  #   oauth2:
+  #     - id: github
+  #       name: GitHub
+  #       client_id: ""                       # OAuth app client ID
+  #       client_secret: ""                   # prefer PROTOBAY_AUTH_OAUTH2... (see README)
+  #       authorization_endpoint: https://github.com/login/oauth/authorize
+  #       token_endpoint: https://github.com/login/oauth/access_token
+  #       userinfo_endpoint: https://api.github.com/user
+  #       scopes: [read:user]
+  #       username_claim: login
+  #       subject_claim: id
+  #       pkce: false
+  #       auto_create_users: false
+  #
+  # A generic provider (GitLab, Gitea, a custom service) sets the same fields
+  # explicitly; the only preset is github.
+  #   oauth2:
+  #     - id: gitlab
+  #       name: GitLab
+  #       client_id: ""
+  #       client_secret: ""
+  #       authorization_endpoint: https://gitlab.example.com/oauth/authorize
+  #       token_endpoint: https://gitlab.example.com/oauth/token
+  #       userinfo_endpoint: https://gitlab.example.com/api/v4/user
+  #       scopes: [read_user]
+  #       username_claim: username
+  #       subject_claim: id
+  #       pkce: true
+  #       auto_create_users: false
+
 registry:
   # Compile uploaded modules and reject invalid ones. (env PROTOBAY_REGISTRY_VALIDATE_ON_UPLOAD)
   validate_on_upload: false

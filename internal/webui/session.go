@@ -26,6 +26,8 @@ const (
 	// oidcStateCookieName holds the nonce the Web UI OIDC state is bound to
 	// (double-submit CSRF protection for the callback).
 	oidcStateCookieName = "protobay_oidc_state"
+	// oauth2StateCookieName holds the nonce the Web UI OAuth2 state is bound to.
+	oauth2StateCookieName = "protobay_oauth2_state"
 	// loginCSRFTTL bounds how long a rendered sign-in form stays submittable.
 	loginCSRFTTL = time.Hour
 
@@ -41,10 +43,11 @@ const (
 
 // HMAC purposes keep tokens of one kind from being replayed as another.
 const (
-	purposeSession    = "session"
-	purposeLoginCSRF  = "login-csrf"
-	purposeLogoutCSRF = "logout-csrf"
-	purposeOIDCState  = "oidc-state"
+	purposeSession     = "session"
+	purposeLoginCSRF   = "login-csrf"
+	purposeLogoutCSRF  = "logout-csrf"
+	purposeOIDCState   = "oidc-state"
+	purposeOAuth2State = "oauth2-state"
 )
 
 // session is a verified browser session. It is stateless: the cookie carries
