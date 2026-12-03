@@ -219,6 +219,12 @@ registry:
   # Compile uploaded modules and reject invalid ones. (env PROTOBAY_REGISTRY_VALIDATE_ON_UPLOAD)
   validate_on_upload: false
 
+  # Restrict creating public modules or changing a module's visibility to public
+  # to admin users. Non-admin users can still create and update private modules.
+  # Useful for public playgrounds to prevent unmoderated public content.
+  # (env PROTOBAY_REGISTRY_RESTRICT_PUBLIC_TO_ADMINS)
+  restrict_public_to_admins: false
+
   # Per-user fixed-window rate limit for mutating registry RPCs (uploads,
   # module/label/organization writes). Set requests to 0 to disable.
   write_rate_limit:

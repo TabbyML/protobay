@@ -2,9 +2,11 @@ package registry
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/storage"
 )
 
@@ -325,4 +327,144 @@ func TestDeleteModules(t *testing.T) {
 	assertErrIs(t, err, storage.ErrNotFound)
 	err = f.svc.DeleteModules(ctxFor(f.alice), []ModuleRefInput{{ID: base.ID}})
 	assertErrIs(t, err, storage.ErrNotFound)
+}
+
+func TestRestrictPublicToAdminsEnabled(t *testing.T) {
+	f := newFixtureWithOptions(t, Options{
+		PublicHost:             testPublicHost,
+		AllowAnonymousRead:     true,
+		RestrictPublicToAdmins: true,
+	})
+
+	// Non-admin cannot create a public module.
+	_, err := f.svc.CreateModules(ctxFor(f.alice), []CreateModuleInput{{
+		Owner:      OwnerRefInput{Name: "alice"},
+		Name:       "publicmod",
+		Visibility: storage.VisibilityPublic,
+	}})
+	assertErrIs(t, err, auth.ErrPermissionDenied)
+	if !strings.Contains(err.Error(), "creating public modules requires admin privileges") {
+		t.Fatalf("unexpected error message: %v", err)
+	}
+	_, err = f.meta.GetModuleByName(context.Background(), f.alice.ID, "publicmod")
+	assertErrIs(t, err, storage.ErrNotFound)
+
+	// Batch create with one private and one public fails atomically.
+	_, err = f.svc.CreateModules(ctxFor(f.alice), []CreateModuleInput{
+		{Owner: OwnerRefInput{Name: "alice"}, Name: "batchpriv", Visibility: storage.VisibilityPrivate},
+		{Owner: OwnerRefInput{Name: "alice"}, Name: "batchpub", Visibility: storage.VisibilityPublic},
+	})
+	assertErrIs(t, err, auth.ErrPermissionDenied)
+	_, err = f.meta.GetModuleByName(context.Background(), f.alice.ID, "batchpriv")
+	assertErrIs(t, err, storage.ErrNotFound)
+
+	// Non-admin CAN create private modules (explicit private and unspecified default).
+	privMods, err := f.svc.CreateModules(ctxFor(f.alice), []CreateModuleInput{
+		{Owner: OwnerRefInput{Name: "alice"}, Name: "priv-explicit", Visibility: storage.VisibilityPrivate},
+		{Owner: OwnerRefInput{Name: "alice"}, Name: "priv-default"},
+	})
+	if err != nil {
+		t.Fatalf("non-admin private CreateModules: %v", err)
+	}
+	for _, m := range privMods {
+		if m.Visibility != storage.VisibilityPrivate {
+			t.Fatalf("module %s visibility = %v, want private", m.Name, m.Visibility)
+		}
+	}
+
+	// Non-admin CAN update a private module's metadata or keep it private.
+	desc := "updated private description"
+	privVis := storage.VisibilityPrivate
+	updated, err := f.svc.UpdateModules(ctxFor(f.alice), []UpdateModuleInput{{
+		Module:      ModuleRefInput{ID: privMods[0].ID},
+		Visibility:  &privVis,
+		Description: &desc,
+	}})
+	if err != nil {
+		t.Fatalf("non-admin private UpdateModules: %v", err)
+	}
+	if updated[0].Description != desc || updated[0].Visibility != storage.VisibilityPrivate {
+		t.Fatalf("unexpected updated module: %+v", updated[0])
+	}
+
+	// Non-admin CANNOT flip private -> public.
+	pubVis := storage.VisibilityPublic
+	_, err = f.svc.UpdateModules(ctxFor(f.alice), []UpdateModuleInput{{
+		Module:     ModuleRefInput{ID: privMods[0].ID},
+		Visibility: &pubVis,
+	}})
+	assertErrIs(t, err, auth.ErrPermissionDenied)
+	if !strings.Contains(err.Error(), "publishing a module as public requires admin privileges") {
+		t.Fatalf("unexpected error message: %v", err)
+	}
+	stored, err := f.meta.GetModuleByID(context.Background(), privMods[0].ID)
+	if err != nil || stored.Visibility != storage.VisibilityPrivate {
+		t.Fatalf("module after rejected publish = %+v, %v; want private", stored, err)
+	}
+
+	// Admin CAN create a public module (under own account and under another user).
+	adminPub, err := f.svc.CreateModules(ctxFor(f.admin), []CreateModuleInput{
+		{Owner: OwnerRefInput{Name: "admin"}, Name: "official", Visibility: storage.VisibilityPublic},
+		{Owner: OwnerRefInput{Name: "alice"}, Name: "curated", Visibility: storage.VisibilityPublic},
+	})
+	if err != nil {
+		t.Fatalf("admin public CreateModules: %v", err)
+	}
+	for _, m := range adminPub {
+		if m.Visibility != storage.VisibilityPublic {
+			t.Fatalf("admin module %s visibility = %v, want public", m.Name, m.Visibility)
+		}
+	}
+
+	// Admin CAN flip a non-admin's private module to public.
+	published, err := f.svc.UpdateModules(ctxFor(f.admin), []UpdateModuleInput{{
+		Module:     ModuleRefInput{ID: privMods[0].ID},
+		Visibility: &pubVis,
+	}})
+	if err != nil {
+		t.Fatalf("admin UpdateModules to public: %v", err)
+	}
+	if published[0].Visibility != storage.VisibilityPublic {
+		t.Fatalf("admin published visibility = %v, want public", published[0].Visibility)
+	}
+
+	// Non-admin CAN still edit non-visibility fields or make their own public module private.
+	desc2 := "still editable"
+	if _, err := f.svc.UpdateModules(ctxFor(f.alice), []UpdateModuleInput{{
+		Module:      ModuleRefInput{ID: privMods[0].ID},
+		Description: &desc2,
+	}}); err != nil {
+		t.Fatalf("non-admin metadata update on public module: %v", err)
+	}
+	if _, err := f.svc.UpdateModules(ctxFor(f.alice), []UpdateModuleInput{{
+		Module:     ModuleRefInput{ID: privMods[0].ID},
+		Visibility: &privVis,
+	}}); err != nil {
+		t.Fatalf("non-admin public->private update: %v", err)
+	}
+}
+
+func TestRestrictPublicToAdminsDisabledByDefault(t *testing.T) {
+	f := newFixture(t)
+
+	// With default Options (RestrictPublicToAdmins == false), non-admin can create public modules.
+	mods, err := f.svc.CreateModules(ctxFor(f.alice), []CreateModuleInput{{
+		Owner:      OwnerRefInput{Name: "alice"},
+		Name:       "open",
+		Visibility: storage.VisibilityPublic,
+	}})
+	if err != nil || mods[0].Visibility != storage.VisibilityPublic {
+		t.Fatalf("non-admin public CreateModules with restriction disabled: %+v, %v", mods, err)
+	}
+
+	// Non-admin can flip private -> public when disabled.
+	priv := f.createModule(t, f.alice, "alice", "draft", storage.VisibilityPrivate)
+	pubVis := storage.VisibilityPublic
+	updated, err := f.svc.UpdateModules(ctxFor(f.alice), []UpdateModuleInput{{
+		Module:     ModuleRefInput{ID: priv.ID},
+		Visibility: &pubVis,
+	}})
+	if err != nil || updated[0].Visibility != storage.VisibilityPublic {
+		t.Fatalf("non-admin private->public UpdateModules with restriction disabled: %+v, %v", updated, err)
+	}
 }

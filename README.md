@@ -284,6 +284,11 @@ namespace, and these names are reserved: `api`, `oauth2`, `static`, `healthz`, `
 | Org `owner` | read | read org modules | org modules, plus manage members and the org |
 | Admin | read | read all | everything |
 
+For public playgrounds or shared registries where only curated schemas should appear publicly,
+set `registry.restrict_public_to_admins: true` (or `PROTOBAY_REGISTRY_RESTRICT_PUBLIC_TO_ADMINS=true`).
+When enabled, non-admin users can still create and update private modules, while creating public
+modules or changing a module's visibility to public requires admin privileges.
+
 Create an organization and manage members with the CLI:
 
 ```sh
@@ -569,6 +574,7 @@ A fully commented example lives in [`config.example.yaml`](config.example.yaml).
 | `auth.oidc.auto_create_users` | `false` | `PROTOBAY_AUTH_OIDC_AUTO_CREATE_USERS` | Create unknown users on first OIDC sign-in. |
 | `auth.oauth2` | `[]` | – | Generic OAuth2 provider list for the web UI (T030). Configured in YAML only; see [OAuth2 providers](#oauth2-providers-github-gitlab-gitea). |
 | `registry.validate_on_upload` | `false` | `PROTOBAY_REGISTRY_VALIDATE_ON_UPLOAD` | Compile uploaded modules and reject invalid ones. |
+| `registry.restrict_public_to_admins` | `false` | `PROTOBAY_REGISTRY_RESTRICT_PUBLIC_TO_ADMINS` | Restrict creating public modules or publishing modules as public to admins. |
 | `webui.enabled` | `true` | `PROTOBAY_WEBUI_ENABLED` | Serve the web UI at `/`. |
 | `webui.title` | `"protobay"` | `PROTOBAY_WEBUI_TITLE` | Web UI site title. |
 | `webui.session_ttl` | `"12h"` | `PROTOBAY_WEBUI_SESSION_TTL` | Lifetime of a web UI sign-in session. |

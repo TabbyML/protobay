@@ -289,3 +289,116 @@ registry:
 		t.Fatalf("serve exit=%d stderr=%q", code, stderr.String())
 	}
 }
+
+func TestServeEnforcesRestrictPublicToAdmins(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("allocate port: %v", err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "protobay.yaml")
+	cfgYAML := fmt.Sprintf(`server:
+  addr: %q
+  public_host: "bsr.test"
+  shutdown_timeout: 2s
+storage:
+  data_dir: %q
+registry:
+  restrict_public_to_admins: true
+`, addr, filepath.Join(dir, "data"))
+	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const adminSecret = "serve-restrict-public-admin-token"
+	t.Setenv("PROTOBAY_ADMIN_TOKEN", adminSecret)
+	t.Setenv("PROTOBAY_STORAGE_SQLITE_PATH", "")
+
+	// Provision a non-admin user and API token via CLI before starting serve.
+	var cliOut, cliErr bytes.Buffer
+	if code := defaultCLI().run(context.Background(), []string{"user", "create", "alice", "--config", cfgPath}, &cliOut, &cliErr); code != 0 {
+		t.Fatalf("user create alice exit=%d stderr=%q", code, cliErr.String())
+	}
+	cliOut.Reset()
+	cliErr.Reset()
+	if code := defaultCLI().run(context.Background(), []string{"token", "create", "--user", "alice", "--config", cfgPath}, &cliOut, &cliErr); code != 0 {
+		t.Fatalf("token create alice exit=%d stderr=%q", code, cliErr.String())
+	}
+	aliceToken := strings.TrimSpace(cliOut.String())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stderr bytes.Buffer
+	done := make(chan int, 1)
+	go func() { done <- defaultCLI().run(ctx, []string{"serve", "--config", cfgPath}, io.Discard, &stderr) }()
+
+	baseURL := "http://" + addr
+	httpClient := &http.Client{}
+	defer httpClient.CloseIdleConnections()
+	waitForReady(t, httpClient, baseURL+"/readyz")
+
+	modules := modulev1connect.NewModuleServiceClient(httpClient, baseURL)
+
+	// Non-admin cannot create a public module.
+	pubCreateReq := connect.NewRequest(&modulev1.CreateModulesRequest{Values: []*modulev1.CreateModulesRequest_Value{{
+		OwnerRef:   &ownerv1.OwnerRef{Value: &ownerv1.OwnerRef_Name{Name: "alice"}},
+		Name:       "publicmod",
+		Visibility: modulev1.ModuleVisibility_MODULE_VISIBILITY_PUBLIC,
+	}}})
+	pubCreateReq.Header().Set("Authorization", "Bearer "+aliceToken)
+	_, err = modules.CreateModules(ctx, pubCreateReq)
+	if err == nil || connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("non-admin public CreateModules err = %v, want CodePermissionDenied", err)
+	}
+
+	// Non-admin can create a private module.
+	privCreateReq := connect.NewRequest(&modulev1.CreateModulesRequest{Values: []*modulev1.CreateModulesRequest_Value{{
+		OwnerRef:   &ownerv1.OwnerRef{Value: &ownerv1.OwnerRef_Name{Name: "alice"}},
+		Name:       "privmod",
+		Visibility: modulev1.ModuleVisibility_MODULE_VISIBILITY_PRIVATE,
+	}}})
+	privCreateReq.Header().Set("Authorization", "Bearer "+aliceToken)
+	if _, err := modules.CreateModules(ctx, privCreateReq); err != nil {
+		t.Fatalf("non-admin private CreateModules: %v", err)
+	}
+
+	// Non-admin cannot publish the private module as public.
+	pubVis := modulev1.ModuleVisibility_MODULE_VISIBILITY_PUBLIC
+	pubUpdateReq := connect.NewRequest(&modulev1.UpdateModulesRequest{Values: []*modulev1.UpdateModulesRequest_Value{{
+		ModuleRef:  &modulev1.ModuleRef{Value: &modulev1.ModuleRef_Name_{Name: &modulev1.ModuleRef_Name{Owner: "alice", Module: "privmod"}}},
+		Visibility: &pubVis,
+	}}})
+	pubUpdateReq.Header().Set("Authorization", "Bearer "+aliceToken)
+	_, err = modules.UpdateModules(ctx, pubUpdateReq)
+	if err == nil || connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("non-admin public UpdateModules err = %v, want CodePermissionDenied", err)
+	}
+
+	// Admin can create a public module and publish alice's private module as public.
+	adminCreateReq := connect.NewRequest(&modulev1.CreateModulesRequest{Values: []*modulev1.CreateModulesRequest_Value{{
+		OwnerRef:   &ownerv1.OwnerRef{Value: &ownerv1.OwnerRef_Name{Name: "admin"}},
+		Name:       "official",
+		Visibility: modulev1.ModuleVisibility_MODULE_VISIBILITY_PUBLIC,
+	}}})
+	adminCreateReq.Header().Set("Authorization", "Bearer "+adminSecret)
+	if _, err := modules.CreateModules(ctx, adminCreateReq); err != nil {
+		t.Fatalf("admin public CreateModules: %v", err)
+	}
+
+	adminUpdateReq := connect.NewRequest(&modulev1.UpdateModulesRequest{Values: []*modulev1.UpdateModulesRequest_Value{{
+		ModuleRef:  &modulev1.ModuleRef{Value: &modulev1.ModuleRef_Name_{Name: &modulev1.ModuleRef_Name{Owner: "alice", Module: "privmod"}}},
+		Visibility: &pubVis,
+	}}})
+	adminUpdateReq.Header().Set("Authorization", "Bearer "+adminSecret)
+	if _, err := modules.UpdateModules(ctx, adminUpdateReq); err != nil {
+		t.Fatalf("admin public UpdateModules: %v", err)
+	}
+
+	httpClient.CloseIdleConnections()
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("serve exit=%d stderr=%q", code, stderr.String())
+	}
+}

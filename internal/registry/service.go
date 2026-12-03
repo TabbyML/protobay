@@ -43,6 +43,9 @@ type Options struct {
 	WriteThrottle *writethrottle.Throttle
 	// Quotas enforces per-user module count and stored bytes limits (T026).
 	Quotas Quotas
+	// RestrictPublicToAdmins limits creating public modules or changing a
+	// module's visibility to public to admin principals (T032).
+	RestrictPublicToAdmins bool
 }
 
 // Service is the registry domain service.

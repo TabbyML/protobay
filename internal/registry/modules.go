@@ -68,6 +68,9 @@ func (s *Service) CreateModules(ctx context.Context, inputs []CreateModuleInput)
 		if err := validateHTTPURL(in.URL); err != nil {
 			return nil, err
 		}
+		if s.opts.RestrictPublicToAdmins && !p.Admin && in.Visibility == storage.VisibilityPublic {
+			return nil, fmt.Errorf("%w: creating public modules requires admin privileges", auth.ErrPermissionDenied)
+		}
 	}
 
 	now := s.timestamp()
@@ -281,6 +284,9 @@ func (s *Service) UpdateModules(ctx context.Context, inputs []UpdateModuleInput)
 			if in.Visibility != nil {
 				if *in.Visibility != storage.VisibilityPublic && *in.Visibility != storage.VisibilityPrivate {
 					return invalidArgumentf("invalid visibility %d", *in.Visibility)
+				}
+				if s.opts.RestrictPublicToAdmins && !p.Admin && *in.Visibility == storage.VisibilityPublic {
+					return fmt.Errorf("%w: publishing a module as public requires admin privileges", auth.ErrPermissionDenied)
 				}
 				m.Visibility = *in.Visibility
 			}
