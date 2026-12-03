@@ -1,0 +1,35 @@
+# protobay Buf Schema Registry.
+#
+# Install as /etc/systemd/system/protobay.service, then:
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now protobay
+#
+# Secrets (admin token, OIDC/OAuth2 client secrets, web UI session secret) live
+# in /etc/protobay/protobay.env (chmod 600). This unit only references the file;
+# no secret value appears here or in the YAML config.
+
+[Unit]
+Description=protobay Buf Schema Registry
+Documentation=https://github.com/icycodes/protobay/blob/main/docs/deploy-digitalocean.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=protobay
+Group=protobay
+WorkingDirectory=/var/lib/protobay
+EnvironmentFile=/etc/protobay/protobay.env
+ExecStart=/usr/local/bin/protobay serve --config /etc/protobay/protobay.yaml
+Restart=on-failure
+RestartSec=5s
+
+# Hardening: the process may write only under the data directory.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/protobay
+
+[Install]
+WantedBy=multi-user.target
