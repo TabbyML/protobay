@@ -23,6 +23,9 @@ const (
 	sessionCookieName = "protobay_session"
 	// loginCSRFCookieName holds the random value the sign-in form's CSRF token is bound to.
 	loginCSRFCookieName = "protobay_login_csrf"
+	// oidcStateCookieName holds the nonce the Web UI OIDC state is bound to
+	// (double-submit CSRF protection for the callback).
+	oidcStateCookieName = "protobay_oidc_state"
 	// loginCSRFTTL bounds how long a rendered sign-in form stays submittable.
 	loginCSRFTTL = time.Hour
 
@@ -41,6 +44,7 @@ const (
 	purposeSession    = "session"
 	purposeLoginCSRF  = "login-csrf"
 	purposeLogoutCSRF = "logout-csrf"
+	purposeOIDCState  = "oidc-state"
 )
 
 // session is a verified browser session. It is stateless: the cookie carries

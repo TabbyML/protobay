@@ -16,6 +16,7 @@ import (
 
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/config"
+	"github.com/icycodes/protobay/internal/oidc"
 )
 
 type mockIDP struct {
@@ -44,7 +45,7 @@ func newMockIDP(t *testing.T, clientID, clientSecret string) *mockIDP {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
 		idp.discoveryHits.Add(1)
-		_ = json.NewEncoder(w).Encode(oidcDiscoveryDoc{
+		_ = json.NewEncoder(w).Encode(oidc.DiscoveryDoc{
 			Issuer:                idp.srv.URL,
 			AuthorizationEndpoint: idp.srv.URL + "/authorize",
 			TokenEndpoint:         idp.srv.URL + "/token",

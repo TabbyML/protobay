@@ -21,6 +21,7 @@ import (
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/config"
 	"github.com/icycodes/protobay/internal/loginthrottle"
+	"github.com/icycodes/protobay/internal/oidc"
 	"github.com/icycodes/protobay/internal/storage"
 )
 
@@ -86,7 +87,7 @@ func New(meta storage.MetadataStore, cfg config.Config, logger *slog.Logger, thr
 	}
 	h.passwordAuth = &passwordAuthenticator{meta: meta}
 	if cfg.Auth.OIDC.Issuer != "" {
-		h.oidcAuth = newOIDCAuthenticator(meta, cfg.Auth.OIDC, h.oidcRedirectURL(), logger, func() time.Time {
+		h.oidcAuth = newOIDCAuthenticator(meta, cfg.Auth.OIDC, h.oidcRedirectURL(), func() time.Time {
 			return h.now()
 		})
 	}
@@ -110,14 +111,7 @@ func (h *Handler) Register(mux Mux) {
 }
 
 func (h *Handler) baseURL() string {
-	host := strings.TrimRight(strings.TrimSpace(h.cfg.Server.PublicHost), "/")
-	if strings.HasPrefix(host, "https://") || strings.HasPrefix(host, "http://") {
-		return host
-	}
-	if host == "" {
-		host = "localhost:8080"
-	}
-	return "https://" + host
+	return oidc.PublicBaseURL(h.cfg.Server.PublicHost)
 }
 
 func (h *Handler) oidcRedirectURL() string {

@@ -6,79 +6,45 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"log/slog"
 	"net/http"
-	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/config"
+	"github.com/icycodes/protobay/internal/oidc"
 	"github.com/icycodes/protobay/internal/storage"
 )
 
 const (
-	oidcStateTTL       = 10 * time.Minute
-	oidcTicketTTL      = 5 * time.Minute
-	oidcDiscoveryTTL   = 1 * time.Hour
-	oidcHTTPTimeout    = 10 * time.Second
-	oidcMaxResponseLen = 1 << 20 // 1 MiB
-	oidcStateNonceLen  = 16
+	oidcStateTTL      = 10 * time.Minute
+	oidcTicketTTL     = 5 * time.Minute
+	oidcStateNonceLen = 16
 )
 
-// oidcOwnerNamePattern matches the canonical registry owner-name rule
-// (same regex as internal/registry/owners.go).
-var oidcOwnerNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,47}$`)
-
-type oidcDiscoveryDoc struct {
-	Issuer                string `json:"issuer"`
-	AuthorizationEndpoint string `json:"authorization_endpoint"`
-	TokenEndpoint         string `json:"token_endpoint"`
-	UserinfoEndpoint      string `json:"userinfo_endpoint"`
-}
-
 type oidcAuthenticator struct {
-	meta        storage.MetadataStore
-	cfg         config.OIDCConfig
-	redirectURL string
-	logger      *slog.Logger
-	now         func() time.Time
-	httpClient  *http.Client
-	hmacKey     [32]byte
-
-	discMu      sync.Mutex
-	discDoc     *oidcDiscoveryDoc
-	discFetched time.Time
+	meta    storage.MetadataStore
+	client  *oidc.Client
+	now     func() time.Time
+	hmacKey [32]byte
 }
 
 func newOIDCAuthenticator(
 	meta storage.MetadataStore,
 	cfg config.OIDCConfig,
 	redirectURL string,
-	logger *slog.Logger,
 	now func() time.Time,
 ) *oidcAuthenticator {
-	if logger == nil {
-		logger = slog.Default()
-	}
 	if now == nil {
 		now = time.Now
 	}
 	return &oidcAuthenticator{
-		meta:        meta,
-		cfg:         cfg,
-		redirectURL: redirectURL,
-		logger:      logger,
-		now:         now,
-		httpClient:  &http.Client{Timeout: oidcHTTPTimeout},
-		hmacKey:     sha256.Sum256([]byte("protobay-oidc" + cfg.ClientSecret)),
+		meta:    meta,
+		client:  oidc.New(cfg, redirectURL, now),
+		now:     now,
+		hmacKey: sha256.Sum256([]byte("protobay-oidc" + cfg.ClientSecret)),
 	}
 }
 
@@ -193,142 +159,6 @@ func (o *oidcAuthenticator) verifyTicket(ticket string) (normUserCode, userID st
 	return parts[1], parts[2], nil
 }
 
-func (o *oidcAuthenticator) discover(ctx context.Context) (oidcDiscoveryDoc, error) {
-	now := o.now().UTC()
-	o.discMu.Lock()
-	if o.discDoc != nil && now.Sub(o.discFetched) < oidcDiscoveryTTL {
-		doc := *o.discDoc
-		o.discMu.Unlock()
-		return doc, nil
-	}
-	o.discMu.Unlock()
-
-	wellKnown := strings.TrimRight(o.cfg.Issuer, "/") + "/.well-known/openid-configuration"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, wellKnown, nil)
-	if err != nil {
-		return oidcDiscoveryDoc{}, fmt.Errorf("build oidc discovery request: %w", err)
-	}
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := o.httpClient.Do(req)
-	if err != nil {
-		return oidcDiscoveryDoc{}, fmt.Errorf("fetch oidc discovery: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return oidcDiscoveryDoc{}, fmt.Errorf("oidc discovery returned HTTP %d", resp.StatusCode)
-	}
-	var doc oidcDiscoveryDoc
-	if err := json.NewDecoder(io.LimitReader(resp.Body, oidcMaxResponseLen)).Decode(&doc); err != nil {
-		return oidcDiscoveryDoc{}, fmt.Errorf("decode oidc discovery: %w", err)
-	}
-	if err := validateEndpointURL(doc.AuthorizationEndpoint); err != nil {
-		return oidcDiscoveryDoc{}, fmt.Errorf("invalid authorization_endpoint: %w", err)
-	}
-	if err := validateEndpointURL(doc.TokenEndpoint); err != nil {
-		return oidcDiscoveryDoc{}, fmt.Errorf("invalid token_endpoint: %w", err)
-	}
-	if err := validateEndpointURL(doc.UserinfoEndpoint); err != nil {
-		return oidcDiscoveryDoc{}, fmt.Errorf("invalid userinfo_endpoint: %w", err)
-	}
-
-	o.discMu.Lock()
-	o.discDoc = &doc
-	o.discFetched = now
-	o.discMu.Unlock()
-	return doc, nil
-}
-
-func validateEndpointURL(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return fmt.Errorf("must be a valid http(s) URL")
-	}
-	return nil
-}
-
-func (o *oidcAuthenticator) exchangeCode(ctx context.Context, tokenEndpoint, code string) (string, error) {
-	form := url.Values{
-		"grant_type":   {"authorization_code"},
-		"code":         {code},
-		"redirect_uri": {o.redirectURL},
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", fmt.Errorf("build token request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	req.SetBasicAuth(o.cfg.ClientID, o.cfg.ClientSecret)
-
-	resp, err := o.httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("exchange authorization code: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("token endpoint returned HTTP %d", resp.StatusCode)
-	}
-	var tok struct {
-		AccessToken string `json:"access_token"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, oidcMaxResponseLen)).Decode(&tok); err != nil {
-		return "", fmt.Errorf("decode token response: %w", err)
-	}
-	if tok.AccessToken == "" {
-		return "", errors.New("token response missing access_token")
-	}
-	return tok.AccessToken, nil
-}
-
-func (o *oidcAuthenticator) fetchUsername(ctx context.Context, userinfoEndpoint, accessToken string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, userinfoEndpoint, nil)
-	if err != nil {
-		return "", fmt.Errorf("build userinfo request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+accessToken)
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := o.httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("fetch userinfo: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("userinfo endpoint returned HTTP %d", resp.StatusCode)
-	}
-	var claims map[string]any
-	if err := json.NewDecoder(io.LimitReader(resp.Body, oidcMaxResponseLen)).Decode(&claims); err != nil {
-		return "", fmt.Errorf("decode userinfo response: %w", err)
-	}
-	claimKey := o.cfg.UsernameClaim
-	if claimKey == "" {
-		claimKey = "preferred_username"
-	}
-	raw, ok := claims[claimKey]
-	if !ok {
-		return "", fmt.Errorf("userinfo missing claim %q", claimKey)
-	}
-	username, ok := raw.(string)
-	if !ok || username == "" {
-		return "", fmt.Errorf("userinfo claim %q is not a non-empty string", claimKey)
-	}
-	return username, nil
-}
-
-func validateOIDCUsername(username string) error {
-	if !oidcOwnerNamePattern.MatchString(username) {
-		return fmt.Errorf("username claim %q does not match allowed owner name format", username)
-	}
-	if auth.IsReservedOwnerName(username) {
-		return fmt.Errorf("username claim %q is reserved", username)
-	}
-	return nil
-}
-
 func (h *Handler) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 	rawCode := strings.TrimSpace(r.URL.Query().Get("user_code"))
 	normCode := NormalizeUserCode(rawCode)
@@ -365,7 +195,7 @@ func (h *Handler) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	doc, err := h.oidcAuth.discover(ctx)
+	doc, err := h.oidcAuth.client.Discover(ctx)
 	if err != nil {
 		h.logger.ErrorContext(ctx, "oidc discovery failed", "error", err)
 		h.renderVerify(w, http.StatusBadGateway, verifyPageData{
@@ -385,24 +215,17 @@ func (h *Handler) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	authURL, err := url.Parse(doc.AuthorizationEndpoint)
+	authURL, err := h.oidcAuth.client.AuthorizationURL(doc, state, "", "")
 	if err != nil {
-		h.logger.ErrorContext(ctx, "parse oidc authorization_endpoint", "error", err)
+		h.logger.ErrorContext(ctx, "build oidc authorization url", "error", err)
 		h.renderVerify(w, http.StatusBadGateway, verifyPageData{
 			Error: "Invalid identity provider configuration.",
 		})
 		return
 	}
-	q := authURL.Query()
-	q.Set("response_type", "code")
-	q.Set("client_id", h.oidcAuth.cfg.ClientID)
-	q.Set("redirect_uri", h.oidcAuth.redirectURL)
-	q.Set("scope", "openid profile email")
-	q.Set("state", state)
-	authURL.RawQuery = q.Encode()
 
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, authURL.String(), http.StatusFound)
+	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
 func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
@@ -457,7 +280,7 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	doc, err := h.oidcAuth.discover(ctx)
+	doc, err := h.oidcAuth.client.Discover(ctx)
 	if err != nil {
 		h.logger.ErrorContext(ctx, "oidc discovery failed on callback", "error", err)
 		h.renderVerify(w, http.StatusBadGateway, verifyPageData{
@@ -468,7 +291,7 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	accessToken, err := h.oidcAuth.exchangeCode(ctx, doc.TokenEndpoint, code)
+	accessToken, err := h.oidcAuth.client.ExchangeCode(ctx, doc.TokenEndpoint, code, "")
 	if err != nil {
 		h.logger.WarnContext(ctx, "oidc code exchange failed", "error", err)
 		h.renderVerify(w, http.StatusBadGateway, verifyPageData{
@@ -479,7 +302,7 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username, err := h.oidcAuth.fetchUsername(ctx, doc.UserinfoEndpoint, accessToken)
+	username, err := h.oidcAuth.client.FetchUsername(ctx, doc.UserinfoEndpoint, accessToken)
 	if err != nil {
 		h.logger.WarnContext(ctx, "oidc userinfo fetch failed", "error", err)
 		h.renderVerify(w, http.StatusBadGateway, verifyPageData{
@@ -490,7 +313,7 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := validateOIDCUsername(username); err != nil {
+	if err := oidc.ValidateUsername(username); err != nil {
 		h.logger.WarnContext(ctx, "oidc username claim rejected", "username", username, "error", err)
 		h.renderVerify(w, http.StatusBadRequest, verifyPageData{
 			UserCode:   formattedCode,
@@ -500,46 +323,28 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := h.meta.GetUserByUsername(ctx, username)
-	if err != nil {
-		if !errors.Is(err, storage.ErrNotFound) {
-			h.logger.ErrorContext(ctx, "lookup user for oidc callback", "error", err)
-			h.renderVerify(w, http.StatusInternalServerError, verifyPageData{
-				UserCode:   formattedCode,
-				ClientName: d.ClientName,
-				Error:      "Unable to look up user account.",
-			})
-			return
-		}
-		if !h.oidcAuth.cfg.AutoCreateUsers {
-			h.renderVerify(w, http.StatusForbidden, verifyPageData{
-				UserCode:   formattedCode,
-				ClientName: d.ClientName,
-				Error:      "No registry account exists for this SSO user.",
-			})
-			return
-		}
-		user, err = auth.CreateUser(ctx, h.meta, username, false)
-		if err != nil {
-			if errors.Is(err, storage.ErrAlreadyExists) {
-				user, err = h.meta.GetUserByUsername(ctx, username)
-			}
-			if err != nil {
-				h.logger.ErrorContext(ctx, "auto-create oidc user", "username", username, "error", err)
-				h.renderVerify(w, http.StatusInternalServerError, verifyPageData{
-					UserCode:   formattedCode,
-					ClientName: d.ClientName,
-					Error:      "Unable to create user account.",
-				})
-				return
-			}
-		}
-	}
-	if user.Deactivated {
+	user, err := h.oidcAuth.client.ResolveUser(ctx, h.meta, username)
+	switch {
+	case errors.Is(err, oidc.ErrNoAccount):
+		h.renderVerify(w, http.StatusForbidden, verifyPageData{
+			UserCode:   formattedCode,
+			ClientName: d.ClientName,
+			Error:      "No registry account exists for this SSO user.",
+		})
+		return
+	case errors.Is(err, oidc.ErrDeactivated):
 		h.renderVerify(w, http.StatusForbidden, verifyPageData{
 			UserCode:   formattedCode,
 			ClientName: d.ClientName,
 			Error:      "This user account is deactivated.",
+		})
+		return
+	case err != nil:
+		h.logger.ErrorContext(ctx, "resolve oidc user", "username", username, "error", err)
+		h.renderVerify(w, http.StatusInternalServerError, verifyPageData{
+			UserCode:   formattedCode,
+			ClientName: d.ClientName,
+			Error:      "Unable to resolve user account.",
 		})
 		return
 	}

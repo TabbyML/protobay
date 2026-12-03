@@ -126,8 +126,9 @@ auth:
     # (env PROTOBAY_AUTH_DEVICE_FLOW_TOKEN_TTL)
     token_ttl: 2160h
 
-  # Optional OpenID Connect sign-in on the device verify page. Empty issuer
-  # disables it. The issuer must be https:// (http:// only for localhost).
+  # Optional OpenID Connect sign-in on the device verify page and, since T022,
+  # on the Web UI /login page. Empty issuer disables it. The issuer must be
+  # https:// (http:// only for localhost).
   oidc:
     # Issuer URL; discovery is read from <issuer>/.well-known/openid-configuration.
     # (env PROTOBAY_AUTH_OIDC_ISSUER)
@@ -138,8 +139,9 @@ auth:
     client_id: ""
     client_secret: ""
 
-    # Callback URL registered with the provider. Empty means
-    # https://<public_host>/oauth2/device/oidc/callback.
+    # Callback URL registered with the provider for the device flow. Empty means
+    # https://<public_host>/oauth2/device/oidc/callback. The Web UI callback is
+    # always https://<public_host>/login/oidc/callback; register it too.
     # (env PROTOBAY_AUTH_OIDC_REDIRECT_URL)
     redirect_url: ""
 

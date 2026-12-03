@@ -199,3 +199,21 @@ func TestServeWebUISignIn(t *testing.T) {
 		t.Fatalf("signed-in GET /admin/vault = %d\n%s", status, body)
 	}
 }
+
+// TestServeWebUIOIDCControl checks `protobay serve` wires auth.oidc into the Web
+// UI: the SSO control appears on /login only when an issuer is configured.
+func TestServeWebUIOIDCControl(t *testing.T) {
+	baseURL, client, stop := startServeForWebUI(t, "auth:\n  oidc:\n    issuer: \"http://127.0.0.1:9\"\n    client_id: \"protobay\"\n    client_secret: \"secret\"\n    username_claim: \"preferred_username\"\n")
+	defer stop()
+	status, _, body := getBody(t, client, baseURL+"/login")
+	if status != http.StatusOK || !strings.Contains(body, "Sign in with SSO") || !strings.Contains(body, "/login/oidc/start") {
+		t.Fatalf("GET /login with OIDC = %d, SSO control missing\n%s", status, body)
+	}
+
+	plainURL, plainClient, plainStop := startServeForWebUI(t, "")
+	defer plainStop()
+	status, _, body = getBody(t, plainClient, plainURL+"/login")
+	if status != http.StatusOK || strings.Contains(body, "Sign in with SSO") {
+		t.Fatalf("GET /login without OIDC = %d, unexpected SSO control\n%s", status, body)
+	}
+}

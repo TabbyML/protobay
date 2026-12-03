@@ -324,9 +324,13 @@ auth:
     auto_create_users: false
 ```
 
-Register `https://<public_host>/oauth2/device/oidc/callback` as the redirect URI. The
-`username_claim` from the provider's userinfo endpoint is mapped to an existing protobay user;
-with `auto_create_users: true`, unknown users are created on first sign-in.
+Register `https://<public_host>/oauth2/device/oidc/callback` as the redirect URI for the
+device flow. When the Web UI is enabled, "Sign in with SSO" also appears on `/login`; register
+`https://<public_host>/login/oidc/callback` as an additional redirect URI. The `username_claim`
+from the provider's userinfo endpoint is mapped to an existing protobay user; with
+`auto_create_users: true`, unknown users are created on first sign-in. The Web UI flow uses the
+authorization code flow with PKCE and protects its callback with a signed `state` bound to a
+cookie; it issues the same browser session as password and token sign-in.
 
 ## Web UI
 
@@ -348,7 +352,8 @@ When `webui.enabled` is `true` (the default), the server serves a read-only web 
 
 `/login` signs in with a username and local password (set with
 `protobay user set-password <username>`) or with an API token (a `protobay_` token or the bootstrap
-admin token). Signed-in users also see the private modules they can read — their own, their
+admin token). When `auth.oidc` is configured, a **Sign in with SSO** link is shown as well.
+Signed-in users also see the private modules they can read — their own, their
 organizations', or all of them for admins — marked with a **Private** badge, including docs,
 files, commits, labels, and dependency graphs. Anonymous visitors and users without access
 get the same 404 page as for a module that does not exist, and private modules never appear
@@ -470,7 +475,7 @@ A fully commented example lives in [`config.example.yaml`](config.example.yaml).
 | `auth.oidc.issuer` | `""` | `PROTOBAY_AUTH_OIDC_ISSUER` | OIDC issuer URL; empty disables OIDC. |
 | `auth.oidc.client_id` | `""` | `PROTOBAY_AUTH_OIDC_CLIENT_ID` | OIDC client ID. |
 | `auth.oidc.client_secret` | `""` | `PROTOBAY_AUTH_OIDC_CLIENT_SECRET` | OIDC client secret. |
-| `auth.oidc.redirect_url` | `""` | `PROTOBAY_AUTH_OIDC_REDIRECT_URL` | Callback URL; empty means `https://<public_host>/oauth2/device/oidc/callback`. |
+| `auth.oidc.redirect_url` | `""` | `PROTOBAY_AUTH_OIDC_REDIRECT_URL` | Device-flow callback URL; empty means `https://<public_host>/oauth2/device/oidc/callback`. The Web UI callback is always `https://<public_host>/login/oidc/callback`. |
 | `auth.oidc.username_claim` | `"preferred_username"` | `PROTOBAY_AUTH_OIDC_USERNAME_CLAIM` | Userinfo claim mapped to the protobay username. |
 | `auth.oidc.auto_create_users` | `false` | `PROTOBAY_AUTH_OIDC_AUTO_CREATE_USERS` | Create unknown users on first OIDC sign-in. |
 | `registry.validate_on_upload` | `false` | `PROTOBAY_REGISTRY_VALIDATE_ON_UPLOAD` | Compile uploaded modules and reject invalid ones. |
@@ -569,6 +574,7 @@ internal/compiler/           protocompile wrapper producing FileDescriptorSets
 internal/connectapi/         ConnectRPC handlers and proto <-> registry translation
 internal/httpapi/            JSON API (/api/v1/): organization membership
 internal/deviceflow/         OAuth2 device flow, verify page, passwords, OIDC
+internal/oidc/               OpenID Connect discovery, code exchange, userinfo, user provisioning
 internal/webui/              Embedded web UI and API doc generator
 internal/server/             HTTP server, TLS/h2c, health endpoints, graceful shutdown
 test/e2e/                    End-to-end tests driving the real buf CLI
