@@ -26,7 +26,9 @@ import (
 	"time"
 
 	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/config"
 	"github.com/icycodes/protobay/internal/loginthrottle"
+	"github.com/icycodes/protobay/internal/oidc"
 	"github.com/icycodes/protobay/internal/registry"
 	"github.com/icycodes/protobay/internal/storage"
 )
@@ -59,6 +61,9 @@ type Options struct {
 	// wire the same instance into the device-flow handler so a lockout spans
 	// both sign-in surfaces.
 	Throttle *loginthrottle.Throttle
+	// OIDC enables "Sign in with SSO" on /login when Issuer is set, reusing
+	// the device-flow OIDC provider configuration.
+	OIDC config.OIDCConfig
 }
 
 // Handler serves the Web UI.
@@ -75,6 +80,7 @@ type Handler struct {
 	sessions        *sessionManager
 	signInFailDelay time.Duration
 	throttle        *loginthrottle.Throttle
+	oidcClient      *oidc.Client
 }
 
 // staticAsset is an embedded static file with its content-hash version.
@@ -109,8 +115,18 @@ func New(reg *registry.Service, meta storage.MetadataStore, opts Options) *Handl
 	}
 	h.assets = loadAssets()
 	h.pages = parsePages(h.templateFuncs())
+	if opts.OIDC.Issuer != "" {
+		h.oidcClient = oidc.New(opts.OIDC, h.oidcRedirectURL(), time.Now)
+	}
 	h.routes()
 	return h
+}
+
+// oidcRedirectURL is the callback registered with the provider for Web UI
+// sign-in. Unlike the device flow there is no config override; it is derived
+// from server.public_host.
+func (h *Handler) oidcRedirectURL() string {
+	return oidc.PublicBaseURL(h.opts.PublicHost) + "/login/oidc/callback"
 }
 
 func loadAssets() map[string]staticAsset {
@@ -166,9 +182,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Set("X-Frame-Options", "DENY")
 	hdr.Set("Referrer-Policy", "same-origin")
-	authPath := r.URL.Path == "/login" || r.URL.Path == "/logout"
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && (r.Method != http.MethodPost || !authPath) {
-		if authPath {
+	loginPath := r.URL.Path == "/login" || r.URL.Path == "/logout"
+	oidcPath := strings.HasPrefix(r.URL.Path, "/login/oidc/")
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && (r.Method != http.MethodPost || !loginPath) {
+		if loginPath {
 			hdr.Set("Allow", "GET, HEAD, POST")
 		} else {
 			hdr.Set("Allow", "GET, HEAD")
@@ -195,7 +212,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		hdr.Set("Cache-Control", "no-store")
 	}
 	r = r.WithContext(withViewer(auth.WithPrincipal(r.Context(), p), v))
-	if !authPath {
+	if !loginPath && !oidcPath {
 		if err := h.checkBrowsable(r); err != nil {
 			if errors.Is(err, registry.ErrUnauthenticated) {
 				h.redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()))

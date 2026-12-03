@@ -20,6 +20,9 @@
     {{end}}
     <button type="submit" class="button primary">Sign in</button>
   </form>
+  {{if .OIDCEnabled}}
+  <p><a class="button" href="{{.OIDCStartURL}}">Sign in with SSO</a></p>
+  {{end}}
   <p class="muted">Set a password with <code>protobay user set-password &lt;username&gt;</code>.</p>
   {{end}}
 </section>

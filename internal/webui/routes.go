@@ -20,6 +20,8 @@ func (h *Handler) routes() {
 	h.mux.HandleFunc("GET /login", h.loginPage)
 	h.mux.HandleFunc("POST /login", h.loginSubmit)
 	h.mux.HandleFunc("POST /logout", h.logoutSubmit)
+	h.mux.HandleFunc("GET /login/oidc/start", h.oidcStart)
+	h.mux.HandleFunc("GET /login/oidc/callback", h.oidcCallback)
 	h.mux.HandleFunc("GET /{owner}", h.ownerPage)
 	h.mux.HandleFunc("GET /{owner}/{module}", h.modulePage)
 	h.mux.HandleFunc("GET /{owner}/{module}/commits", h.commitsPage)

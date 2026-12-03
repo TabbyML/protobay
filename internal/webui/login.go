@@ -2,6 +2,8 @@ package webui
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"net/http"
@@ -14,6 +16,7 @@ import (
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/deviceflow"
 	"github.com/icycodes/protobay/internal/loginthrottle"
+	"github.com/icycodes/protobay/internal/oidc"
 	"github.com/icycodes/protobay/internal/storage"
 )
 
@@ -29,6 +32,25 @@ const (
 	msgCrossSite          = "Cross-site request rejected."
 )
 
+// Web UI OIDC sign-in (T022). The state token is HMAC-signed with the session
+// key and bound to a double-submit cookie, mirroring the CSRF protection of the
+// other sign-in forms.
+const (
+	oidcStateTTL      = 10 * time.Minute
+	oidcStateVersion  = "v1"
+	oidcVerifierBytes = 32
+
+	msgOIDCUnavailable   = "Sign-in with SSO is currently unavailable."
+	msgOIDCFailed        = "Sign-in with SSO failed. Please try again."
+	msgOIDCStateRejected = "Your SSO sign-in expired or was not started from this site. Please try again."
+	msgOIDCCrossSite     = "Cross-site sign-in rejected. Please try again."
+	msgOIDCNoAccount     = "No registry account exists for this SSO user."
+	msgOIDCDeactivated   = "This user account is deactivated."
+	msgOIDCInvalidUser   = "The identity provider returned an invalid or reserved username."
+)
+
+var errInvalidOIDCState = errors.New("webui: invalid oidc state")
+
 var errInvalidCredentials = errors.New("webui: invalid credentials")
 
 // loginData is the data of login.html.
@@ -40,6 +62,10 @@ type loginData struct {
 	TokenSignIn bool
 	// SignedInAs is set when the visitor already has a session.
 	SignedInAs string
+	// OIDCEnabled shows the "Sign in with SSO" control when a provider is configured.
+	OIDCEnabled bool
+	// OIDCStartURL is the SSO start link, carrying the safe next parameter.
+	OIDCStartURL string
 }
 
 // crossSite reports whether the browser marked r as a cross-site request.
@@ -86,6 +112,10 @@ func (h *Handler) renderLogin(w http.ResponseWriter, r *http.Request, status int
 		data.CSRFToken = h.sessions.loginCSRFToken(value)
 	}
 	data.TokenSignIn = h.opts.Authenticator != nil
+	if h.oidcClient != nil {
+		data.OIDCEnabled = true
+		data.OIDCStartURL = "/login/oidc/start?next=" + url.QueryEscape(data.Next)
+	}
 	h.render(w, r, status, "login", "Sign in", data)
 }
 
@@ -270,4 +300,182 @@ func sleepContext(ctx context.Context, d time.Duration) {
 	case <-ctx.Done():
 	case <-t.C:
 	}
+}
+
+// oidcStart begins the Web UI OpenID Connect authorization-code flow: it signs
+// a state token, binds it to a double-submit cookie and redirects to the
+// provider. PKCE protects the code exchange; the code verifier travels inside
+// the signed state.
+func (h *Handler) oidcStart(w http.ResponseWriter, r *http.Request) {
+	if h.oidcClient == nil {
+		h.renderError(w, r, http.StatusNotFound)
+		return
+	}
+	next := safeNext(r.URL.Query().Get("next"))
+	ctx := r.Context()
+	doc, err := h.oidcClient.Discover(ctx)
+	if err != nil {
+		h.logger.ErrorContext(ctx, "webui oidc discovery failed", "error", err)
+		h.renderLogin(w, r, http.StatusBadGateway, loginData{Next: next, Error: msgOIDCUnavailable})
+		return
+	}
+	nonce, err := randomToken(sessionNonceBytes)
+	if err != nil {
+		h.logger.Error("webui oidc nonce", "error", err)
+		h.renderError(w, r, http.StatusInternalServerError)
+		return
+	}
+	verifier, err := randomToken(oidcVerifierBytes)
+	if err != nil {
+		h.logger.Error("webui oidc pkce", "error", err)
+		h.renderError(w, r, http.StatusInternalServerError)
+		return
+	}
+	state, err := h.signOIDCState(nonce, next, verifier)
+	if err != nil {
+		h.logger.Error("webui oidc state", "error", err)
+		h.renderError(w, r, http.StatusInternalServerError)
+		return
+	}
+	authURL, err := h.oidcClient.AuthorizationURL(doc, state, nonce, oidcCodeChallenge(verifier))
+	if err != nil {
+		h.logger.ErrorContext(ctx, "webui oidc authorization url", "error", err)
+		h.renderLogin(w, r, http.StatusBadGateway, loginData{Next: next, Error: msgOIDCUnavailable})
+		return
+	}
+	h.setCookie(w, r, oidcStateCookieName, nonce, oidcStateTTL)
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, authURL, http.StatusFound)
+}
+
+// oidcCallback completes the Web UI OIDC flow: it verifies the state and its
+// double-submit cookie, exchanges the code, resolves the user and issues the
+// same browser session as the other sign-in forms.
+func (h *Handler) oidcCallback(w http.ResponseWriter, r *http.Request) {
+	if h.oidcClient == nil {
+		h.renderError(w, r, http.StatusNotFound)
+		return
+	}
+	q := r.URL.Query()
+	if idpErr := q.Get("error"); idpErr != "" {
+		h.clearCookie(w, r, oidcStateCookieName)
+		h.renderLogin(w, r, http.StatusBadRequest, loginData{Next: "/", Error: "SSO sign-in failed: " + idpErr})
+		return
+	}
+	code := strings.TrimSpace(q.Get("code"))
+	state := strings.TrimSpace(q.Get("state"))
+	if code == "" || state == "" {
+		h.clearCookie(w, r, oidcStateCookieName)
+		h.renderLogin(w, r, http.StatusBadRequest, loginData{Next: "/", Error: "Missing authorization code or state."})
+		return
+	}
+	nonce, nextRaw, verifier, err := h.verifyOIDCState(state)
+	if err != nil {
+		h.clearCookie(w, r, oidcStateCookieName)
+		h.renderLogin(w, r, http.StatusBadRequest, loginData{Next: "/", Error: msgOIDCStateRejected})
+		return
+	}
+	next := safeNext(nextRaw)
+	c, cerr := r.Cookie(oidcStateCookieName)
+	if cerr != nil || c.Value == "" || !hmac.Equal([]byte(c.Value), []byte(nonce)) {
+		h.clearCookie(w, r, oidcStateCookieName)
+		h.renderLogin(w, r, http.StatusForbidden, loginData{Next: next, Error: msgOIDCCrossSite})
+		return
+	}
+
+	ctx := r.Context()
+	doc, err := h.oidcClient.Discover(ctx)
+	if err != nil {
+		h.clearCookie(w, r, oidcStateCookieName)
+		h.logger.ErrorContext(ctx, "webui oidc discovery failed", "error", err)
+		h.renderLogin(w, r, http.StatusBadGateway, loginData{Next: next, Error: msgOIDCUnavailable})
+		return
+	}
+	accessToken, err := h.oidcClient.ExchangeCode(ctx, doc.TokenEndpoint, code, verifier)
+	if err != nil {
+		h.clearCookie(w, r, oidcStateCookieName)
+		h.logger.WarnContext(ctx, "webui oidc code exchange failed", "error", err)
+		h.renderLogin(w, r, http.StatusBadGateway, loginData{Next: next, Error: msgOIDCFailed})
+		return
+	}
+	username, err := h.oidcClient.FetchUsername(ctx, doc.UserinfoEndpoint, accessToken)
+	if err != nil {
+		h.clearCookie(w, r, oidcStateCookieName)
+		h.logger.WarnContext(ctx, "webui oidc userinfo fetch failed", "error", err)
+		h.renderLogin(w, r, http.StatusBadGateway, loginData{Next: next, Error: msgOIDCFailed})
+		return
+	}
+	if err := oidc.ValidateUsername(username); err != nil {
+		h.clearCookie(w, r, oidcStateCookieName)
+		h.logger.WarnContext(ctx, "webui oidc username rejected", "username", username, "error", err)
+		h.renderLogin(w, r, http.StatusBadRequest, loginData{Next: next, Error: msgOIDCInvalidUser})
+		return
+	}
+	user, err := h.oidcClient.ResolveUser(ctx, h.meta, username)
+	switch {
+	case errors.Is(err, oidc.ErrNoAccount):
+		h.clearCookie(w, r, oidcStateCookieName)
+		h.renderLogin(w, r, http.StatusForbidden, loginData{Next: next, Error: msgOIDCNoAccount})
+		return
+	case errors.Is(err, oidc.ErrDeactivated):
+		h.clearCookie(w, r, oidcStateCookieName)
+		h.renderLogin(w, r, http.StatusForbidden, loginData{Next: next, Error: msgOIDCDeactivated})
+		return
+	case err != nil:
+		h.clearCookie(w, r, oidcStateCookieName)
+		h.logger.ErrorContext(ctx, "webui oidc resolve user", "username", username, "error", err)
+		h.renderError(w, r, http.StatusInternalServerError)
+		return
+	}
+
+	value, s, err := h.sessions.issue(user.ID)
+	if err != nil {
+		h.logger.Error("webui issue session", "error", err)
+		h.renderError(w, r, http.StatusInternalServerError)
+		return
+	}
+	h.clearCookie(w, r, oidcStateCookieName)
+	h.setCookie(w, r, sessionCookieName, value, s.ExpiresAt.Sub(s.IssuedAt))
+	h.logger.Info("webui sign-in", "method", "oidc", "user_id", user.ID)
+	h.redirect(w, r, next)
+}
+
+// signOIDCState binds the nonce, target path and PKCE verifier into an
+// HMAC-signed, expiring state token. The verifier is opaque to the provider and
+// only the holder of the state can complete the code exchange.
+func (h *Handler) signOIDCState(nonce, next, verifier string) (string, error) {
+	exp := h.sessions.now().UTC().Add(oidcStateTTL).Unix()
+	payload := strings.Join([]string{
+		oidcStateVersion, nonce, strconv.FormatInt(exp, 10), verifier, next,
+	}, "|")
+	encoded := base64.RawURLEncoding.EncodeToString([]byte(payload))
+	return encoded + "." + h.sessions.mac(purposeOIDCState, encoded), nil
+}
+
+// verifyOIDCState checks the signature, format and expiry of a state token and
+// returns its nonce, target path and PKCE verifier.
+func (h *Handler) verifyOIDCState(state string) (nonce, next, verifier string, err error) {
+	encoded, sig, ok := strings.Cut(state, ".")
+	if !ok || !h.sessions.validMAC(purposeOIDCState, encoded, sig) {
+		return "", "", "", errInvalidOIDCState
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return "", "", "", errInvalidOIDCState
+	}
+	parts := strings.SplitN(string(raw), "|", 5)
+	if len(parts) != 5 || parts[0] != oidcStateVersion || parts[1] == "" || parts[3] == "" {
+		return "", "", "", errInvalidOIDCState
+	}
+	exp, err := strconv.ParseInt(parts[2], 10, 64)
+	if err != nil || h.sessions.now().UTC().Unix() > exp {
+		return "", "", "", errInvalidOIDCState
+	}
+	return parts[1], parts[4], parts[3], nil
+}
+
+// oidcCodeChallenge is the PKCE S256 challenge for verifier.
+func oidcCodeChallenge(verifier string) string {
+	sum := sha256.Sum256([]byte(verifier))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }

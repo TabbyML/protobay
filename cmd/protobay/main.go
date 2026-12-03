@@ -297,6 +297,8 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 			SessionSecret: []byte(cfg.WebUI.SessionSecret),
 			SecureCookies: cfg.Server.TLS.CertFile != "",
 			Throttle:      throttle,
+			// T022: "Sign in with SSO" on /login when auth.oidc is configured.
+			OIDC: cfg.Auth.OIDC,
 		}))
 	}
 	return nil
