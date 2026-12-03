@@ -1,32 +1,29 @@
 # Deploying protobay on a DigitalOcean Droplet
 
 This runbook takes a fresh DigitalOcean Droplet to a working, `buf`-compatible registry at
-`https://demo.protobay.dev`, with systemd supervising the server, Caddy terminating TLS, and
-scheduled backups.
+`https://registry.example.com`, with systemd supervising the server, Caddy terminating TLS,
+and scheduled backups. Replace `registry.example.com` throughout with your own hostname.
 
 The registry runs as a plaintext h2c origin on `127.0.0.1:8080`; Caddy is the only public
 listener and forwards prior-knowledge h2c to it. Metadata (SQLite) and blobs live under
 `/var/lib/protobay`, and every secret lives in `/etc/protobay/protobay.env` — never in the
 YAML config and never in git.
 
-The apex `protobay.dev` hosts the static GitHub Pages landing page (`docs/`); this runbook
-only configures the `demo` subdomain.
-
 Example files shipped with the repository and referenced below:
 
 | File | Purpose |
 |---|---|
-| [`deploy/Caddyfile`](../deploy/Caddyfile) | Caddy site: automatic TLS + h2c reverse proxy |
-| [`deploy/protobay.service`](../deploy/protobay.service) | systemd unit for `protobay serve` |
-| [`deploy/backup.sh`](../deploy/backup.sh) | SQLite `VACUUM INTO` + blob archive |
+| [`examples/deploy/digitalocean/Caddyfile`](../examples/deploy/digitalocean/Caddyfile) | Caddy site: automatic TLS + h2c reverse proxy |
+| [`examples/deploy/digitalocean/protobay.service`](../examples/deploy/digitalocean/protobay.service) | systemd unit for `protobay serve` |
+| [`examples/deploy/digitalocean/backup.sh`](../examples/deploy/digitalocean/backup.sh) | SQLite `VACUUM INTO` + blob archive |
 
 ## 0. Prerequisites
 
 - A DigitalOcean account with an SSH key registered.
-- Control of DNS for `protobay.dev`.
+- Control of DNS for your domain (this guide uses `registry.example.com` as a placeholder).
 - The [`buf`](https://github.com/bufbuild/buf) CLI on the machine you push from. The repo
   pins v1.75.0: `make install-buf`.
-- The repository checked out locally (to copy the `deploy/` files).
+- The repository checked out locally (to copy the `examples/deploy/digitalocean/` files).
 
 ## 1. Create the Droplet
 
@@ -41,27 +38,23 @@ Everything below is run on the Droplet as a user with `sudo`, unless a step says
 
 ## 2. DNS
 
-`protobay.dev` is registered and its DNS is managed in **Cloudflare**; records are added in
-the Cloudflare dashboard (or API).
-
-Create these records for the `demo` subdomain:
+Point your registry hostname (`registry.example.com`) at the Droplet in your DNS provider
+(for example, Cloudflare):
 
 | Type | Name | Value | Proxy status |
 |---|---|---|---|
-| `A` | `demo` | Droplet public IPv4 | DNS only (grey cloud / proxy OFF) |
-| `AAAA` | `demo` | Droplet public IPv6 (only if IPv6 is enabled) | DNS only (grey cloud / proxy OFF) |
+| `A` | `registry` | Droplet public IPv4 | DNS only (grey cloud / proxy OFF) |
+| `AAAA` | `registry` | Droplet public IPv6 (only if IPv6 is enabled) | DNS only (grey cloud / proxy OFF) |
 
-The proxy must be **off** so Caddy can complete the ACME (Let's Encrypt HTTP-01) challenge for
-`demo.protobay.dev`. The alternative is to keep the Cloudflare proxy on with a Cloudflare
-Origin Certificate and SSL mode **Full (strict)**.
-
-The apex `protobay.dev` and `www` are served by the static GitHub Pages landing page (also via
-Cloudflare DNS) and are out of scope for this runbook.
+If your DNS is managed in Cloudflare (or another reverse-proxy CDN), keep the proxy **off**
+so Caddy can complete the ACME (Let's Encrypt HTTP-01) challenge for `registry.example.com`.
+The alternative is to keep the Cloudflare proxy on with a Cloudflare Origin Certificate and
+SSL mode **Full (strict)**.
 
 Caddy's ACME issuance needs the name to resolve before it can get a certificate, so verify:
 
 ```sh
-dig +short demo.protobay.dev A
+dig +short registry.example.com A
 # -> <droplet-ipv4>
 ```
 
@@ -151,7 +144,7 @@ server:
   # Loopback only: Caddy is the public listener.
   addr: "127.0.0.1:8080"
   # Must match the host buf dials; it is embedded in synthesized v1 buf.yaml/buf.lock.
-  public_host: "demo.protobay.dev"
+  public_host: "registry.example.com"
   # No certs here: Caddy terminates TLS and forwards prior-knowledge h2c.
   h2c: true
 
@@ -210,7 +203,7 @@ Notes:
 
 ```sh
 # From the repository checkout:
-sudo install -m 0644 deploy/protobay.service /etc/systemd/system/protobay.service
+sudo install -m 0644 examples/deploy/digitalocean/protobay.service /etc/systemd/system/protobay.service
 
 # Apply database migrations, then start and enable the service.
 sudo -u protobay /usr/local/bin/protobay migrate --config /etc/protobay/protobay.yaml
@@ -238,24 +231,25 @@ sudo apt-get update
 sudo apt-get install -y caddy
 ```
 
-Install the site config and reload:
+Install the site config, replace `registry.example.com` with your hostname, and reload:
 
 ```sh
-sudo install -m 0644 deploy/Caddyfile /etc/caddy/Caddyfile
+sudo install -m 0644 examples/deploy/digitalocean/Caddyfile /etc/caddy/Caddyfile
+sudo sed -i 's/registry\.example\.com/your.registry.host/g' /etc/caddy/Caddyfile # edit if needed
 sudo systemctl reload caddy
 sudo journalctl -u caddy -n 30 --no-pager
 ```
 
-Caddy requests a certificate for `demo.protobay.dev` over ACME on first start (ports 80/443
+Caddy requests a certificate for `registry.example.com` over ACME on first start (ports 80/443
 must be reachable), redirects HTTP to HTTPS, and proxies to the h2c origin at
 `127.0.0.1:8080`.
 
 ## 10. Verify the deployment
 
 ```sh
-curl -fsS https://demo.protobay.dev/healthz   # -> ok
-curl -fsS https://demo.protobay.dev/readyz    # -> ok
-curl --http2 -sSI https://demo.protobay.dev/ | head -n 1   # -> HTTP/2 200
+curl -fsS https://registry.example.com/healthz   # -> ok
+curl -fsS https://registry.example.com/readyz    # -> ok
+curl --http2 -sSI https://registry.example.com/ | head -n 1   # -> HTTP/2 200
 ```
 
 `/readyz` checks the SQLite metadata store and the blob store. If it fails, inspect
@@ -273,11 +267,11 @@ sudo -u protobay /usr/local/bin/protobay token create --user acme --note seed \
 ```
 
 From your workstation, log in and push a first module. The module name is
-`<public_host>/<owner>/<module>`, so it must start with `demo.protobay.dev/acme/`:
+`<public_host>/<owner>/<module>`, so it must start with `registry.example.com/acme/`:
 
 ```sh
 export BSR_TOKEN='protobay_...'          # the token printed above
-echo "$BSR_TOKEN" | buf registry login demo.protobay.dev --token-stdin
+echo "$BSR_TOKEN" | buf registry login registry.example.com --token-stdin
 
 mkdir -p ~/protobay-seed/acme/weather
 cd ~/protobay-seed
@@ -286,7 +280,7 @@ cat > buf.yaml <<'EOF'
 version: v2
 modules:
   - path: .
-    name: demo.protobay.dev/acme/weather
+    name: registry.example.com/acme/weather
 EOF
 
 mkdir -p acme/weather/v1
@@ -308,8 +302,8 @@ buf push --create --create-visibility public
 Round-trip the module back from the registry:
 
 ```sh
-buf build demo.protobay.dev/acme/weather -o /tmp/weather.binpb
-buf export demo.protobay.dev/acme/weather:main -o /tmp/weather-export
+buf build registry.example.com/acme/weather -o /tmp/weather.binpb
+buf export registry.example.com/acme/weather:main -o /tmp/weather-export
 ```
 
 A successful `buf push` followed by `buf build`/`buf export` proves the h2c origin, Caddy's
@@ -319,17 +313,17 @@ log in with the browser device flow instead of `--token-stdin`:
 ```sh
 sudo -u protobay /usr/local/bin/protobay user set-password acme \
   --password-stdin --config /etc/protobay/protobay.yaml
-buf registry login demo.protobay.dev
+buf registry login registry.example.com
 ```
 
 ## 12. Backups
 
-[`deploy/backup.sh`](../deploy/backup.sh) takes a consistent online SQLite snapshot with
+[`examples/deploy/digitalocean/backup.sh`](../examples/deploy/digitalocean/backup.sh) takes a consistent online SQLite snapshot with
 `VACUUM INTO` and archives the blob directory; it is safe to run while the server is live.
 Install it and run it once:
 
 ```sh
-sudo install -m 0755 deploy/backup.sh /usr/local/bin/protobay-backup
+sudo install -m 0755 examples/deploy/digitalocean/backup.sh /usr/local/bin/protobay-backup
 sudo /usr/local/bin/protobay-backup
 sudo ls -R /var/backups/protobay
 ```
@@ -344,7 +338,8 @@ Schedule it with cron:
 15 3 * * * /usr/local/bin/protobay-backup >> /var/log/protobay-backup.log 2>&1
 ```
 
-or with a systemd timer — the exact unit text is in the header of `deploy/backup.sh`.
+or with a systemd timer — the exact unit text is in the header of
+`examples/deploy/digitalocean/backup.sh`.
 
 Blobs are immutable and content-addressed, so a blob archive taken after the database
 snapshot is always consistent with it. Copy `/var/backups/protobay` off the Droplet
@@ -367,7 +362,7 @@ sudo -u protobay rm -rf /var/lib/protobay/blobs
 sudo -u protobay tar -C /var/lib/protobay -xzf "/var/backups/protobay/${STAMP}/blobs.tar.gz"
 
 sudo systemctl start protobay
-curl -fsS https://demo.protobay.dev/readyz   # -> ok
+curl -fsS https://registry.example.com/readyz   # -> ok
 ```
 
 Migrations run automatically on start, so restoring an older snapshot and starting the server
@@ -380,19 +375,19 @@ cd ~/protobay && git pull
 make build
 sudo install -m 0755 bin/protobay /usr/local/bin/protobay
 sudo systemctl restart protobay
-curl -fsS https://demo.protobay.dev/readyz
+curl -fsS https://registry.example.com/readyz
 ```
 
 Take a backup first (section 12). Migrations are applied automatically on start.
 
 ## 15. Troubleshooting
 
-- **Caddy cannot get a certificate:** confirm `dig +short demo.protobay.dev A` returns the
+- **Caddy cannot get a certificate:** confirm `dig +short registry.example.com A` returns the
   Droplet IP and that ports 80/443 are open; check `sudo journalctl -u caddy -n 50`.
 - **`readyz` returns 503:** the body names the failing check (metadata or blob store); check
   `sudo journalctl -u protobay -n 50`.
 - **`buf push` fails digest verification:** `server.public_host` must be exactly
-  `demo.protobay.dev` (no scheme, no trailing slash) and match the name in `buf.yaml`.
+  `registry.example.com` (no scheme, no trailing slash) and match the name in `buf.yaml`.
 - **`permission denied` on `/var/lib/protobay`:** the directory must be owned by the
   `protobay` user, and the unit's `ReadWritePaths` must include it.
 - **Env file not applied:** systemd reads it on start; after editing run

@@ -10,7 +10,7 @@
 
 [Unit]
 Description=protobay Buf Schema Registry
-Documentation=https://github.com/icycodes/protobay/blob/main/docs/deploy-digitalocean.md
+Documentation=https://github.com/icycodes/protobay/blob/main/docs/deploy.md
 After=network-online.target
 Wants=network-online.target
 

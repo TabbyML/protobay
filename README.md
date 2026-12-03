@@ -566,7 +566,7 @@ docker run --rm -v protobay-data:/data protobay:latest user create admin --admin
 If you bind-mount a host directory instead of a named volume, make sure it is writable by
 the image's non-root user.
 
-For a full production deployment (systemd, Caddy TLS, backups) on a DigitalOcean Droplet, see [docs/deploy-digitalocean.md](docs/deploy-digitalocean.md).
+For a full production deployment (systemd, Caddy TLS, backups) on a DigitalOcean Droplet, see [docs/deploy.md](docs/deploy.md) (with ready-to-use unit and proxy configs in [examples/deploy/digitalocean/](examples/deploy/digitalocean/)).
 
 ## Backup and restore
 

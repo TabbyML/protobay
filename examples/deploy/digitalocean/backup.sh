@@ -9,7 +9,7 @@
 # taken after the database snapshot is always consistent with it.
 #
 # Install as /usr/local/bin/protobay-backup (chmod 0755) and run as root:
-#   sudo install -m 0755 deploy/backup.sh /usr/local/bin/protobay-backup
+#   sudo install -m 0755 examples/deploy/digitalocean/backup.sh /usr/local/bin/protobay-backup
 #
 # Schedule it with cron (nightly at 03:15), for example:
 #   15 3 * * * /usr/local/bin/protobay-backup >> /var/log/protobay-backup.log 2>&1
