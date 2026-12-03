@@ -1001,3 +1001,75 @@ registry:
 		}
 	}
 }
+
+// T029:
+func TestStorageGCConfig(t *testing.T) {
+	cfg := Default()
+	if time.Duration(cfg.Storage.GCInterval) != 0 {
+		t.Errorf("default storage.gc_interval = %s, want 0", time.Duration(cfg.Storage.GCInterval))
+	}
+	if time.Duration(cfg.Storage.GCGrace) != 24*time.Hour {
+		t.Errorf("default storage.gc_grace = %s, want 24h", time.Duration(cfg.Storage.GCGrace))
+	}
+
+	path := writeConfig(t, `
+storage:
+  gc_interval: 6h
+  gc_grace: 12h
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if time.Duration(cfg.Storage.GCInterval) != 6*time.Hour {
+		t.Errorf("yaml storage.gc_interval = %s, want 6h", time.Duration(cfg.Storage.GCInterval))
+	}
+	if time.Duration(cfg.Storage.GCGrace) != 12*time.Hour {
+		t.Errorf("yaml storage.gc_grace = %s, want 12h", time.Duration(cfg.Storage.GCGrace))
+	}
+
+	t.Setenv("PROTOBAY_STORAGE_GC_INTERVAL", "30m")
+	t.Setenv("PROTOBAY_STORAGE_GC_GRACE", "48h")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("Load with env: %v", err)
+	}
+	if time.Duration(cfg.Storage.GCInterval) != 30*time.Minute {
+		t.Errorf("env storage.gc_interval = %s, want 30m", time.Duration(cfg.Storage.GCInterval))
+	}
+	if time.Duration(cfg.Storage.GCGrace) != 48*time.Hour {
+		t.Errorf("env storage.gc_grace = %s, want 48h", time.Duration(cfg.Storage.GCGrace))
+	}
+
+	// Zero values are valid (0 interval = disabled, 0 grace = delete immediately).
+	zeroCfg := Default()
+	zeroCfg.Storage.GCInterval = 0
+	zeroCfg.Storage.GCGrace = 0
+	if err := zeroCfg.Validate(); err != nil {
+		t.Errorf("Validate rejected zero gc_interval/gc_grace: %v", err)
+	}
+
+	// Negative values are rejected.
+	negInterval := Default()
+	negInterval.Storage.GCInterval = Duration(-time.Second)
+	if err := negInterval.Validate(); err == nil {
+		t.Error("Validate accepted negative storage.gc_interval")
+	}
+
+	negGrace := Default()
+	negGrace.Storage.GCGrace = Duration(-time.Second)
+	if err := negGrace.Validate(); err == nil {
+		t.Error("Validate accepted negative storage.gc_grace")
+	}
+
+	// Invalid env durations are rejected.
+	t.Setenv("PROTOBAY_STORAGE_GC_INTERVAL", "not-a-duration")
+	if _, err := Load(""); err == nil {
+		t.Error("Load accepted invalid PROTOBAY_STORAGE_GC_INTERVAL")
+	}
+	t.Setenv("PROTOBAY_STORAGE_GC_INTERVAL", "0s")
+	t.Setenv("PROTOBAY_STORAGE_GC_GRACE", "not-a-duration")
+	if _, err := Load(""); err == nil {
+		t.Error("Load accepted invalid PROTOBAY_STORAGE_GC_GRACE")
+	}
+}

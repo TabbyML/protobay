@@ -56,8 +56,10 @@ while remaining a drop-in target for `buf` clients.
 - The device verify page and the web UI sign-in page have no lockout beyond a fixed delay
   after a failed attempt; put the registry behind a rate-limiting proxy if it is exposed to
   the internet.
-- Blob garbage collection is manual: `protobay blob gc` deletes content-addressed blobs that no
-  commit references and that are older than a grace window. There is no scheduled or automatic GC.
+- Scheduled blob garbage collection (`storage.gc_interval`) assumes a single writer and has
+  no distributed lock or leader election: when running multiple replicas against shared storage,
+  enable `storage.gc_interval` on at most one replica, or leave it `0s` and run
+  `protobay blob gc` from a single scheduled job.
 
 ## Requirements
 
@@ -146,10 +148,16 @@ Blob garbage collection example:
 
 `blob gc` lists every blob in the blob store, scans the metadata store for referenced digests
 (every commit file plus the synthesized v1 `buf.yaml`/`buf.lock`), and deletes blobs that are
-unreferenced and older than the grace window (default `24h`, override with `--grace`). The window
-protects blobs uploaded by an in-flight commit that has not been recorded yet. `--dry-run`
-reports the plan without deleting; a real run prints the plan and needs `--yes` or an interactive
-`y` confirmation.
+unreferenced and older than the grace window (`storage.gc_grace`, default `24h`, override with
+`--grace`). The window protects blobs uploaded by an in-flight commit that has not been recorded
+yet. `--dry-run` reports the plan without deleting; a real run prints the plan and needs `--yes`
+or an interactive `y` confirmation.
+
+To run the same garbage collector automatically inside `protobay serve`, set
+`storage.gc_interval` (for example `6h`; default `0s` disables scheduled GC). Each pass logs
+the scanned/deleted counts, bytes reclaimed, and status via structured logs, and stops cleanly
+on shutdown. Scheduled GC assumes a single writer (no distributed lock): with multiple replicas,
+enable it on at most one replica or run `protobay blob gc` from an external scheduler.
 
 ### Health endpoints
 
@@ -493,6 +501,9 @@ balancer. No sticky sessions are required.
   `openssl rand -hex 32`) on every replica. Web UI sessions are stateless cookies signed with
   this key; when it is empty each process generates a random key, so cookies issued by one
   replica are rejected by another and restarts sign users out.
+- Scheduled blob GC (`storage.gc_interval`) assumes a single writer (no distributed lock or
+  leader election): enable it on at most one designated replica, or leave it `0s` and run
+  `protobay blob gc` from a single external cron/job.
 
 ## Configuration
 
@@ -512,6 +523,8 @@ A fully commented example lives in [`config.example.yaml`](config.example.yaml).
 | `server.max_request_bytes` | `67108864` | `PROTOBAY_SERVER_MAX_REQUEST_BYTES` | Maximum request body size in bytes. |
 | `storage.data_dir` | `"./data"` | `PROTOBAY_STORAGE_DATA_DIR` | Directory for the database and `blobs/`. |
 | `storage.sqlite_path` | `""` | `PROTOBAY_STORAGE_SQLITE_PATH` | Database path; empty means `<data_dir>/protobay.db`. |
+| `storage.gc_interval` | `0s` | `PROTOBAY_STORAGE_GC_INTERVAL` | Periodic blob GC interval in `serve`; `0s` disables scheduled GC (single-writer only). |
+| `storage.gc_grace` | `24h` | `PROTOBAY_STORAGE_GC_GRACE` | Grace window protecting recent unreferenced blobs from GC. |
 | `storage.metadata.backend` | `"sqlite"` | `PROTOBAY_STORAGE_METADATA_BACKEND` | `sqlite` or `postgres`. |
 | `storage.metadata.dsn` | `""` | `PROTOBAY_STORAGE_METADATA_DSN` | PostgreSQL DSN/URL; required for `postgres`. |
 | `storage.blobs.backend` | `"fs"` | `PROTOBAY_STORAGE_BLOBS_BACKEND` | `fs` (`<data_dir>/blobs`) or `s3`. |
@@ -619,7 +632,8 @@ make postgres-down
 ## Architecture
 
 ```
-cmd/protobay/                    CLI entrypoint: serve | migrate | user | token | org | version
+cmd/protobay/                    CLI entrypoint: serve | migrate | user | token | org | blob | version
+internal/blobgc/             Shared blob garbage collector (scan, grace window, delete, periodic loop)
 internal/config/             Config struct, YAML loading, PROTOBAY_* env overrides, defaults, Validate()
 internal/digest/             SHAKE256 manifest and B4/B5 digest computation
 internal/storage/            Storage interfaces, record types, sentinel errors, pagination helpers

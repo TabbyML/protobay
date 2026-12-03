@@ -11,11 +11,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/blobgc"
 	"github.com/icycodes/protobay/internal/compiler"
 	"github.com/icycodes/protobay/internal/config"
 	"github.com/icycodes/protobay/internal/connectapi"
@@ -191,6 +193,25 @@ func (c cli) runServe(ctx context.Context, args []string, stderr io.Writer) int 
 	if err := wireServices(ctx, srv, cfg, meta, blobs, logger); err != nil {
 		logger.Error("failed to initialize auth services", "error", err)
 		return 1
+	}
+
+	// T029: optional periodic blob garbage collection (single-writer assumption).
+	// Cancel and wait before deferred meta.Close() runs so the loop never races
+	// with store shutdown.
+	gcCtx, cancelGC := context.WithCancel(ctx)
+	var gcWG sync.WaitGroup
+	defer func() {
+		cancelGC()
+		gcWG.Wait()
+	}()
+	if interval := time.Duration(cfg.Storage.GCInterval); interval > 0 {
+		gcRunner := blobgc.New(meta, blobs)
+		grace := time.Duration(cfg.Storage.GCGrace)
+		gcWG.Add(1)
+		go func() {
+			defer gcWG.Done()
+			gcRunner.RunLoop(gcCtx, interval, grace, logger)
+		}()
 	}
 
 	if err := srv.Run(ctx); err != nil {
