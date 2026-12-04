@@ -1,0 +1,45 @@
+# protobay configuration for the Docker Compose stack.
+#
+# Non-secret defaults live here; credentials and host overrides are injected
+# via PROTOBAY_* environment variables in compose.yaml / .env.
+
+server:
+  addr: ":8080"
+  # Overridden by PROTOBAY_SERVER_PUBLIC_HOST in compose.yaml (.env).
+  # Must match the host (and optional port) that `buf` clients dial.
+  public_host: "localhost"
+  # Caddy terminates TLS and forwards prior-knowledge h2c upstream.
+  h2c: true
+
+storage:
+  metadata:
+    backend: "postgres"
+    # Provided via PROTOBAY_STORAGE_METADATA_DSN in compose.yaml.
+    dsn: ""
+  blobs:
+    backend: "s3"
+    s3:
+      bucket: "protobay-blobs"
+      region: "us-east-1"
+      endpoint: "http://minio:9000"
+      use_path_style: true
+      # Credentials provided via PROTOBAY_STORAGE_BLOBS_S3_ACCESS_KEY_ID and
+      # PROTOBAY_STORAGE_BLOBS_S3_SECRET_ACCESS_KEY in compose.yaml.
+      access_key_id: ""
+      secret_access_key: ""
+
+auth:
+  admin_username: "admin"
+  # Bootstrap admin token provided via PROTOBAY_ADMIN_TOKEN in compose.yaml.
+  admin_token: ""
+  allow_anonymous_read: true
+
+webui:
+  enabled: true
+  title: "protobay"
+  # Session HMAC key (>= 32 bytes) provided via PROTOBAY_WEBUI_SESSION_SECRET.
+  session_secret: ""
+
+log:
+  level: "info"
+  format: "json"

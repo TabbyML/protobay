@@ -1,0 +1,36 @@
+# protobay reverse proxy for the Docker Compose stack.
+#
+# Caddy terminates TLS and forwards prior-knowledge h2c (cleartext HTTP/2) to
+# the protobay container on port 8080, preserving HTTP/2 end-to-end for gRPC
+# and ConnectRPC (`buf` CLI) traffic.
+#
+# Local development (default):
+#   CADDY_SITE_ADDRESS=localhost
+#   PROTOBAY_PUBLIC_HOST=localhost
+#   Caddy automatically provisions a local self-signed certificate via its
+#   internal CA. Export Caddy's root CA with `docker compose cp` and pass it
+#   to `buf` via SSL_CERT_FILE (see README.md). For plain HTTP without TLS,
+#   set CADDY_SITE_ADDRESS=:80.
+#
+# Production domain:
+#   CADDY_SITE_ADDRESS=registry.example.com
+#   PROTOBAY_PUBLIC_HOST=registry.example.com
+#   Point DNS A/AAAA records to this host and keep ports 80/443 reachable so
+#   Caddy can automatically obtain and renew Let's Encrypt certificates.
+
+# Optional: set an ACME account email for production Let's Encrypt certificates.
+# {
+# 	email ops@example.com
+# }
+
+{$CADDY_SITE_ADDRESS:localhost} {
+	encode zstd gzip
+
+	reverse_proxy protobay:8080 {
+		# protobay serves HTTP/1.1 + unencrypted HTTP/2 (server.h2c: true);
+		# speak prior-knowledge h2c upstream so gRPC and ConnectRPC keep HTTP/2.
+		transport http {
+			versions h2c
+		}
+	}
+}

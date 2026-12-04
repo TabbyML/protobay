@@ -687,7 +687,12 @@ docker run --rm -v protobay-data:/data protobay:latest user create admin --admin
 If you bind-mount a host directory instead of a named volume, make sure it is writable by
 the image's non-root user.
 
-For a full production deployment (systemd, Caddy TLS, backups) on a DigitalOcean Droplet, see [docs/deploy.md](docs/deploy.md) (with ready-to-use unit and proxy configs in [examples/deploy/digitalocean/](examples/deploy/digitalocean/)).
+### Deployment options
+
+- **Docker Compose (PostgreSQL + MinIO + Caddy):** see [`examples/deploy/docker-compose/`](examples/deploy/docker-compose/) for a turnkey multi-container stack with automatic TLS and `h2c` proxying.
+- **Kubernetes (Helm):** see [`charts/protobay/`](charts/protobay/) for a minimal Helm chart wired to PostgreSQL, S3-compatible blobs, health probes, and `h2c` Ingress.
+- **DigitalOcean Droplet (systemd + Caddy + backups):** see [docs/deploy.md](docs/deploy.md) (with ready-to-use unit and proxy configs in [examples/deploy/digitalocean/](examples/deploy/digitalocean/)).
+- **Prebuilt releases:** tagged releases (`v*`) publish static `linux`/`darwin` (`amd64`/`arm64`) archives via GoReleaser and multi-arch container images to `ghcr.io/icycodes/protobay`.
 
 ## Backup and restore
 
