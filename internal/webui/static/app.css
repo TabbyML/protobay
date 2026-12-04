@@ -72,6 +72,16 @@ h4 { font-size: 1rem; margin: 0 0 .4rem; }
 .brand-icon { display: block; flex-shrink: 0; border-radius: 5px; }
 .host { color: var(--muted); font-family: var(--mono); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar-inner .host { margin-right: auto; margin-left: 4px; }
+.nav-search { display: flex; align-items: center; gap: 6px; flex: 0 1 280px; min-width: 140px; }
+.nav-search-input {
+  width: 100%; min-width: 0; padding: 5px 10px; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px;
+}
+.nav-search-btn { padding: 5px 10px; white-space: nowrap; }
+@media (max-width: 720px) {
+  .topbar-inner { flex-wrap: wrap; padding-top: 8px; padding-bottom: 8px; }
+  .nav-search { order: 3; flex: 1 1 100%; }
+}
 .account { display: flex; align-items: center; gap: 8px; font-size: 13px; flex-shrink: 0; }
 .nav-signin { font-weight: 600; padding: 6px 14px; }
 .theme-toggle { padding: 5px 10px; white-space: nowrap; }
@@ -274,3 +284,15 @@ pre.doc {
 .member-role-form select { padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; }
 .member-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .member-add-form { max-width: 420px; }
+.search-page-form { display: flex; gap: 8px; max-width: 640px; margin: 12px 0 20px; }
+.search-page-input {
+  flex: 1 1 auto; min-width: 0; padding: 8px 12px; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit;
+}
+.search-section { margin-top: 20px; }
+.symbol-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.symbol-kind {
+  display: inline-block; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px;
+  font-family: var(--mono); font-size: 11px; color: var(--muted); text-transform: uppercase;
+  background: var(--bg-alt);
+}

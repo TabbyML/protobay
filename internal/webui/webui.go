@@ -324,8 +324,9 @@ type layoutData struct {
 	// Viewer is the signed-in user shown in the nav bar. Error pages always
 	// get the zero (anonymous) viewer so their bodies never depend on who
 	// asked: a private module's 404 is byte-identical for everyone.
-	Viewer viewer
-	Data   any
+	Viewer      viewer
+	SearchQuery string
+	Data        any
 }
 
 // render executes page into a buffer first so template errors never produce
@@ -338,6 +339,9 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, pag
 	ld := layoutData{Site: h.opts.Title, PageTitle: title, Data: data}
 	if page != "error" {
 		ld.Viewer = viewerFrom(r.Context())
+		if sd, ok := data.(searchData); ok {
+			ld.SearchQuery = sd.Query
+		}
 	}
 	var buf bytes.Buffer
 	if err := t.ExecuteTemplate(&buf, "layout", ld); err != nil {

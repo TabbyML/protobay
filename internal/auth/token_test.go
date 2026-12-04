@@ -151,7 +151,7 @@ func TestCreateTokenWithOptionsScopes(t *testing.T) {
 func TestCreateUserRejectsReservedNames(t *testing.T) {
 	ctx := context.Background()
 	store := newMemStore()
-	for _, name := range []string{"api", "OAuth2", "settings"} {
+	for _, name := range []string{"api", "OAuth2", "settings", "search", "SEARCH"} {
 		if _, err := auth.CreateUser(ctx, store, name, false); err == nil || !strings.Contains(err.Error(), "reserved") {
 			t.Fatalf("CreateUser(%q) err = %v, want reserved-name error", name, err)
 		}

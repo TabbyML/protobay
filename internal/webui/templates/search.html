@@ -1,0 +1,56 @@
+{{define "content"}}
+<nav class="crumbs"><a href="/">home</a> / search</nav>
+<h1>Search</h1>
+<form class="search-page-form" action="/search" method="get" role="search">
+  <input type="search" name="q" value="{{.Query}}" class="search-page-input" placeholder="Search modules, owners, descriptions, or Protobuf symbols…" aria-label="Search query">
+  <button type="submit" class="button primary">Search</button>
+</form>
+
+{{if not .Query}}
+<div class="empty" id="search-empty-prompt">
+  <p>Enter a search term to find modules by owner, name, or description, and discover Protobuf packages, services, RPCs, messages, and enums.</p>
+</div>
+{{else}}
+<p class="muted" id="search-summary">Showing {{len .Modules}} module{{if ne (len .Modules) 1}}s{{end}}{{if .ModulesTruncated}} (more available){{end}} and {{len .Symbols}} Protobuf symbol{{if ne (len .Symbols) 1}}s{{end}}{{if .SymbolsTruncated}} (more available){{end}} for <code>{{.Query}}</code>.</p>
+
+<section class="search-section" id="search-modules">
+  <h2>Modules</h2>
+  {{if .Modules}}
+  <ul class="cards" id="search-module-list">
+  {{range .Modules}}
+    <li class="card">
+      <a class="card-title" href="/{{seg .Owner}}/{{seg .Name}}">{{.Owner}}/{{.Name}}</a>
+      {{if .Private}}<span class="badge private">private</span>{{end}}
+      {{if .Deprecated}}<span class="badge warn">deprecated</span>{{end}}
+      {{if .Description}}<p>{{.Description}}</p>{{end}}
+      <span class="muted">created {{.Created}}</span>
+    </li>
+  {{end}}
+  </ul>
+  {{else}}
+  <p class="muted">No matching modules.</p>
+  {{end}}
+</section>
+
+<section class="search-section" id="search-symbols">
+  <h2>Protobuf symbols</h2>
+  {{if .Symbols}}
+  <ul class="cards" id="search-symbol-list">
+  {{range .Symbols}}
+    <li class="card">
+      <div class="symbol-meta">
+        <span class="symbol-kind">{{.Kind}}</span>
+        <a class="card-title" href="{{.Href}}"><code>{{.FullName}}</code></a>
+        <span class="muted">in <a href="/{{seg .Owner}}/{{seg .Module}}">{{.Owner}}/{{.Module}}</a></span>
+        {{if .Private}}<span class="badge private">private</span>{{end}}
+      </div>
+      {{if .Comment}}<p>{{.Comment}}</p>{{end}}
+    </li>
+  {{end}}
+  </ul>
+  {{else}}
+  <p class="muted">No matching Protobuf symbols.</p>
+  {{end}}
+</section>
+{{end}}
+{{end}}

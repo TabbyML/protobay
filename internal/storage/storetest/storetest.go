@@ -45,6 +45,7 @@ func Run(t *testing.T, newStore NewStoreFunc) {
 		// Modules.
 		{"ModuleCRUD", testModuleCRUD},
 		{"ListModules", testListModules},
+		{"SearchModules", testSearchModules},
 		{"DeleteModuleCascades", testDeleteModuleCascades},
 		{"DeleteModuleWithInternalDeps", testDeleteModuleWithInternalDeps},
 		{"OwnerQuotas", testOwnerQuotas},
