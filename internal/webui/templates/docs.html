@@ -25,19 +25,21 @@
     <article class="symbol" id="{{.FullName}}">
       <h4><span class="kind">service</span> {{.Name}}{{if .Deprecated}} <span class="badge warn">deprecated</span>{{end}}</h4>
       {{template "comments" .Comments}}
-      <table class="table rpcs">
-        <thead><tr><th>Method</th><th>Request</th><th>Response</th><th>Description</th></tr></thead>
-        <tbody>
-        {{range .Methods}}
-        <tr>
-          <td><code>{{.Name}}</code>{{if .Deprecated}} <span class="badge warn">deprecated</span>{{end}}</td>
-          <td>{{if .ClientStreaming}}<span class="stream">stream</span> {{end}}{{template "typeref" .Request}}</td>
-          <td>{{if .ServerStreaming}}<span class="stream">stream</span> {{end}}{{template "typeref" .Response}}</td>
-          <td>{{template "comments" .Comments}}</td>
-        </tr>
-        {{end}}
-        </tbody>
-      </table>
+      <div class="table-wrap">
+        <table class="table rpcs">
+          <thead><tr><th>Method</th><th>Request</th><th>Response</th><th>Description</th></tr></thead>
+          <tbody>
+          {{range .Methods}}
+          <tr>
+            <td><code>{{.Name}}</code>{{if .Deprecated}} <span class="badge warn">deprecated</span>{{end}}</td>
+            <td>{{if .ClientStreaming}}<span class="stream">stream</span> {{end}}{{template "typeref" .Request}}</td>
+            <td>{{if .ServerStreaming}}<span class="stream">stream</span> {{end}}{{template "typeref" .Response}}</td>
+            <td>{{template "comments" .Comments}}</td>
+          </tr>
+          {{end}}
+          </tbody>
+        </table>
+      </div>
     </article>
     {{end}}
 
@@ -47,22 +49,26 @@
       <h4><span class="kind">message</span> {{.Name}}{{if .Deprecated}} <span class="badge warn">deprecated</span>{{end}}</h4>
       {{template "comments" .Comments}}
       {{if .Fields}}
-      <table class="table fields">
-        <thead><tr><th>#</th><th>Field</th><th>Type</th><th>Description</th></tr></thead>
-        <tbody>
-        {{range .Fields}}{{template "field" .}}{{end}}
-        </tbody>
-      </table>
+      <div class="table-wrap">
+        <table class="table fields">
+          <thead><tr><th>#</th><th>Field</th><th>Type</th><th>Description</th></tr></thead>
+          <tbody>
+          {{range .Fields}}{{template "field" .}}{{end}}
+          </tbody>
+        </table>
+      </div>
       {{else}}<p class="muted">No fields.</p>{{end}}
       {{range .Oneofs}}
       <div class="oneof"><span class="kind">oneof</span> <code>{{.Name}}</code>: {{range $i, $f := .Fields}}{{if $i}}, {{end}}<code>{{$f}}</code>{{end}}{{template "comments" .Comments}}</div>
       {{end}}
       {{if .NestedTypes}}<p class="nested">Nested: {{range $i, $t := .NestedTypes}}{{if $i}}, {{end}}{{template "typeref" $t}}{{end}}</p>{{end}}
       {{if .Extensions}}
-      <table class="table fields">
-        <thead><tr><th>#</th><th>Extension</th><th>Type</th><th>Description</th></tr></thead>
-        <tbody>{{range .Extensions}}{{template "field" .}}{{end}}</tbody>
-      </table>
+      <div class="table-wrap">
+        <table class="table fields">
+          <thead><tr><th>#</th><th>Extension</th><th>Type</th><th>Description</th></tr></thead>
+          <tbody>{{range .Extensions}}{{template "field" .}}{{end}}</tbody>
+        </table>
+      </div>
       {{end}}
     </article>
     {{end}}
@@ -72,23 +78,27 @@
     <article class="symbol" id="{{.FullName}}">
       <h4><span class="kind">enum</span> {{.Name}}{{if .Deprecated}} <span class="badge warn">deprecated</span>{{end}}</h4>
       {{template "comments" .Comments}}
-      <table class="table values">
-        <thead><tr><th>Value</th><th>Number</th><th>Description</th></tr></thead>
-        <tbody>
-        {{range .Values}}
-        <tr><td><code>{{.Name}}</code>{{if .Deprecated}} <span class="badge warn">deprecated</span>{{end}}</td><td>{{.Number}}</td><td>{{template "comments" .Comments}}</td></tr>
-        {{end}}
-        </tbody>
-      </table>
+      <div class="table-wrap">
+        <table class="table values">
+          <thead><tr><th>Value</th><th>Number</th><th>Description</th></tr></thead>
+          <tbody>
+          {{range .Values}}
+          <tr><td><code>{{.Name}}</code>{{if .Deprecated}} <span class="badge warn">deprecated</span>{{end}}</td><td>{{.Number}}</td><td>{{template "comments" .Comments}}</td></tr>
+          {{end}}
+          </tbody>
+        </table>
+      </div>
     </article>
     {{end}}
 
     {{if .Extensions}}
     <h3>Extensions</h3>
-    <table class="table fields">
-      <thead><tr><th>#</th><th>Extension</th><th>Type</th><th>Description</th></tr></thead>
-      <tbody>{{range .Extensions}}{{template "field" .}}{{end}}</tbody>
-    </table>
+    <div class="table-wrap">
+      <table class="table fields">
+        <thead><tr><th>#</th><th>Extension</th><th>Type</th><th>Description</th></tr></thead>
+        <tbody>{{range .Extensions}}{{template "field" .}}{{end}}</tbody>
+      </table>
+    </div>
     {{end}}
   </section>
   {{end}}

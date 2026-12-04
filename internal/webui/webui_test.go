@@ -671,6 +671,49 @@ func TestDocsAreCachedByCommit(t *testing.T) {
 	}
 }
 
+func TestDocsTablesWrappedAndStyledForOverflow(t *testing.T) {
+	env := newTestEnv(t)
+
+	// Service RPC tables and message field tables in weather docs are wrapped.
+	weather := env.get(t, "/acme/weather/docs/main")
+	wantPage(t, weather, "/acme/weather/docs/main", http.StatusOK,
+		`<div class="table-wrap">`+"\n        "+`<table class="table rpcs">`,
+		`<div class="table-wrap">`+"\n        "+`<table class="table fields">`,
+	)
+	if gotWraps, gotTables := strings.Count(weather.body, `<div class="table-wrap">`), strings.Count(weather.body, `<table class="table `); gotWraps != gotTables || gotTables == 0 {
+		t.Errorf("weather docs table-wrap count = %d, table count = %d (want equal and > 0)", gotWraps, gotTables)
+	}
+
+	// Enum value tables in units docs are wrapped.
+	units := env.get(t, "/acme/units/docs/main")
+	wantPage(t, units, "/acme/units/docs/main", http.StatusOK,
+		`<div class="table-wrap">`+"\n        "+`<table class="table values">`,
+	)
+	if gotWraps, gotTables := strings.Count(units.body, `<div class="table-wrap">`), strings.Count(units.body, `<table class="table `); gotWraps != gotTables || gotTables == 0 {
+		t.Errorf("units docs table-wrap count = %d, table count = %d (want equal and > 0)", gotWraps, gotTables)
+	}
+
+	// Every table in docs.html template is wrapped in .table-wrap.
+	tmplBytes, err := embedded.ReadFile("templates/docs.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := string(tmplBytes)
+	if gotWraps, gotTables := strings.Count(tmpl, `<div class="table-wrap">`), strings.Count(tmpl, `<table class="table `); gotWraps != gotTables || gotTables == 0 {
+		t.Errorf("templates/docs.html table-wrap count = %d, table count = %d", gotWraps, gotTables)
+	}
+
+	// CSS contains overflow containment and wrapping rules for docs layout & tables.
+	css := env.get(t, "/static/app.css")
+	wantPage(t, css, "/static/app.css", http.StatusOK,
+		".table-wrap { max-width: 100%; overflow-x: auto; }",
+		".doc-body { min-width: 0; }",
+		".docs .table { table-layout: fixed; width: 100%; }",
+		".docs .table td { overflow-wrap: anywhere; }",
+		".type { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }",
+	)
+}
+
 func TestLRUCacheEvicts(t *testing.T) {
 	c := newLRUCache[int](2)
 	c.Add("a", 1)
