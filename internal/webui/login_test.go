@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/icycodes/protobay/internal/auth"
+	"github.com/icycodes/protobay/internal/config"
 	"github.com/icycodes/protobay/internal/digest"
 	"github.com/icycodes/protobay/internal/loginthrottle"
 	"github.com/icycodes/protobay/internal/registry"
@@ -182,7 +183,8 @@ var privatePaths = []string{
 func TestLoginPage(t *testing.T) {
 	env := newTestEnv(t)
 	r := newBrowser(t, env.server.URL).get(t, "/login?next=%2Facme%2Fweather")
-	wantPage(t, r, "/login", http.StatusOK, `name="username"`, `name="password"`, `name="token"`, `name="next" value="/acme/weather"`, `<a class="button" href="/login">Sign in</a>`)
+	wantPage(t, r, "/login", http.StatusOK, `name="username"`, `name="password"`, `name="token"`, `name="next" value="/acme/weather"`, `<a class="button primary nav-signin" href="/login">Sign in</a>`)
+	wantAbsent(t, r, "/login", "protobay user set-password")
 	if cc := r.header.Get("Cache-Control"); cc != "no-store" {
 		t.Errorf("Cache-Control = %q, want no-store", cc)
 	}
@@ -247,7 +249,7 @@ func TestPasswordSignInBrowsesPrivateModule(t *testing.T) {
 
 	for _, p := range []string{"/", "/acme"} {
 		r := alice.get(t, p)
-		wantPage(t, r, p, http.StatusOK, `href="/acme/secret"`, `<span class="badge private">private</span>`, `Signed in as <strong id="viewer-name">alice</strong>`, `action="/logout"`)
+		wantPage(t, r, p, http.StatusOK, `href="/acme/secret"`, `<span class="badge private">private</span>`, `<details class="user-menu">`, `<strong id="viewer-name">alice</strong>`, `href="/alice">Profile</a>`, `href="/settings/tokens">Tokens</a>`, `action="/logout"`)
 		if r.header.Get("Cache-Control") != "no-store" {
 			t.Errorf("GET %s signed in: Cache-Control = %q, want no-store", p, r.header.Get("Cache-Control"))
 		}
@@ -731,4 +733,73 @@ func TestSignInThrottleResetsOnSuccess(t *testing.T) {
 			t.Fatalf("post-reset failure %d = %d, want 401 (throttle not reset)\n%s", i, r.status, r.body)
 		}
 	}
+}
+
+func TestDisablePasswordLogin(t *testing.T) {
+	env := newTestEnv(t)
+	gh := config.OAuth2Provider{
+		ID:                    "github",
+		Name:                  "GitHub",
+		ClientID:              "cid",
+		ClientSecret:          "secret",
+		AuthorizationEndpoint: "https://github.com/login/oauth/authorize",
+		TokenEndpoint:         "https://github.com/login/oauth/access_token",
+		UserinfoEndpoint:      "https://api.github.com/user",
+		Scopes:                []string{"read:user"},
+		UsernameClaim:         "login",
+		SubjectClaim:          "id",
+	}
+
+	// OAuth-only mode: hides password form and divider, shows full-width accent OAuth button, rejects POST /login.
+	oauthOnly := httptest.NewServer(env.newHandler(env.reg, Options{
+		OAuth2:               []config.OAuth2Provider{gh},
+		DisablePasswordLogin: true,
+	}))
+	defer oauthOnly.Close()
+
+	b := newBrowser(t, oauthOnly.URL)
+	getResp := b.get(t, "/login?next=%2Facme")
+	wantPage(t, getResp, "/login", http.StatusOK,
+		`class="button primary oauth-button"`,
+		`href="/login/oauth2/github/start?next=%2Facme"`,
+		`Sign in with GitHub`,
+	)
+	wantAbsent(t, getResp, "/login",
+		`name="username"`,
+		`name="password"`,
+		`name="token"`,
+		`class="auth-divider"`,
+		`action="/login"`,
+		"protobay user set-password",
+	)
+
+	// POST /login with valid password credentials is rejected with 403 and no session cookie.
+	postResp := b.post(t, "/login", url.Values{
+		"username": {"alice"},
+		"password": {alicePassword},
+		"next":     {"/acme"},
+	}, "Sec-Fetch-Site", "same-origin")
+	wantPage(t, postResp, "POST /login", http.StatusForbidden, "password sign-in is disabled", "Sign in with GitHub")
+	if b.cookie(t, sessionCookieName) != "" {
+		t.Fatal("POST /login issued a session cookie when password login is disabled")
+	}
+
+	// Empty POST /login is also rejected with 403.
+	emptyResp := b.post(t, "/login", url.Values{}, "Sec-Fetch-Site", "same-origin")
+	wantPage(t, emptyResp, "POST /login (empty)", http.StatusForbidden, "password sign-in is disabled")
+
+	// When DisablePasswordLogin is false with an OAuth2 provider, both OAuth button, divider, and form render.
+	bothSrv := httptest.NewServer(env.newHandler(env.reg, Options{
+		OAuth2:               []config.OAuth2Provider{gh},
+		DisablePasswordLogin: false,
+	}))
+	defer bothSrv.Close()
+	bothResp := newBrowser(t, bothSrv.URL).get(t, "/login")
+	wantPage(t, bothResp, "/login", http.StatusOK,
+		`class="button primary oauth-button"`,
+		`class="auth-divider"`,
+		`name="username"`,
+		`name="password"`,
+	)
+	wantAbsent(t, bothResp, "/login", "protobay user set-password")
 }

@@ -67,6 +67,9 @@ func TestDefaultMatchesSpec(t *testing.T) {
 	if !cfg.Auth.AllowAnonymousRead {
 		t.Error("auth.allow_anonymous_read = false, want true")
 	}
+	if cfg.Auth.DisablePasswordLogin {
+		t.Error("auth.disable_password_login = true, want false")
+	}
 	if cfg.Registry.ValidateOnUpload {
 		t.Error("registry.validate_on_upload = true, want false")
 	}
@@ -1340,5 +1343,50 @@ func TestValidateUpstreamsConfig(t *testing.T) {
 		if err := c.Validate(); err == nil {
 			t.Errorf("Validate accepted %s", name)
 		}
+	}
+}
+
+// T045:
+func TestDisablePasswordLoginConfig(t *testing.T) {
+	def := Default()
+	if def.Auth.DisablePasswordLogin {
+		t.Error("default auth.disable_password_login = true, want false")
+	}
+
+	path := writeConfig(t, `
+auth:
+  disable_password_login: true
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load yaml: %v", err)
+	}
+	if !cfg.Auth.DisablePasswordLogin {
+		t.Error("yaml auth.disable_password_login = false, want true")
+	}
+
+	// Env overrides YAML true -> false.
+	t.Setenv("PROTOBAY_AUTH_DISABLE_PASSWORD_LOGIN", "false")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("Load env false: %v", err)
+	}
+	if cfg.Auth.DisablePasswordLogin {
+		t.Error("env false auth.disable_password_login = true, want false")
+	}
+
+	// Env overrides default false -> true.
+	t.Setenv("PROTOBAY_AUTH_DISABLE_PASSWORD_LOGIN", "true")
+	cfg, err = Load("")
+	if err != nil {
+		t.Fatalf("Load env true: %v", err)
+	}
+	if !cfg.Auth.DisablePasswordLogin {
+		t.Error("env true auth.disable_password_login = false, want true")
+	}
+
+	t.Setenv("PROTOBAY_AUTH_DISABLE_PASSWORD_LOGIN", "not-a-bool")
+	if _, err := Load(""); err == nil {
+		t.Fatal("Load accepted invalid PROTOBAY_AUTH_DISABLE_PASSWORD_LOGIN")
 	}
 }

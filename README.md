@@ -438,7 +438,7 @@ When `webui.enabled` is `true` (the default), the server serves a read-only web 
 
 | Path | Page |
 |---|---|
-| `/` | organizations, users, and the most recently created public modules |
+| `/` | organizations, most recently created modules, and your own modules when signed in (plus the user directory for admins) |
 | `/<owner>` | an owner's public modules (and members, for organizations) |
 | `/<owner>/<module>` | overview: README, license, file list, and a `buf.yaml` dependency snippet |
 | `/<owner>/<module>/commits`, `/labels`, `/labels/<label>` | commit and label history |
@@ -453,7 +453,11 @@ When `webui.enabled` is `true` (the default), the server serves a read-only web 
 
 `/login` signs in with a username and local password (set with
 `protobay user set-password <username>`) or with an API token (a `protobay_` token or the bootstrap
-admin token). When `auth.oidc` is configured, a **Sign in with SSO** link is shown as well.
+admin token). Set `auth.disable_password_login: true` (or
+`PROTOBAY_AUTH_DISABLE_PASSWORD_LOGIN=true`) for OAuth-only mode: `/login` and
+`/oauth2/device/verify` then hide and reject password sign-in, showing only configured
+OIDC/OAuth2 providers (and Web UI session approval on device verify). When `auth.oidc` is
+configured, a **Sign in with SSO** link is shown as well.
 When `auth.oauth2` providers are configured, each gets a **Sign in with <name>** button
 (for example **Sign in with GitHub**).
 Signed-in users also see the private modules they can read — their own, their
@@ -592,6 +596,7 @@ A fully commented example lives in [`config.example.yaml`](config.example.yaml).
 | `auth.admin_username` | `"admin"` | `PROTOBAY_AUTH_ADMIN_USERNAME` | Bootstrap admin username. |
 | `auth.admin_token` | `""` | `PROTOBAY_ADMIN_TOKEN` | Bootstrap admin token (compared in constant time, never stored). |
 | `auth.allow_anonymous_read` | `true` | `PROTOBAY_AUTH_ALLOW_ANONYMOUS_READ` | Allow unauthenticated reads of public modules (and the web UI). |
+| `auth.disable_password_login` | `false` | `PROTOBAY_AUTH_DISABLE_PASSWORD_LOGIN` | Disable username/password sign-in on `/login` and `/oauth2/device/verify` (OAuth-only mode). |
 | `auth.device_flow.enabled` | `true` | `PROTOBAY_AUTH_DEVICE_FLOW_ENABLED` | Serve the OAuth2 device flow for `buf registry login`. |
 | `auth.device_flow.code_ttl` | `10m` | `PROTOBAY_AUTH_DEVICE_FLOW_CODE_TTL` | Lifetime of a device/user code. |
 | `auth.device_flow.poll_interval` | `5s` | `PROTOBAY_AUTH_DEVICE_FLOW_POLL_INTERVAL` | Minimum client polling interval. |

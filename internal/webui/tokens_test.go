@@ -115,11 +115,11 @@ func TestTokensNavLink(t *testing.T) {
 		t.Fatal("anonymous home page unexpectedly renders /settings/tokens nav link")
 	}
 
-	// Signed-in visitor sees the Tokens nav link in the header.
+	// Signed-in visitor sees the Tokens link inside the header dropdown menu.
 	alice := newBrowser(t, env.server.URL)
 	alice.signIn(t, "/", "token", aliceTok)
 	signedHome := alice.get(t, "/")
-	wantPage(t, signedHome, "/", http.StatusOK, `<a class="button" href="/settings/tokens">Tokens</a>`)
+	wantPage(t, signedHome, "/", http.StatusOK, `<details class="user-menu">`, `href="/settings/tokens">Tokens</a>`)
 }
 
 func TestTokensUnauthenticatedRedirects(t *testing.T) {

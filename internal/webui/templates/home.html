@@ -3,24 +3,44 @@
   <h1>Protobuf module registry</h1>
   <p class="muted">Browse modules, generated API docs and dependency graphs.</p>
 </section>
+{{if not .SignedIn}}
+<section class="signin-banner" id="signin-banner">
+  <div class="signin-banner-text">
+    <strong>Sign in to get started</strong>
+    <p class="muted">Sign in to push private modules, browse your private schemas, and manage API tokens.</p>
+  </div>
+  <a class="button primary signin-banner-cta" href="/login">Sign in</a>
+</section>
+{{end}}
 <div class="grid">
   <section>
     <h2>Recent modules</h2>
     {{template "module_list" .Modules}}
   </section>
   <aside>
+    {{if .SignedIn}}
+    <h2>Your modules</h2>
+    {{if .MyModules}}
+    <ul class="plain" id="my-module-list">
+      {{range .MyModules}}<li><a href="/{{seg .Owner}}/{{seg .Name}}">{{.Owner}}/{{.Name}}</a>{{if .Private}} <span class="badge private">private</span>{{end}}</li>{{end}}
+    </ul>
+    {{else}}<p class="muted">No modules yet.</p>{{end}}
+    <p class="aside-link"><a href="/{{seg .Username}}">View profile</a></p>
+    {{end}}
     <h2>Organizations</h2>
     {{if .Organizations}}
     <ul class="plain" id="org-list">
       {{range .Organizations}}<li><a href="/{{seg .Name}}">{{.Name}}</a>{{if .Description}} <span class="muted">— {{.Description}}</span>{{end}}</li>{{end}}
     </ul>
     {{else}}<p class="muted">No organizations.</p>{{end}}
+    {{if .ShowUsers}}
     <h2>Users</h2>
     {{if .Users}}
     <ul class="plain" id="user-list">
       {{range .Users}}<li><a href="/{{seg .Name}}">{{.Name}}</a></li>{{end}}
     </ul>
     {{else}}<p class="muted">No users.</p>{{end}}
+    {{end}}
   </aside>
 </div>
 {{end}}

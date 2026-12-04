@@ -50,9 +50,12 @@ func TestWebUI(t *testing.T) {
 	}
 
 	t.Run("home", func(t *testing.T) {
-		resp := get(t, "/", http.StatusOK, "<title>"+title+"</title>", h.host, "acme", "other", "platform", "acme/petapis", "acme/base")
+		resp := get(t, "/", http.StatusOK, "<title>"+title+"</title>", h.host, "acme", "platform", "acme/petapis", "acme/base")
 		if strings.Contains(string(resp.body), "secret") {
 			t.Fatalf("home page lists the private module:\n%s", resp.body)
+		}
+		if strings.Contains(string(resp.body), `id="user-list"`) || strings.Contains(string(resp.body), `href="/other"`) {
+			t.Fatalf("home page exposes user directory to anonymous visitor:\n%s", resp.body)
 		}
 		if got := resp.header.Get("Content-Security-Policy"); !strings.Contains(got, "default-src 'self'") {
 			t.Fatalf("Content-Security-Policy = %q", got)

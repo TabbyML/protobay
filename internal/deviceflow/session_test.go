@@ -454,3 +454,87 @@ func TestVerifySessionSecurityChecks(t *testing.T) {
 		t.Fatalf("password verify still works = %d\n%s", pwResp.StatusCode, pwBody)
 	}
 }
+
+func TestVerifyDisablePasswordLogin(t *testing.T) {
+	env, setSession := newSessionTestEnv(t, Options{
+		DisablePasswordLogin: true,
+		OAuth2Providers: []OAuth2Link{
+			{ID: "github", Name: "GitHub", StartPath: "/login/oauth2/github/start"},
+		},
+	})
+	alice := env.createUserWithPassword(t, "alice", "alice-secret-pw", false)
+	clientID, authData := startDeviceAuthWithClient(t, env, "buf-oauth-only")
+
+	// 1. Signed-out GET /oauth2/device/verify hides password form & divider, shows OAuth2 link.
+	anonClient := newCookieClient(t, env.srv.URL, false)
+	req, _ := http.NewRequest(http.MethodGet, env.srv.URL+"/oauth2/device/verify?user_code="+authData.UserCode, nil)
+	resp, body := doClientReq(t, anonClient, req)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET verify = %d\n%s", resp.StatusCode, body)
+	}
+	wantNext := url.QueryEscape("/oauth2/device/verify?user_code=" + authData.UserCode)
+	for _, want := range []string{
+		`href="/login/oauth2/github/start?next=` + wantNext + `"`,
+		"Sign in with GitHub",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("GET verify missing %q\n%s", want, body)
+		}
+	}
+	for _, forbid := range []string{`name="password"`, `name="username"`, `class="divider"`} {
+		if strings.Contains(body, forbid) {
+			t.Errorf("GET verify unexpectedly contains %q\n%s", forbid, body)
+		}
+	}
+
+	// 2. POST /oauth2/device/verify with valid username & password is rejected (403) and keeps authorization pending.
+	pwResp, pwBody := postForm(t, env.srv.URL+"/oauth2/device/verify", url.Values{
+		"user_code": {authData.UserCode},
+		"username":  {"alice"},
+		"password":  {"alice-secret-pw"},
+		"action":    {"approve"},
+	})
+	if pwResp.StatusCode != http.StatusForbidden || !strings.Contains(string(pwBody), "password sign-in is disabled") {
+		t.Fatalf("POST password verify = %d\n%s", pwResp.StatusCode, pwBody)
+	}
+	rec, err := env.meta.GetDeviceAuthorizationByUserCode(context.Background(), NormalizeUserCode(authData.UserCode))
+	if err != nil {
+		t.Fatalf("GetDeviceAuthorizationByUserCode: %v", err)
+	}
+	if rec.Status != storage.DeviceAuthorizationPending {
+		t.Fatalf("device authorization status after rejected password POST = %v, want pending", rec.Status)
+	}
+
+	// 3. Signed-in Web UI session approval still works when password login is disabled.
+	setSession(alice, true)
+	sessionClient := newCookieClient(t, env.srv.URL, true)
+	sReq, _ := http.NewRequest(http.MethodGet, env.srv.URL+"/oauth2/device/verify?user_code="+authData.UserCode, nil)
+	sResp, sBody := doClientReq(t, sessionClient, sReq)
+	if sResp.StatusCode != http.StatusOK || !strings.Contains(sBody, "Approve device login") {
+		t.Fatalf("signed-in GET verify = %d\n%s", sResp.StatusCode, sBody)
+	}
+	csrf := extractDeviceCSRF(t, sBody)
+	approveForm := url.Values{
+		"auth_mode":  {"session"},
+		"csrf_token": {csrf},
+		"user_code":  {authData.UserCode},
+		"action":     {"approve"},
+	}
+	pReq, _ := http.NewRequest(http.MethodPost, env.srv.URL+"/oauth2/device/verify", strings.NewReader(approveForm.Encode()))
+	pReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	pReq.Header.Set("Sec-Fetch-Site", "same-origin")
+	pResp, pBody := doClientReq(t, sessionClient, pReq)
+	if pResp.StatusCode != http.StatusOK || !strings.Contains(pBody, "Device Authorized") {
+		t.Fatalf("session approve POST = %d\n%s", pResp.StatusCode, pBody)
+	}
+
+	// Token exchange succeeds for the session-approved code.
+	tokResp, tokBody := postForm(t, env.srv.URL+"/oauth2/device/token", url.Values{
+		"client_id":   {clientID},
+		"device_code": {authData.DeviceCode},
+		"grant_type":  {grantTypeDeviceCode},
+	})
+	if tokResp.StatusCode != http.StatusOK || !strings.Contains(string(tokBody), "protobay_") {
+		t.Fatalf("token exchange = %d %s", tokResp.StatusCode, tokBody)
+	}
+}

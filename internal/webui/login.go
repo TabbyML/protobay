@@ -31,6 +31,7 @@ const (
 	msgTooManyAttempts    = "Too many failed sign-in attempts. Please wait and try again."
 	msgCSRFRejected       = "Your sign-in form expired or was not submitted from this site. Please try again."
 	msgCrossSite          = "Cross-site request rejected."
+	msgPasswordDisabled   = "password sign-in is disabled"
 )
 
 // Web UI OIDC and OAuth2 sign-in (T022, T030). The state token is HMAC-signed
@@ -65,11 +66,12 @@ var errInvalidCredentials = errors.New("webui: invalid credentials")
 
 // loginData is the data of login.html.
 type loginData struct {
-	CSRFToken   string
-	Next        string
-	Username    string
-	Error       string
-	TokenSignIn bool
+	CSRFToken        string
+	Next             string
+	Username         string
+	Error            string
+	TokenSignIn      bool
+	PasswordDisabled bool
 	// SignedInAs is set when the visitor already has a session.
 	SignedInAs string
 	// OIDCEnabled shows the "Sign in with SSO" control when a provider is configured.
@@ -114,7 +116,8 @@ func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request) {
 // renderLogin renders the sign-in form with a CSRF token bound to the login
 // CSRF cookie, setting a fresh cookie when the request has none.
 func (h *Handler) renderLogin(w http.ResponseWriter, r *http.Request, status int, data loginData) {
-	if data.SignedInAs == "" {
+	data.PasswordDisabled = h.opts.DisablePasswordLogin
+	if data.SignedInAs == "" && !data.PasswordDisabled {
 		value := ""
 		if c, err := r.Cookie(loginCSRFCookieName); err == nil && len(c.Value) == loginCSRFValueLen {
 			value = c.Value
@@ -129,7 +132,7 @@ func (h *Handler) renderLogin(w http.ResponseWriter, r *http.Request, status int
 		}
 		data.CSRFToken = h.sessions.loginCSRFToken(value)
 	}
-	data.TokenSignIn = h.opts.Authenticator != nil
+	data.TokenSignIn = h.opts.Authenticator != nil && !data.PasswordDisabled
 	if h.oidcClient != nil {
 		data.OIDCEnabled = true
 		data.OIDCStartURL = "/login/oidc/start?next=" + url.QueryEscape(data.Next)
@@ -166,6 +169,12 @@ func (h *Handler) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := loginData{Next: safeNext(r.PostForm.Get("next")), Username: strings.TrimSpace(r.PostForm.Get("username"))}
+	token := strings.TrimSpace(r.PostForm.Get("token"))
+	if h.opts.DisablePasswordLogin && (token == "" || r.PostForm.Get("password") != "") {
+		data.Error = msgPasswordDisabled
+		h.renderLogin(w, r, http.StatusForbidden, data)
+		return
+	}
 	c, err := r.Cookie(loginCSRFCookieName)
 	if err != nil || c.Value == "" || !h.sessions.validMAC(purposeLoginCSRF, c.Value, r.PostForm.Get("csrf_token")) {
 		data.Error = msgCSRFRejected
@@ -174,7 +183,6 @@ func (h *Handler) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	method := "password"
-	token := strings.TrimSpace(r.PostForm.Get("token"))
 	var (
 		userID string
 		key    string

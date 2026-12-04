@@ -468,7 +468,7 @@ func TestServeWebUITokensSelfService(t *testing.T) {
 	if getTokResp.StatusCode != http.StatusOK || getTokResp.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("GET /settings/tokens = %d cc=%q", getTokResp.StatusCode, getTokResp.Header.Get("Cache-Control"))
 	}
-	if !strings.Contains(tokPage, `<a class="button" href="/settings/tokens">Tokens</a>`) {
+	if !strings.Contains(tokPage, `href="/settings/tokens">Tokens</a>`) {
 		t.Fatalf("missing Tokens nav link:\n%s", tokPage)
 	}
 	tokCSRF := regexp.MustCompile(`action="/settings/tokens"[^>]*>\s*<input type="hidden" name="csrf_token" value="([^"]+)"`).FindStringSubmatch(tokPage)
@@ -540,5 +540,51 @@ func TestServeWebUITokensSelfService(t *testing.T) {
 	rpcReq2.Header().Set("Authorization", "Bearer "+rawTok)
 	if _, err := modules.CreateModules(context.Background(), rpcReq2); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("CreateModules with revoked token err = %v, want CodeUnauthenticated", err)
+	}
+}
+
+// TestServeDisablePasswordLoginWiring checks `auth.disable_password_login: true`
+// is wired through `protobay serve` to both /login and /oauth2/device/verify.
+func TestServeDisablePasswordLoginWiring(t *testing.T) {
+	baseURL, client, stop := startServeForWebUI(t, "auth:\n  disable_password_login: true\n  oauth2:\n    - id: \"github\"\n      client_id: \"cid\"\n      client_secret: \"secret\"\n")
+	defer stop()
+
+	// GET /login hides password form and shows GitHub button.
+	status, _, body := getBody(t, client, baseURL+"/login")
+	if status != http.StatusOK || !strings.Contains(body, "Sign in with GitHub") || strings.Contains(body, `name="password"`) {
+		t.Fatalf("GET /login = %d\n%s", status, body)
+	}
+
+	// POST /login rejects password login with 403.
+	resp, err := client.PostForm(baseURL+"/login", url.Values{"username": {"admin"}, "password": {"anything"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	postBody, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(postBody), "password sign-in is disabled") {
+		t.Fatalf("POST /login = %d\n%s", resp.StatusCode, postBody)
+	}
+
+	// GET /oauth2/device/verify hides password form and shows GitHub button.
+	vStatus, _, vBody := getBody(t, client, baseURL+"/oauth2/device/verify")
+	if vStatus != http.StatusOK || !strings.Contains(vBody, "Sign in with GitHub") || strings.Contains(vBody, `name="password"`) {
+		t.Fatalf("GET /oauth2/device/verify = %d\n%s", vStatus, vBody)
+	}
+
+	// POST /oauth2/device/verify rejects password submission with 403.
+	vResp, err := client.PostForm(baseURL+"/oauth2/device/verify", url.Values{
+		"user_code": {"AAAA-BBBB"},
+		"username":  {"admin"},
+		"password":  {"anything"},
+		"action":    {"approve"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vPostBody, _ := io.ReadAll(vResp.Body)
+	_ = vResp.Body.Close()
+	if vResp.StatusCode != http.StatusForbidden || !strings.Contains(string(vPostBody), "password sign-in is disabled") {
+		t.Fatalf("POST /oauth2/device/verify = %d\n%s", vResp.StatusCode, vPostBody)
 	}
 }

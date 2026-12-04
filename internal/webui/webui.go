@@ -68,6 +68,9 @@ type Options struct {
 	// T030: OAuth2 enables "Sign in with <name>" buttons on /login for each
 	// configured generic OAuth2 provider (GitHub preset, GitLab, Gitea, ...).
 	OAuth2 []config.OAuth2Provider
+	// T045: DisablePasswordLogin hides and rejects username/password sign-in
+	// on /login, showing only configured OIDC/OAuth2 providers.
+	DisablePasswordLogin bool
 }
 
 // Handler serves the Web UI.

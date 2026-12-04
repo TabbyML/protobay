@@ -86,6 +86,7 @@
       <p class="client-info">Client: <strong>{{.ClientName}}</strong></p>
       {{end}}
 
+      {{if not .PasswordDisabled}}
       <form method="POST" action="/oauth2/device/verify" class="form">
         <div class="field">
           <label for="user_code">Verification Code</label>
@@ -104,27 +105,32 @@
           <button type="submit" name="action" value="deny" class="btn btn-danger">Deny</button>
         </div>
       </form>
+      {{end}}
 
       {{if or .OIDCEnabled .OAuth2Links}}
+      {{if not .PasswordDisabled}}
       <div class="divider"><span>or</span></div>
+      {{end}}
       <div class="sso-actions">
         {{if .OIDCEnabled}}
         {{if .UserCode}}
-        <a class="btn btn-sso" href="/oauth2/device/oidc/start?user_code={{.UserCode}}">Sign in with SSO</a>
+        <a class="btn {{if .PasswordDisabled}}btn-primary{{else}}btn-sso{{end}}" href="/oauth2/device/oidc/start?user_code={{.UserCode}}">Sign in with SSO</a>
         {{else}}
         <form method="GET" action="/oauth2/device/oidc/start" class="form">
           <div class="field">
             <label for="sso_user_code">Verification Code for SSO</label>
             <input id="sso_user_code" name="user_code" type="text" placeholder="XXXX-XXXX" autocomplete="off" spellcheck="false" required>
           </div>
-          <button type="submit" class="btn btn-sso">Sign in with SSO</button>
+          <button type="submit" class="btn {{if .PasswordDisabled}}btn-primary{{else}}btn-sso{{end}}">Sign in with SSO</button>
         </form>
         {{end}}
         {{end}}
         {{range .OAuth2Links}}
-        <a class="btn btn-sso" href="{{.StartURL}}">Sign in with {{.Name}}</a>
+        <a class="btn {{if $.PasswordDisabled}}btn-primary{{else}}btn-sso{{end}}" href="{{.StartURL}}">Sign in with {{.Name}}</a>
         {{end}}
       </div>
+      {{else if .PasswordDisabled}}
+      <p class="subtitle">Password sign-in is disabled and no external sign-in provider is configured.</p>
       {{end}}
       {{end}}
     </section>
