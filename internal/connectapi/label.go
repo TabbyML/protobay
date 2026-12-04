@@ -149,11 +149,19 @@ func listLabelsInput(ref registry.ResourceRefInput, pageSize uint32, pageToken, 
 	}
 	switch modulev1.ListLabelsRequest_Order(order) {
 	case modulev1.ListLabelsRequest_ORDER_UNSPECIFIED, modulev1.ListLabelsRequest_ORDER_CREATE_TIME_DESC:
+		in.OrderBy = storage.LabelOrderByCreateTime
 		in.Desc = true
 	case modulev1.ListLabelsRequest_ORDER_CREATE_TIME_ASC:
+		in.OrderBy = storage.LabelOrderByCreateTime
+		in.Desc = false
+	case modulev1.ListLabelsRequest_ORDER_UPDATE_TIME_DESC:
+		in.OrderBy = storage.LabelOrderByUpdateTime
+		in.Desc = true
+	case modulev1.ListLabelsRequest_ORDER_UPDATE_TIME_ASC:
+		in.OrderBy = storage.LabelOrderByUpdateTime
 		in.Desc = false
 	default:
-		return in, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("unsupported order %s: only create_time ordering is supported", modulev1.ListLabelsRequest_Order(order)))
+		return in, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("unsupported order %s", modulev1.ListLabelsRequest_Order(order)))
 	}
 	switch modulev1.ListLabelsRequest_ArchiveFilter(archiveFilter) {
 	case modulev1.ListLabelsRequest_ARCHIVE_FILTER_UNSPECIFIED, modulev1.ListLabelsRequest_ARCHIVE_FILTER_UNARCHIVED_ONLY:

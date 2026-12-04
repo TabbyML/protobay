@@ -246,11 +246,20 @@ type ListCommitsQuery struct {
 	IDQuery  string // optional commit-id prefix filter
 }
 
+// LabelOrderBy selects the timestamp column used to order ListLabels results.
+type LabelOrderBy int
+
+const (
+	LabelOrderByCreateTime LabelOrderBy = iota
+	LabelOrderByUpdateTime
+)
+
 type ListLabelsQuery struct {
 	ModuleID        string
 	CommitID        string // optional: only labels pointing at this commit
 	IncludeArchived bool
 	Page            Page
+	OrderBy         LabelOrderBy // zero value: LabelOrderByCreateTime
 	Desc            bool
 }
 

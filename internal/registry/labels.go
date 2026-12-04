@@ -45,8 +45,9 @@ const (
 type ListLabelsInput struct {
 	Resource      ResourceRefInput
 	Page          storage.Page
-	Desc          bool   // order by create_time descending
-	NameQuery     string // optional case-insensitive substring filter
+	OrderBy       storage.LabelOrderBy // zero value: create_time
+	Desc          bool                 // descending when true, ascending when false
+	NameQuery     string               // optional case-insensitive substring filter
 	ArchiveFilter LabelArchiveFilter
 }
 
@@ -146,6 +147,9 @@ func (s *Service) ListLabels(ctx context.Context, in ListLabelsInput) ([]storage
 	if err := validatePageToken(in.Page.Token); err != nil {
 		return nil, "", err
 	}
+	if in.OrderBy != storage.LabelOrderByCreateTime && in.OrderBy != storage.LabelOrderByUpdateTime {
+		return nil, "", invalidArgumentf("unsupported label order_by %d", in.OrderBy)
+	}
 	res, err := s.ResolveResource(ctx, in.Resource)
 	if err != nil {
 		return nil, "", err
@@ -175,6 +179,7 @@ func (s *Service) ListLabels(ctx context.Context, in ListLabelsInput) ([]storage
 		ModuleID:        res.Module.ID,
 		IncludeArchived: in.ArchiveFilter != LabelArchiveFilterUnarchivedOnly,
 		Page:            in.Page,
+		OrderBy:         in.OrderBy,
 		Desc:            in.Desc,
 	}
 	if res.Kind == ResourceKindCommit {
