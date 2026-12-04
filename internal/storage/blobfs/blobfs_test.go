@@ -12,8 +12,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/icycodes/protobay/internal/storage"
-	"github.com/icycodes/protobay/internal/storage/storetest"
+	"github.com/TabbyML/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage/storetest"
 )
 
 func keyOf(content []byte) string {

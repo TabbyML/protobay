@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/icycodes/protobay/internal/audit"
-	"github.com/icycodes/protobay/internal/auth"
-	"github.com/icycodes/protobay/internal/digest"
-	"github.com/icycodes/protobay/internal/storage"
-	"github.com/icycodes/protobay/internal/writethrottle"
+	"github.com/TabbyML/protobay/internal/audit"
+	"github.com/TabbyML/protobay/internal/auth"
+	"github.com/TabbyML/protobay/internal/digest"
+	"github.com/TabbyML/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/writethrottle"
 )
 
 // Compiler is implemented by internal/compiler (T007). files = the module's files,

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/icycodes/protobay/internal/blobgc"
-	"github.com/icycodes/protobay/internal/config"
+	"github.com/TabbyML/protobay/internal/blobgc"
+	"github.com/TabbyML/protobay/internal/config"
 )
 
 const blobUsage = `Usage:

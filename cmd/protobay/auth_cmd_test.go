@@ -23,13 +23,13 @@ import (
 	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/owner/v1/ownerv1connect"
 	ownerv1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/owner/v1"
 	"connectrpc.com/connect"
-	"github.com/icycodes/protobay/internal/auth"
-	"github.com/icycodes/protobay/internal/config"
-	"github.com/icycodes/protobay/internal/deviceflow"
-	"github.com/icycodes/protobay/internal/digest"
-	"github.com/icycodes/protobay/internal/storage"
-	"github.com/icycodes/protobay/internal/storage/blobfs"
-	"github.com/icycodes/protobay/internal/storage/sqlite"
+	"github.com/TabbyML/protobay/internal/auth"
+	"github.com/TabbyML/protobay/internal/config"
+	"github.com/TabbyML/protobay/internal/deviceflow"
+	"github.com/TabbyML/protobay/internal/digest"
+	"github.com/TabbyML/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage/blobfs"
+	"github.com/TabbyML/protobay/internal/storage/sqlite"
 )
 
 type cliMemStore struct {

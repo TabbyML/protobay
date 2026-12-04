@@ -20,7 +20,7 @@ import (
 	"connectrpc.com/connect"
 	"gopkg.in/yaml.v3"
 
-	"github.com/icycodes/protobay/internal/digest"
+	"github.com/TabbyML/protobay/internal/digest"
 )
 
 // pinnedBufVersion is the buf CLI version this suite is verified against.

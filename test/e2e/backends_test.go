@@ -13,8 +13,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/icycodes/protobay/internal/storage"
-	"github.com/icycodes/protobay/internal/storage/blobs3/s3mock"
+	"github.com/TabbyML/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage/blobs3/s3mock"
 )
 
 // postgresDSNEnv names the PostgreSQL DSN used by TestPostgresMetadataBackend.

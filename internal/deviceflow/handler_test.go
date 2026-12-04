@@ -20,12 +20,12 @@ import (
 	"buf.build/gen/go/bufbuild/buf/connectrpc/go/buf/alpha/registry/v1alpha1/registryv1alpha1connect"
 	registryv1alpha1 "buf.build/gen/go/bufbuild/buf/protocolbuffers/go/buf/alpha/registry/v1alpha1"
 	"connectrpc.com/connect"
-	"github.com/icycodes/protobay/internal/auth"
-	"github.com/icycodes/protobay/internal/config"
-	"github.com/icycodes/protobay/internal/connectapi"
-	"github.com/icycodes/protobay/internal/loginthrottle"
-	"github.com/icycodes/protobay/internal/storage"
-	"github.com/icycodes/protobay/internal/storage/sqlite"
+	"github.com/TabbyML/protobay/internal/auth"
+	"github.com/TabbyML/protobay/internal/config"
+	"github.com/TabbyML/protobay/internal/connectapi"
+	"github.com/TabbyML/protobay/internal/loginthrottle"
+	"github.com/TabbyML/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage/sqlite"
 )
 
 type testEnv struct {

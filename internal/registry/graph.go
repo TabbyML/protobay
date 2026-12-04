@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 // GraphEdge is a direct dependency edge between two commits of a Graph.

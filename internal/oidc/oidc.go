@@ -19,9 +19,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/icycodes/protobay/internal/auth"
-	"github.com/icycodes/protobay/internal/config"
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/auth"
+	"github.com/TabbyML/protobay/internal/config"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 const (

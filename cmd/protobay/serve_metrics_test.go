@@ -18,7 +18,7 @@ import (
 	ownerv1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/owner/v1"
 	"connectrpc.com/connect"
 
-	"github.com/icycodes/protobay/internal/metrics"
+	"github.com/TabbyML/protobay/internal/metrics"
 )
 
 func allocAddr(t *testing.T) string {

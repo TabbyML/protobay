@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 func testExternalIdentities(t *testing.T, s storage.MetadataStore) {

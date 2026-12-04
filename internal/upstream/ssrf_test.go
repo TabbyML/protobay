@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/icycodes/protobay/internal/config"
+	"github.com/TabbyML/protobay/internal/config"
 )
 
 func TestIsRestrictedIP(t *testing.T) {

@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/icycodes/protobay/internal/auth"
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/auth"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 func TestCanReadModule(t *testing.T) {

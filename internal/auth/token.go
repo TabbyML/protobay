@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/icycodes/protobay/internal/audit"
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/audit"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 const (

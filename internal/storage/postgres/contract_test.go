@@ -9,8 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/icycodes/protobay/internal/storage"
-	"github.com/icycodes/protobay/internal/storage/storetest"
+	"github.com/TabbyML/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage/storetest"
 )
 
 // testDSNEnv names the environment variable holding a PostgreSQL DSN for the

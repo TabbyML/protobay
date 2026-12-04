@@ -114,7 +114,7 @@ sudo rm -rf /usr/local/go
 sudo tar -C /usr/local -xzf /tmp/go.tar.gz
 export PATH="$PATH:/usr/local/go/bin"
 
-git clone https://github.com/icycodes/protobay.git
+git clone https://github.com/TabbyML/protobay.git
 cd protobay
 make build
 sudo install -m 0755 bin/protobay /usr/local/bin/protobay
@@ -127,7 +127,7 @@ If you would rather not install the Go toolchain, build the image and copy the s
 binary out of it:
 
 ```sh
-git clone https://github.com/icycodes/protobay.git
+git clone https://github.com/TabbyML/protobay.git
 cd protobay
 make docker-build                 # tags protobay:latest
 docker create --name protobay-extract protobay:latest

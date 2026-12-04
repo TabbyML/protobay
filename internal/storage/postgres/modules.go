@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 const moduleColumns = `id, owner_id, name, visibility, state, description, url, default_label_name, create_time, update_time`

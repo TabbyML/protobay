@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 func TestMapWriteErr(t *testing.T) {

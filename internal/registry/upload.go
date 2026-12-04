@@ -9,10 +9,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/icycodes/protobay/internal/auth"
-	"github.com/icycodes/protobay/internal/digest"
-	"github.com/icycodes/protobay/internal/storage"
-	"github.com/icycodes/protobay/internal/upstream"
+	"github.com/TabbyML/protobay/internal/auth"
+	"github.com/TabbyML/protobay/internal/digest"
+	"github.com/TabbyML/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/upstream"
 )
 
 // LabelRefInput identifies a label scoped to the uploaded module, by ID or by name.

@@ -5,8 +5,8 @@ import (
 
 	modulev1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/module/v1"
 	ownerv1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/owner/v1"
-	"github.com/icycodes/protobay/internal/registry"
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/registry"
+	"github.com/TabbyML/protobay/internal/storage"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 

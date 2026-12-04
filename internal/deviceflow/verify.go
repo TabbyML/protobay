@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/icycodes/protobay/internal/loginthrottle"
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/loginthrottle"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 const (

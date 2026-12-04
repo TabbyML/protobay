@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 // baseTime is a fixed, microsecond-aligned timestamp for deterministic tests.

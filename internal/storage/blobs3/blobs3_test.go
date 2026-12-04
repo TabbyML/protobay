@@ -16,9 +16,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
-	"github.com/icycodes/protobay/internal/storage"
-	"github.com/icycodes/protobay/internal/storage/blobs3/s3mock"
-	"github.com/icycodes/protobay/internal/storage/storetest"
+	"github.com/TabbyML/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage/blobs3/s3mock"
+	"github.com/TabbyML/protobay/internal/storage/storetest"
 )
 
 func keyOf(content []byte) string {

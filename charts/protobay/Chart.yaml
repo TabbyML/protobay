@@ -6,7 +6,7 @@ version: 0.1.0
 appVersion: "0.1.0"
 home: https://protobay.dev
 sources:
-  - https://github.com/icycodes/protobay
+  - https://github.com/TabbyML/protobay
 keywords:
   - protobuf
   - bsr

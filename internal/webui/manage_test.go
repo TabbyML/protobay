@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/icycodes/protobay/internal/auth"
-	"github.com/icycodes/protobay/internal/registry"
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/auth"
+	"github.com/TabbyML/protobay/internal/registry"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 func formCSRF(t *testing.T, r response, action string) string {

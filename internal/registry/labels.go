@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/icycodes/protobay/internal/audit"
-	"github.com/icycodes/protobay/internal/auth"
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/audit"
+	"github.com/TabbyML/protobay/internal/auth"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 // ModuleLabelRefInput identifies a label by ID or by owner/module/label name

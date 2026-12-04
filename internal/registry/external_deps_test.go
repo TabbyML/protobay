@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/icycodes/protobay/internal/compiler"
-	"github.com/icycodes/protobay/internal/digest"
-	"github.com/icycodes/protobay/internal/storage"
-	"github.com/icycodes/protobay/internal/upstream"
+	"github.com/TabbyML/protobay/internal/compiler"
+	"github.com/TabbyML/protobay/internal/digest"
+	"github.com/TabbyML/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/upstream"
 )
 
 type fakeExternalEntry struct {

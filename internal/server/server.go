@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/icycodes/protobay/internal/config"
+	"github.com/TabbyML/protobay/internal/config"
 )
 
 // Server owns the HTTP mux, transport configuration, and health endpoints.

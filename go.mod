@@ -1,4 +1,4 @@
-module github.com/icycodes/protobay
+module github.com/TabbyML/protobay
 
 go 1.26.0
 

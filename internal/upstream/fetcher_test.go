@@ -22,12 +22,12 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/icycodes/protobay/internal/config"
-	"github.com/icycodes/protobay/internal/digest"
-	"github.com/icycodes/protobay/internal/storage"
-	"github.com/icycodes/protobay/internal/storage/blobfs"
-	"github.com/icycodes/protobay/internal/storage/sqlite"
-	"github.com/icycodes/protobay/internal/upstream"
+	"github.com/TabbyML/protobay/internal/config"
+	"github.com/TabbyML/protobay/internal/digest"
+	"github.com/TabbyML/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage/blobfs"
+	"github.com/TabbyML/protobay/internal/storage/sqlite"
+	"github.com/TabbyML/protobay/internal/upstream"
 )
 
 type mockDep struct {

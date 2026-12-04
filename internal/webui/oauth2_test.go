@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/icycodes/protobay/internal/config"
+	"github.com/TabbyML/protobay/internal/config"
 )
 
 // mockOAuth2Provider is a minimal generic OAuth2 provider for the Web UI tests:

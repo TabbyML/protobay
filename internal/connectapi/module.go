@@ -8,8 +8,8 @@ import (
 	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/module/v1/modulev1connect"
 	modulev1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/module/v1"
 	"connectrpc.com/connect"
-	"github.com/icycodes/protobay/internal/registry"
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/registry"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 // ModuleHandler implements buf.registry.module.v1.ModuleService.

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 func (f *fixture) createOrg(t *testing.T, u storage.User, name string) storage.Owner {

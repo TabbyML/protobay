@@ -9,7 +9,7 @@ import (
 	modulev1beta1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/module/v1beta1"
 	ownerv1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/owner/v1"
 	"connectrpc.com/connect"
-	"github.com/icycodes/protobay/internal/digest"
+	"github.com/TabbyML/protobay/internal/digest"
 )
 
 func v1beta1ResourceNameRef(owner, module, child string, isLabel bool) *modulev1beta1.ResourceRef {

@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 // DefaultGrace is how old an unreferenced blob must be before GC deletes it.

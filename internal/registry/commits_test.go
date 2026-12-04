@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 func commitIDs(commits []storage.Commit) []string {

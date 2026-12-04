@@ -62,7 +62,7 @@ services:
         mc mb --ignore-existing "local/$$S3_BUCKET"
 
   protobay:
-    image: ${PROTOBAY_IMAGE:-ghcr.io/icycodes/protobay:latest}
+    image: ${PROTOBAY_IMAGE:-ghcr.io/tabbyml/protobay:latest}
     build:
       context: ../../..
       dockerfile: Dockerfile

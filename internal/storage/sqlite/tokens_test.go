@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 func tokenHash(s string) []byte {

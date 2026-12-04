@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/icycodes/protobay/internal/compiler"
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/compiler"
+	"github.com/TabbyML/protobay/internal/storage"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/types/descriptorpb"
 )

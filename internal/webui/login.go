@@ -13,12 +13,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/icycodes/protobay/internal/auth"
-	"github.com/icycodes/protobay/internal/deviceflow"
-	"github.com/icycodes/protobay/internal/loginthrottle"
-	"github.com/icycodes/protobay/internal/oauth2"
-	"github.com/icycodes/protobay/internal/oidc"
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/auth"
+	"github.com/TabbyML/protobay/internal/deviceflow"
+	"github.com/TabbyML/protobay/internal/loginthrottle"
+	"github.com/TabbyML/protobay/internal/oauth2"
+	"github.com/TabbyML/protobay/internal/oidc"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 const (

@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/icycodes/protobay/internal/audit"
-	"github.com/icycodes/protobay/internal/auth"
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/audit"
+	"github.com/TabbyML/protobay/internal/auth"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 // CreateOrganizationInput describes one organization to create.

@@ -111,7 +111,7 @@ Replace `localhost` with `registry.example.com` when targeting a production doma
 
 - Replace `POSTGRES_PASSWORD` and `MINIO_ROOT_PASSWORD` in `.env` with strong random values.
 - Set `PROTOBAY_ADMIN_TOKEN` and `PROTOBAY_WEBUI_SESSION_SECRET` (at least 32 bytes) in `.env`.
-- Pin `PROTOBAY_IMAGE` to an explicit release tag (for example `ghcr.io/icycodes/protobay:v0.1.0`).
+- Pin `PROTOBAY_IMAGE` to an explicit release tag (for example `ghcr.io/tabbyml/protobay:v0.1.0`).
 - Point DNS for `registry.example.com` at the host and keep ports `80` and `443` open so Caddy can issue and renew Let's Encrypt certificates automatically.
 - Back up PostgreSQL with `pg_dump` and replicate or snapshot the MinIO data volume.
 

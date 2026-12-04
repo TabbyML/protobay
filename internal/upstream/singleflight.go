@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 type commitKey struct {

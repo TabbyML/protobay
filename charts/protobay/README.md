@@ -1,6 +1,6 @@
 # protobay Helm Chart
 
-Minimal Kubernetes Helm chart for running stateless [`protobay`](https://github.com/icycodes/protobay) replicas backed by PostgreSQL and an S3-compatible blob store.
+Minimal Kubernetes Helm chart for running stateless [`protobay`](https://github.com/TabbyML/protobay) replicas backed by PostgreSQL and an S3-compatible blob store.
 
 ## Prerequisites
 
@@ -47,7 +47,7 @@ Alternatively, for non-production clusters where you want the chart to create th
 | Value | Default | Description |
 |---|---|---|
 | `replicaCount` | `1` | Pod replicas (multi-replica requires PostgreSQL + S3 + shared `webuiSessionSecret`). |
-| `image.repository` | `ghcr.io/icycodes/protobay` | Container image repository. |
+| `image.repository` | `ghcr.io/tabbyml/protobay` | Container image repository. |
 | `image.tag` | `""` (`appVersion`) | Container image tag. |
 | `podSecurityContext.runAsNonRoot` | `true` | Runs pods as non-root UID/GID `65532` (distroless `nonroot`). |
 | `securityContext.readOnlyRootFilesystem` | `true` | Enforces read-only root filesystem and drops all Linux capabilities. |

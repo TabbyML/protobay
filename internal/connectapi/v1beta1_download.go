@@ -7,8 +7,8 @@ import (
 	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/module/v1beta1/modulev1beta1connect"
 	modulev1beta1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/module/v1beta1"
 	"connectrpc.com/connect"
-	"github.com/icycodes/protobay/internal/registry"
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/registry"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 // V1Beta1DownloadHandler implements buf.registry.module.v1beta1.DownloadService.

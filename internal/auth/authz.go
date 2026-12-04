@@ -3,7 +3,7 @@ package auth
 import (
 	"errors"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 var (

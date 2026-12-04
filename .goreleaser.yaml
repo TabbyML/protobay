@@ -50,5 +50,5 @@ changelog:
 
 release:
   github:
-    owner: icycodes
+    owner: TabbyML
     name: protobay

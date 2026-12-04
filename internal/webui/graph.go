@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/icycodes/protobay/internal/registry"
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/registry"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 // Dependency graph SVG geometry (pixels).

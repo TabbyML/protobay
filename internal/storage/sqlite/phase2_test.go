@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 func mustCreateOrg(t *testing.T, s *Store, name string, at time.Time) storage.Owner {

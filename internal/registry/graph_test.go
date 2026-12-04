@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 func graphIDs(g Graph) []string {

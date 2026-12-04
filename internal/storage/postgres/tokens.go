@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 const tokenColumns = `id, user_id, token_hash, note, scope, owner_id, create_time, expire_time, last_used_time`

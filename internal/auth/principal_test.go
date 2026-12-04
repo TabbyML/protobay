@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/icycodes/protobay/internal/auth"
+	"github.com/TabbyML/protobay/internal/auth"
 )
 
 func TestPrincipalContext(t *testing.T) {

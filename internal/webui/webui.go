@@ -25,13 +25,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/icycodes/protobay/internal/auth"
-	"github.com/icycodes/protobay/internal/config"
-	"github.com/icycodes/protobay/internal/loginthrottle"
-	"github.com/icycodes/protobay/internal/oauth2"
-	"github.com/icycodes/protobay/internal/oidc"
-	"github.com/icycodes/protobay/internal/registry"
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/auth"
+	"github.com/TabbyML/protobay/internal/config"
+	"github.com/TabbyML/protobay/internal/loginthrottle"
+	"github.com/TabbyML/protobay/internal/oauth2"
+	"github.com/TabbyML/protobay/internal/oidc"
+	"github.com/TabbyML/protobay/internal/registry"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 //go:embed templates/*.html static/*

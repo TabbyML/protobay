@@ -9,11 +9,11 @@ import (
 	"strconv"
 
 	"connectrpc.com/connect"
-	"github.com/icycodes/protobay/internal/auth"
-	"github.com/icycodes/protobay/internal/registry"
-	"github.com/icycodes/protobay/internal/storage"
-	"github.com/icycodes/protobay/internal/upstream"
-	"github.com/icycodes/protobay/internal/writethrottle"
+	"github.com/TabbyML/protobay/internal/auth"
+	"github.com/TabbyML/protobay/internal/registry"
+	"github.com/TabbyML/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/upstream"
+	"github.com/TabbyML/protobay/internal/writethrottle"
 )
 
 // toConnectError maps domain and storage sentinel errors to Connect error codes

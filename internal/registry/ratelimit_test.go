@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/icycodes/protobay/internal/auth"
-	"github.com/icycodes/protobay/internal/storage"
-	"github.com/icycodes/protobay/internal/writethrottle"
+	"github.com/TabbyML/protobay/internal/auth"
+	"github.com/TabbyML/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/writethrottle"
 )
 
 type fakeClock struct {

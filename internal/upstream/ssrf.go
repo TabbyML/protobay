@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/icycodes/protobay/internal/config"
+	"github.com/TabbyML/protobay/internal/config"
 )
 
 // restrictedPrefixes covers non-global IP ranges not already rejected by

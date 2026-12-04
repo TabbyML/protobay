@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 const labelColumns = `id, owner_id, module_id, name, commit_id, updated_by_user_id, create_time, update_time, archive_time`

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 // NewBlobStoreFunc returns an empty BlobStore for one test. It must register

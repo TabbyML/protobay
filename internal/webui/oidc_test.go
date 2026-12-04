@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/icycodes/protobay/internal/config"
-	"github.com/icycodes/protobay/internal/oidc"
+	"github.com/TabbyML/protobay/internal/config"
+	"github.com/TabbyML/protobay/internal/oidc"
 )
 
 // mockIDP is a minimal OpenID Connect provider for the Web UI OIDC tests: it

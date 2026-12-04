@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 const externalIdentityColumns = `provider, subject, user_id, create_time`

@@ -19,11 +19,11 @@ import (
 	modulev1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/module/v1"
 	ownerv1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/owner/v1"
 	"connectrpc.com/connect"
-	"github.com/icycodes/protobay/internal/auth"
-	"github.com/icycodes/protobay/internal/registry"
-	"github.com/icycodes/protobay/internal/storage/blobfs"
-	"github.com/icycodes/protobay/internal/storage/sqlite"
-	"github.com/icycodes/protobay/internal/writethrottle"
+	"github.com/TabbyML/protobay/internal/auth"
+	"github.com/TabbyML/protobay/internal/registry"
+	"github.com/TabbyML/protobay/internal/storage/blobfs"
+	"github.com/TabbyML/protobay/internal/storage/sqlite"
+	"github.com/TabbyML/protobay/internal/writethrottle"
 )
 
 type testClock struct {

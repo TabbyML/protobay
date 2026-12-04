@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/icycodes/protobay/internal/auth"
-	"github.com/icycodes/protobay/internal/digest"
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/auth"
+	"github.com/TabbyML/protobay/internal/digest"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 func scopedCtx(u storage.User, scope, ownerID string) context.Context {

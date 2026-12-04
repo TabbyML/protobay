@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/icycodes/protobay/internal/blobgc"
-	"github.com/icycodes/protobay/internal/digest"
-	"github.com/icycodes/protobay/internal/storage"
-	"github.com/icycodes/protobay/internal/storage/blobfs"
-	"github.com/icycodes/protobay/internal/storage/sqlite"
+	"github.com/TabbyML/protobay/internal/blobgc"
+	"github.com/TabbyML/protobay/internal/digest"
+	"github.com/TabbyML/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage/blobfs"
+	"github.com/TabbyML/protobay/internal/storage/sqlite"
 )
 
 // gcFixture is a throwaway SQLite + filesystem store seeded with one commit.

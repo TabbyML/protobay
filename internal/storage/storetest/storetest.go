@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 // NewStoreFunc returns an empty, migrated store for one test. It must register

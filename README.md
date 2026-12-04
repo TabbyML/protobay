@@ -10,7 +10,7 @@ while remaining a drop-in target for `buf` clients.
 
 - Website: <https://protobay.dev>
 - Live demo: <https://demo.protobay.dev> (public playground)
-- Repository: <https://github.com/icycodes/protobay>
+- Repository: <https://github.com/TabbyML/protobay>
 - License: Apache-2.0 (see [LICENSE](LICENSE))
 
 ## Features
@@ -81,7 +81,7 @@ while remaining a drop-in target for `buf` clients.
 Build the binary, prepare a database, create an admin user and token, then start the server.
 
 ```sh
-git clone https://github.com/icycodes/protobay.git
+git clone https://github.com/TabbyML/protobay.git
 cd protobay
 
 make build                       # produces bin/protobay (or: go build -o bin/protobay ./cmd/protobay)
@@ -695,7 +695,7 @@ the image's non-root user.
 - **Docker Compose (PostgreSQL + MinIO + Caddy):** see [`examples/deploy/docker-compose/`](examples/deploy/docker-compose/) for a turnkey multi-container stack with automatic TLS and `h2c` proxying.
 - **Kubernetes (Helm):** see [`charts/protobay/`](charts/protobay/) for a minimal Helm chart wired to PostgreSQL, S3-compatible blobs, health probes, and `h2c` Ingress.
 - **DigitalOcean Droplet (systemd + Caddy + backups):** see [docs/deploy.md](docs/deploy.md) (with ready-to-use unit and proxy configs in [examples/deploy/digitalocean/](examples/deploy/digitalocean/)).
-- **Prebuilt releases:** tagged releases (`v*`) publish static `linux`/`darwin` (`amd64`/`arm64`) archives via GoReleaser and multi-arch container images to `ghcr.io/icycodes/protobay`.
+- **Prebuilt releases:** tagged releases (`v*`) publish static `linux`/`darwin` (`amd64`/`arm64`) archives via GoReleaser and multi-arch container images to `ghcr.io/tabbyml/protobay`.
 
 ## Backup and restore
 

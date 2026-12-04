@@ -17,8 +17,8 @@ import (
 	ownerv1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/owner/v1"
 	"connectrpc.com/connect"
 
-	"github.com/icycodes/protobay/internal/config"
-	"github.com/icycodes/protobay/internal/storage/blobs3/s3mock"
+	"github.com/TabbyML/protobay/internal/config"
+	"github.com/TabbyML/protobay/internal/storage/blobs3/s3mock"
 )
 
 func TestMetadataStoreLabel(t *testing.T) {

@@ -140,7 +140,7 @@ func newHarnessWith(t *testing.T, opts harnessOptions) *harness {
 	h.baseURL = "https://" + h.host
 
 	protobayBin := filepath.Join(root, "bin", "protobay")
-	build := exec.Command("go", "build", "-o", protobayBin, "github.com/icycodes/protobay/cmd/protobay")
+	build := exec.Command("go", "build", "-o", protobayBin, "github.com/TabbyML/protobay/cmd/protobay")
 	build.Dir = repoRoot(t)
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build protobay: %v\n%s", err, out)

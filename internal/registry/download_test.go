@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/icycodes/protobay/internal/digest"
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/digest"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 func downloadPaths(c DownloadContent) []string {

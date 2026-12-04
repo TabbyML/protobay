@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 const orgMemberColumns = `org_id, user_id, role, create_time, update_time`

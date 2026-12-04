@@ -6,7 +6,7 @@ import (
 
 	sqlite3 "modernc.org/sqlite/lib"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 const externalCommitColumns = `registry, commit_id, owner_id, module_id, owner_name, module_name, b5_digest, create_time, fetched_at`

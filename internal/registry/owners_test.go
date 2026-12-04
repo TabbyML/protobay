@@ -3,7 +3,7 @@ package registry
 import (
 	"testing"
 
-	"github.com/icycodes/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 func TestGetOwnersUserAndOrganization(t *testing.T) {
