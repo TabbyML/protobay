@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TabbyML/protobay/internal/auth"
 	"github.com/TabbyML/protobay/internal/config"
 	"github.com/TabbyML/protobay/internal/oidc"
 	"github.com/TabbyML/protobay/internal/storage"
@@ -291,7 +292,7 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	accessToken, err := h.oidcAuth.client.ExchangeCode(ctx, doc.TokenEndpoint, code, "")
+	tokens, err := h.oidcAuth.client.ExchangeCodeForTokens(ctx, doc.TokenEndpoint, code, "")
 	if err != nil {
 		h.logger.WarnContext(ctx, "oidc code exchange failed", "error", err)
 		h.renderVerify(w, http.StatusBadGateway, verifyPageData{
@@ -302,7 +303,7 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username, err := h.oidcAuth.client.FetchUsername(ctx, doc.UserinfoEndpoint, accessToken)
+	info, err := h.oidcAuth.client.FetchUserInfo(ctx, doc.UserinfoEndpoint, tokens.AccessToken, tokens.IDToken)
 	if err != nil {
 		h.logger.WarnContext(ctx, "oidc userinfo fetch failed", "error", err)
 		h.renderVerify(w, http.StatusBadGateway, verifyPageData{
@@ -313,6 +314,7 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	username := info.Username
 	if err := oidc.ValidateUsername(username); err != nil {
 		h.logger.WarnContext(ctx, "oidc username claim rejected", "username", username, "error", err)
 		h.renderVerify(w, http.StatusBadRequest, verifyPageData{
@@ -347,6 +349,18 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 			Error:      "Unable to resolve user account.",
 		})
 		return
+	}
+
+	if h.oidcAuth.client.GroupSyncEnabled() {
+		if err := auth.SyncUserGroups(ctx, h.meta, h.oidcAuth.client.GroupSyncConfig(), user, info.Groups); err != nil {
+			h.logger.ErrorContext(ctx, "deviceflow oidc group sync failed", "username", user.Username, "error", err)
+			h.renderVerify(w, http.StatusInternalServerError, verifyPageData{
+				UserCode:   formattedCode,
+				ClientName: d.ClientName,
+				Error:      "Unable to synchronize user group memberships.",
+			})
+			return
+		}
 	}
 
 	ticket := h.oidcAuth.signTicket(normCode, user.ID)

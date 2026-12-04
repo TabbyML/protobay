@@ -17,6 +17,7 @@ import (
 	"github.com/TabbyML/protobay/internal/auth"
 	"github.com/TabbyML/protobay/internal/config"
 	"github.com/TabbyML/protobay/internal/oidc"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 type mockIDP struct {
@@ -27,6 +28,7 @@ type mockIDP struct {
 	mu            sync.Mutex
 	nextUsername  string
 	claimName     string
+	groups        []string
 	expectedCode  string
 	issuedToken   string
 }
@@ -80,15 +82,20 @@ func newMockIDP(t *testing.T, clientID, clientSecret string) *mockIDP {
 		wantTok := idp.issuedToken
 		claim := idp.claimName
 		username := idp.nextUsername
+		groups := append([]string(nil), idp.groups...)
 		idp.mu.Unlock()
 		if r.Header.Get("Authorization") != "Bearer "+wantTok {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		resp := map[string]any{
 			"sub": "idp-user-123",
 			claim: username,
-		})
+		}
+		if groups != nil {
+			resp["groups"] = groups
+		}
+		_ = json.NewEncoder(w).Encode(resp)
 	})
 
 	idp.srv = httptest.NewServer(mux)
@@ -100,6 +107,12 @@ func (m *mockIDP) setUsername(username string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.nextUsername = username
+}
+
+func (m *mockIDP) setGroups(groups []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.groups = groups
 }
 
 var ticketInputRe = regexp.MustCompile(`name="approval_ticket" value="([^"]+)"`)
@@ -429,4 +442,59 @@ func TestOIDCUnknownUserAutoCreateAndInvalidClaims(t *testing.T) {
 			t.Fatalf("deactivated user status = %d, want 403", resp.StatusCode)
 		}
 	})
+}
+
+func TestDeviceFlowOIDCGroupSync(t *testing.T) {
+	idp := newMockIDP(t, "c1", "s1")
+	idp.setUsername("devsync")
+	idp.setGroups([]string{"admins", "eng-all", "eng-devs"})
+
+	env := newTestEnv(t, func(c *config.Config) {
+		c.Auth.OIDC = config.OIDCConfig{
+			Issuer:          idp.srv.URL,
+			ClientID:        "c1",
+			ClientSecret:    "s1",
+			UsernameClaim:   "preferred_username",
+			AutoCreateUsers: true,
+			GroupsClaim:     "groups",
+			AdminGroups:     []string{"admins"},
+			OrgGroupMap: map[string]string{
+				"eng-all":  "acme:viewer",
+				"eng-devs": "acme:member",
+			},
+		}
+	})
+
+	_, authData := startDeviceAuth(t, env)
+	state, err := env.handler.oidcAuth.signState(NormalizeUserCode(authData.UserCode))
+	if err != nil {
+		t.Fatalf("signState: %v", err)
+	}
+
+	resp, err := http.Get(env.srv.URL + "/oauth2/device/oidc/callback?code=mock-auth-code&state=" + url.QueryEscape(state))
+	if err != nil {
+		t.Fatalf("callback: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("callback status = %d body = %s", resp.StatusCode, body)
+	}
+
+	ctx := context.Background()
+	u, err := env.meta.GetUserByUsername(ctx, "devsync")
+	if err != nil {
+		t.Fatalf("GetUserByUsername: %v", err)
+	}
+	if !u.Admin {
+		t.Fatal("devsync should have been promoted to admin")
+	}
+	acme, err := env.meta.GetOwnerByName(ctx, "acme")
+	if err != nil {
+		t.Fatalf("acme org should have been auto-created: %v", err)
+	}
+	mem, err := env.meta.GetOrgMember(ctx, acme.ID, u.ID)
+	if err != nil || mem.Role != storage.OrgRoleMember {
+		t.Fatalf("acme membership = %+v, %v; want member", mem, err)
+	}
 }

@@ -184,6 +184,26 @@ auth:
     # (env PROTOBAY_AUTH_OIDC_AUTO_CREATE_USERS)
     auto_create_users: false
 
+    # Claim name in the ID token or userinfo response holding the user's groups
+    # (string array). Empty disables group sync.
+    # (env PROTOBAY_AUTH_OIDC_GROUPS_CLAIM)
+    groups_claim: ""
+
+    # Groups whose members are promoted to protobay admin on sign-in. When
+    # empty, admin privileges are never modified by group sync.
+    admin_groups: []
+
+    # Map of IdP group name to "<org>:<role>" (role in viewer, member, owner).
+    # Mapped organizations are auto-created on first sign-in if missing.
+    # Example: {"eng-all": "acme:viewer", "eng-platform": "acme:owner"}
+    org_group_map: {}
+
+    # When true, remove memberships from orgs managed by org_group_map (and
+    # demote admin when admin_groups is non-empty) if the user is no longer in
+    # any matching group. Orgs not in org_group_map are never modified.
+    # (env PROTOBAY_AUTH_OIDC_SYNC_REMOVE_UNLISTED)
+    sync_remove_unlisted: false
+
   # Generic OAuth2 authorization-code providers shown as "Sign in with <name>"
   # on the Web UI /login page (T030). Unlike OIDC, these providers expose no
   # discovery document: endpoints, scopes and claims are configured here. The
@@ -212,6 +232,10 @@ auth:
   #       subject_claim: id
   #       pkce: false
   #       auto_create_users: false
+  #       groups_claim: ""                    # set "github_orgs" to fetch /user/orgs
+  #       admin_groups: []
+  #       org_group_map: {}                   # e.g. {"my-gh-org": "acme:member"}
+  #       sync_remove_unlisted: false
   #
   # A generic provider (GitLab, Gitea, a custom service) sets the same fields
   # explicitly; the only preset is github.

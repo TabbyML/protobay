@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/TabbyML/protobay/internal/config"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 // mockOAuth2Provider is a minimal generic OAuth2 provider for the Web UI tests:
@@ -24,10 +25,12 @@ type mockOAuth2Provider struct {
 	clientID     string
 	clientSecret string
 
-	mu        sync.Mutex
-	challenge string
-	username  string
-	subject   string
+	mu         sync.Mutex
+	challenge  string
+	username   string
+	subject    string
+	groups     []string
+	githubOrgs []string
 }
 
 func newMockOAuth2Provider(t *testing.T, clientID, clientSecret string) *mockOAuth2Provider {
@@ -75,9 +78,32 @@ func newMockOAuth2Provider(t *testing.T, clientID, clientSecret string) *mockOAu
 		}
 		p.mu.Lock()
 		username, subject := p.username, p.subject
+		groups := append([]string(nil), p.groups...)
 		p.mu.Unlock()
 		// "id" is a JSON number, like GitHub's numeric account id.
-		_ = json.NewEncoder(w).Encode(map[string]any{"login": username, "id": json.Number(subject)})
+		resp := map[string]any{"login": username, "id": json.Number(subject)}
+		if groups != nil {
+			resp["groups"] = groups
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	})
+	mux.HandleFunc("GET /user/orgs", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer mock-access-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if r.Header.Get("User-Agent") != "protobay" {
+			http.Error(w, "missing user-agent", http.StatusForbidden)
+			return
+		}
+		p.mu.Lock()
+		orgs := append([]string(nil), p.githubOrgs...)
+		p.mu.Unlock()
+		out := make([]map[string]any, 0, len(orgs))
+		for _, login := range orgs {
+			out = append(out, map[string]any{"login": login})
+		}
+		_ = json.NewEncoder(w).Encode(out)
 	})
 	p.srv = httptest.NewServer(mux)
 	t.Cleanup(p.srv.Close)
@@ -94,6 +120,18 @@ func (p *mockOAuth2Provider) setChallenge(challenge string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.challenge = challenge
+}
+
+func (p *mockOAuth2Provider) setGroups(groups []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.groups = groups
+}
+
+func (p *mockOAuth2Provider) setGitHubOrgs(orgs []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.githubOrgs = orgs
 }
 
 // oauth2Cfg returns a provider config pointed at p, optionally with PKCE.
@@ -397,4 +435,98 @@ func TestOAuth2StateBoundToProvider(t *testing.T) {
 	if b.cookie(t, sessionCookieName) != "" {
 		t.Fatal("session issued for a state from another provider")
 	}
+}
+
+func TestOAuth2CallbackGroupSync(t *testing.T) {
+	t.Run("github_orgs via /user/orgs", func(t *testing.T) {
+		p := newMockOAuth2Provider(t, "c1", "s1")
+		p.setIdentity("octocat", "77")
+		p.setGitHubOrgs([]string{"gh-admins", "gh-eng"})
+
+		cfg := oauth2Cfg("github", p, false, true)
+		cfg.GroupsClaim = "github_orgs"
+		cfg.AdminGroups = []string{"gh-admins"}
+		cfg.OrgGroupMap = map[string]string{
+			"gh-eng": "acme:member",
+		}
+		cfg.SyncRemoveUnlisted = true
+
+		env, srv := newOAuth2Env(t, cfg)
+		ctx := context.Background()
+
+		b := newBrowser(t, srv.URL)
+		state := startOAuth2(t, b, "github", p, false, "/acme/secret")
+		r := b.get(t, "/login/oauth2/github/callback?code=mock-auth-code&state="+url.QueryEscape(state))
+		if r.status != http.StatusSeeOther {
+			t.Fatalf("callback = %d\n%s", r.status, r.body)
+		}
+
+		u, err := env.meta.GetUserByUsername(ctx, "octocat")
+		if err != nil {
+			t.Fatalf("GetUserByUsername: %v", err)
+		}
+		if !u.Admin {
+			t.Fatal("octocat should have been promoted to admin")
+		}
+		acme, err := env.meta.GetOwnerByName(ctx, "acme")
+		if err != nil {
+			t.Fatalf("GetOwnerByName(acme): %v", err)
+		}
+		mem, err := env.meta.GetOrgMember(ctx, acme.ID, u.ID)
+		if err != nil || mem.Role != storage.OrgRoleMember {
+			t.Fatalf("acme membership = %+v, %v; want member", mem, err)
+		}
+		wantPage(t, b.get(t, "/acme/secret"), "/acme/secret", http.StatusOK, "Hidden module")
+
+		// Re-login after leaving both GitHub orgs removes acme membership and admin role.
+		p.setGitHubOrgs(nil)
+		b2 := newBrowser(t, srv.URL)
+		state = startOAuth2(t, b2, "github", p, false, "/")
+		r = b2.get(t, "/login/oauth2/github/callback?code=mock-auth-code&state="+url.QueryEscape(state))
+		if r.status != http.StatusSeeOther {
+			t.Fatalf("re-login callback = %d\n%s", r.status, r.body)
+		}
+		u, err = env.meta.GetUserByUsername(ctx, "octocat")
+		if err != nil || u.Admin {
+			t.Fatalf("octocat after removal: admin=%v err=%v, want false", u.Admin, err)
+		}
+		if _, err := env.meta.GetOrgMember(ctx, acme.ID, u.ID); err == nil {
+			t.Fatal("acme membership should have been removed on re-login")
+		}
+	})
+
+	t.Run("generic userinfo groups claim", func(t *testing.T) {
+		p := newMockOAuth2Provider(t, "c1", "s1")
+		p.setIdentity("giteauser", "88")
+		p.setGroups([]string{"dev-view", "dev-own"})
+
+		cfg := oauth2Cfg("gitea", p, false, true)
+		cfg.GroupsClaim = "groups"
+		cfg.OrgGroupMap = map[string]string{
+			"dev-view": "neworg:viewer",
+			"dev-own":  "neworg:owner",
+		}
+
+		env, srv := newOAuth2Env(t, cfg)
+		ctx := context.Background()
+
+		b := newBrowser(t, srv.URL)
+		state := startOAuth2(t, b, "gitea", p, false, "/")
+		r := b.get(t, "/login/oauth2/gitea/callback?code=mock-auth-code&state="+url.QueryEscape(state))
+		if r.status != http.StatusSeeOther {
+			t.Fatalf("callback = %d\n%s", r.status, r.body)
+		}
+		u, err := env.meta.GetUserByUsername(ctx, "giteauser")
+		if err != nil {
+			t.Fatalf("GetUserByUsername: %v", err)
+		}
+		neworg, err := env.meta.GetOwnerByName(ctx, "neworg")
+		if err != nil {
+			t.Fatalf("neworg should have been auto-created: %v", err)
+		}
+		mem, err := env.meta.GetOrgMember(ctx, neworg.ID, u.ID)
+		if err != nil || mem.Role != storage.OrgRoleOwner {
+			t.Fatalf("neworg membership = %+v, %v; want owner", mem, err)
+		}
+	})
 }

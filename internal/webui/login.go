@@ -438,20 +438,21 @@ func (h *Handler) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		h.renderLogin(w, r, http.StatusBadGateway, loginData{Next: next, Error: msgOIDCUnavailable})
 		return
 	}
-	accessToken, err := h.oidcClient.ExchangeCode(ctx, doc.TokenEndpoint, code, verifier)
+	tokens, err := h.oidcClient.ExchangeCodeForTokens(ctx, doc.TokenEndpoint, code, verifier)
 	if err != nil {
 		h.clearCookie(w, r, oidcStateCookieName)
 		h.logger.WarnContext(ctx, "webui oidc code exchange failed", "error", err)
 		h.renderLogin(w, r, http.StatusBadGateway, loginData{Next: next, Error: msgOIDCFailed})
 		return
 	}
-	username, err := h.oidcClient.FetchUsername(ctx, doc.UserinfoEndpoint, accessToken)
+	info, err := h.oidcClient.FetchUserInfo(ctx, doc.UserinfoEndpoint, tokens.AccessToken, tokens.IDToken)
 	if err != nil {
 		h.clearCookie(w, r, oidcStateCookieName)
 		h.logger.WarnContext(ctx, "webui oidc userinfo fetch failed", "error", err)
 		h.renderLogin(w, r, http.StatusBadGateway, loginData{Next: next, Error: msgOIDCFailed})
 		return
 	}
+	username := info.Username
 	if err := oidc.ValidateUsername(username); err != nil {
 		h.clearCookie(w, r, oidcStateCookieName)
 		h.logger.WarnContext(ctx, "webui oidc username rejected", "username", username, "error", err)
@@ -473,6 +474,14 @@ func (h *Handler) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		h.logger.ErrorContext(ctx, "webui oidc resolve user", "username", username, "error", err)
 		h.renderError(w, r, http.StatusInternalServerError)
 		return
+	}
+	if h.oidcClient.GroupSyncEnabled() {
+		if err := auth.SyncUserGroups(ctx, h.meta, h.oidcClient.GroupSyncConfig(), user, info.Groups); err != nil {
+			h.clearCookie(w, r, oidcStateCookieName)
+			h.logger.ErrorContext(ctx, "webui oidc group sync failed", "username", user.Username, "error", err)
+			h.renderError(w, r, http.StatusInternalServerError)
+			return
+		}
 	}
 
 	h.finishSignIn(w, r, "oidc", user.ID, next, oidcStateCookieName)
@@ -627,21 +636,21 @@ func (h *Handler) oauth2Callback(w http.ResponseWriter, r *http.Request, provide
 		h.renderLogin(w, r, http.StatusBadGateway, loginData{Next: next, Error: msgOAuth2Failed})
 		return
 	}
-	username, subject, err := client.FetchIdentity(ctx, accessToken)
+	identity, err := client.FetchUserInfo(ctx, accessToken)
 	if err != nil {
 		h.clearCookie(w, r, oauth2StateCookieName)
 		h.logger.WarnContext(ctx, "webui oauth2 userinfo fetch failed", "provider", client.ID(), "error", err)
 		h.renderLogin(w, r, http.StatusBadGateway, loginData{Next: next, Error: msgOAuth2Failed})
 		return
 	}
-	username = strings.ToLower(strings.TrimSpace(username))
+	username := strings.ToLower(strings.TrimSpace(identity.Username))
 	if err := oidc.ValidateUsername(username); err != nil {
 		h.clearCookie(w, r, oauth2StateCookieName)
 		h.logger.WarnContext(ctx, "webui oauth2 username rejected", "provider", client.ID(), "username", username, "error", err)
 		h.renderLogin(w, r, http.StatusBadRequest, loginData{Next: next, Error: msgOAuth2InvalidUser})
 		return
 	}
-	user, err := client.ResolveUser(ctx, h.meta, username, subject)
+	user, err := client.ResolveUser(ctx, h.meta, username, identity.Subject)
 	switch {
 	case errors.Is(err, oauth2.ErrNoAccount):
 		h.clearCookie(w, r, oauth2StateCookieName)
@@ -661,6 +670,14 @@ func (h *Handler) oauth2Callback(w http.ResponseWriter, r *http.Request, provide
 		h.logger.ErrorContext(ctx, "webui oauth2 resolve user", "provider", client.ID(), "username", username, "error", err)
 		h.renderError(w, r, http.StatusInternalServerError)
 		return
+	}
+	if client.GroupSyncEnabled() {
+		if err := auth.SyncUserGroups(ctx, h.meta, client.GroupSyncConfig(), user, identity.Groups); err != nil {
+			h.clearCookie(w, r, oauth2StateCookieName)
+			h.logger.ErrorContext(ctx, "webui oauth2 group sync failed", "provider", client.ID(), "username", user.Username, "error", err)
+			h.renderError(w, r, http.StatusInternalServerError)
+			return
+		}
 	}
 
 	h.finishSignIn(w, r, "oauth2/"+client.ID(), user.ID, next, oauth2StateCookieName)
