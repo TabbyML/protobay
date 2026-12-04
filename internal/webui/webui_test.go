@@ -276,7 +276,7 @@ func TestRoutesRender(t *testing.T) {
 		path     string
 		contains []string
 	}{
-		{"/", []string{"Test Registry", `href="/acme"`, `href="/alice"`, `href="/bob"`, "acme/weather", "acme/geo", "Weather forecasts"}},
+		{"/", []string{"Test Registry", `href="/acme"`, "acme/weather", "acme/geo", "Weather forecasts", `id="signin-banner"`, `id="theme-toggle"`}},
 		{"/acme", []string{"organization", "acme/weather", "acme/units", "acme/xss", `id="member-list"`, `href="/alice"`, "owner", `href="/bob"`, "member"}},
 		{"/alice", []string{"user", "alice/empty"}},
 		{"/acme/weather", []string{
@@ -485,7 +485,7 @@ func TestSecurityHeaders(t *testing.T) {
 func TestStaticAssets(t *testing.T) {
 	env := newTestEnv(t)
 	home := env.get(t, "/")
-	for _, name := range []string{"app.css", "app.js"} {
+	for _, name := range []string{"app.css", "app.js", "theme.js"} {
 		ref := regexp.MustCompile(`/static/` + regexp.QuoteMeta(name) + `\?v=[0-9a-f]{12}`).FindString(home.body)
 		if ref == "" {
 			t.Fatalf("layout does not reference hashed %s", name)
@@ -495,12 +495,68 @@ func TestStaticAssets(t *testing.T) {
 			t.Fatalf("GET %s = %d cache=%q", ref, r.status, r.header.Get("Cache-Control"))
 		}
 	}
+	wantPage(t, home, "/", http.StatusOK,
+		`<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">`,
+		`<img src="/static/favicon.svg" alt="" class="brand-icon" width="22" height="22">`,
+	)
 	if ct := env.get(t, "/static/app.css").header.Get("Content-Type"); ct != "text/css; charset=utf-8" {
 		t.Errorf("css Content-Type = %q", ct)
 	}
 	if ct := env.get(t, "/static/app.js").header.Get("Content-Type"); ct != "text/javascript; charset=utf-8" {
 		t.Errorf("js Content-Type = %q", ct)
 	}
+	if r := env.get(t, "/static/theme.js"); r.status != http.StatusOK || r.header.Get("Content-Type") != "text/javascript; charset=utf-8" || !strings.Contains(r.body, "dataset.theme") {
+		t.Errorf("theme.js = %d ct=%q", r.status, r.header.Get("Content-Type"))
+	}
+	if r := env.get(t, "/static/favicon.svg"); r.status != http.StatusOK || r.header.Get("Content-Type") != "image/svg+xml" || !strings.Contains(r.body, "<svg") {
+		t.Errorf("favicon.svg = %d ct=%q", r.status, r.header.Get("Content-Type"))
+	}
+}
+
+func TestHomeDirectoryPrivacyAndNavPolish(t *testing.T) {
+	env := newTestEnv(t)
+
+	// Anonymous visitor: sees sign-in banner, accent nav Sign in button, theme toggle,
+	// public modules & orgs, but NEVER the all-users directory.
+	anon := env.get(t, "/")
+	wantPage(t, anon, "/", http.StatusOK,
+		`id="signin-banner"`,
+		`class="button primary nav-signin" href="/login">Sign in</a>`,
+		`id="theme-toggle"`,
+		`href="/acme"`,
+		"acme/weather",
+		"alice/empty",
+	)
+	wantAbsent(t, anon, "/", `id="user-list"`, `href="/bob"`, `href="/admin"`, `<details class="user-menu">`)
+
+	// Non-admin signed-in user (alice): sees dropdown menu (Profile, Tokens, Sign out),
+	// her own modules, accessible private modules, orgs, and NO all-users directory or sign-in banner.
+	alice := newBrowser(t, env.server.URL)
+	alice.signIn(t, "/", "username", "alice", "password", alicePassword)
+	aliceHome := alice.get(t, "/")
+	wantPage(t, aliceHome, "/", http.StatusOK,
+		`<details class="user-menu">`,
+		`id="viewer-name">alice<`,
+		`href="/alice">Profile</a>`,
+		`href="/settings/tokens">Tokens</a>`,
+		`action="/logout"`,
+		`id="theme-toggle"`,
+		`id="my-module-list"`,
+		"alice/empty",
+		"acme/secret",
+		`href="/acme"`,
+	)
+	wantAbsent(t, aliceHome, "/", `id="signin-banner"`, `id="user-list"`, `href="/bob"`, `href="/admin"`)
+
+	// Org member list on /{org} remains visible to non-admins and anonymous visitors.
+	wantPage(t, env.get(t, "/acme"), "/acme", http.StatusOK, `id="member-list"`, `href="/alice"`, `href="/bob"`)
+
+	// Admin user: sees full user directory on "/".
+	admin := newBrowser(t, env.server.URL)
+	admin.signIn(t, "/", "token", testBootstrapToken)
+	adminHome := admin.get(t, "/")
+	wantPage(t, adminHome, "/", http.StatusOK, `id="user-list"`, `href="/alice"`, `href="/bob"`, `href="/admin"`)
+	wantAbsent(t, adminHome, "/", `id="signin-banner"`)
 }
 
 // TestTemplatesHaveNoInlineScriptsOrStyles keeps the CSP default-src 'self' valid.

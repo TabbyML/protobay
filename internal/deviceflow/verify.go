@@ -89,6 +89,7 @@ type verifyPageData struct {
 	Error            string
 	OIDCEnabled      bool
 	OAuth2Links      []verifyOAuth2Link
+	PasswordDisabled bool
 	ApprovalTicket   string
 	SessionSignedIn  bool
 	SessionCSRFToken string
@@ -183,6 +184,7 @@ func (h *Handler) prepareSessionVerify(w http.ResponseWriter, r *http.Request, d
 func (h *Handler) renderVerify(w http.ResponseWriter, status int, data verifyPageData) {
 	setVerifySecurityHeaders(w)
 	data.OIDCEnabled = h.oidcAuth != nil
+	data.PasswordDisabled = h.disablePasswordLogin
 	if !data.Done && data.ApprovalTicket == "" && !data.SessionSignedIn && len(h.oauth2Providers) > 0 {
 		verifyPath := "/oauth2/device/verify"
 		if data.UserCode != "" {
@@ -317,6 +319,14 @@ func (h *Handler) handleVerifyPost(w http.ResponseWriter, r *http.Request) {
 
 	if ticket == "" && (authMode == "session" || csrfToken != "") {
 		h.handleVerifyPostSession(w, r, normCode, formattedCode, action, csrfToken)
+		return
+	}
+
+	if ticket == "" && h.disablePasswordLogin {
+		h.renderVerify(w, http.StatusForbidden, verifyPageData{
+			UserCode: formattedCode,
+			Error:    "password sign-in is disabled",
+		})
 		return
 	}
 

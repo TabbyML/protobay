@@ -94,9 +94,11 @@ type S3Config struct {
 }
 
 type Auth struct {
-	AdminUsername      string `yaml:"admin_username"`
-	AdminToken         string `yaml:"admin_token"`
-	AllowAnonymousRead bool   `yaml:"allow_anonymous_read"`
+	AdminUsername        string `yaml:"admin_username"`
+	AdminToken           string `yaml:"admin_token"`
+	AllowAnonymousRead   bool   `yaml:"allow_anonymous_read"`
+	// T045: disable username/password sign-in on /login and /oauth2/device/verify (OAuth-only mode).
+	DisablePasswordLogin bool `yaml:"disable_password_login"`
 	// T013:
 	DeviceFlow DeviceFlowConfig `yaml:"device_flow"`
 	OIDC       OIDCConfig       `yaml:"oidc"`
@@ -496,6 +498,8 @@ func applyEnv(cfg *Config) error {
 	for _, override := range []error{
 		envBool(&cfg.Server.H2C, "PROTOBAY_SERVER_H2C"),
 		envBool(&cfg.Auth.AllowAnonymousRead, "PROTOBAY_AUTH_ALLOW_ANONYMOUS_READ"),
+		// T045:
+		envBool(&cfg.Auth.DisablePasswordLogin, "PROTOBAY_AUTH_DISABLE_PASSWORD_LOGIN"),
 		envBool(&cfg.Registry.ValidateOnUpload, "PROTOBAY_REGISTRY_VALIDATE_ON_UPLOAD"),
 		// T032:
 		envBool(&cfg.Registry.RestrictPublicToAdmins, "PROTOBAY_REGISTRY_RESTRICT_PUBLIC_TO_ADMINS"),

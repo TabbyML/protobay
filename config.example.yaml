@@ -125,6 +125,11 @@ auth:
   # UI, which only shows public content. (env PROTOBAY_AUTH_ALLOW_ANONYMOUS_READ)
   allow_anonymous_read: true
 
+  # Disable username/password sign-in on /login and /oauth2/device/verify
+  # (OAuth-only mode: shows only configured OIDC/OAuth2 providers and Web UI
+  # session device approval). (env PROTOBAY_AUTH_DISABLE_PASSWORD_LOGIN)
+  disable_password_login: false
+
   # OAuth2 device authorization flow (RFC 8628) used by
   # `buf registry login <host>`. Users approve the login on
   # https://<public_host>/oauth2/device/verify with a password set by

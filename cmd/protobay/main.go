@@ -318,7 +318,9 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 	// T014: embedded Web UI (catch-all "/"; least specific pattern on the mux).
 	var (
 		ui        *webui.Handler
-		dfOptions deviceflow.Options
+		dfOptions = deviceflow.Options{
+			DisablePasswordLogin: cfg.Auth.DisablePasswordLogin,
+		}
 	)
 	if cfg.WebUI.Enabled {
 		ui = webui.New(reg, meta, webui.Options{
@@ -335,6 +337,8 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 			OIDC: cfg.Auth.OIDC,
 			// T030: "Sign in with <name>" on /login when auth.oauth2 is configured.
 			OAuth2: cfg.Auth.OAuth2,
+			// T045: OAuth-only login mode.
+			DisablePasswordLogin: cfg.Auth.DisablePasswordLogin,
 		})
 		// T033: reuse the Web UI session and single OAuth2 callback on /oauth2/device/verify.
 		dfOptions.SessionAuth = ui.AuthenticateSession

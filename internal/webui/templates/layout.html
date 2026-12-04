@@ -5,24 +5,36 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>{{if eq .PageTitle .Site}}{{.Site}}{{else}}{{.PageTitle}} · {{.Site}}{{end}}</title>
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
 <link rel="stylesheet" href="{{asset "app.css"}}">
+<script src="{{asset "theme.js"}}"></script>
 <script src="{{asset "app.js"}}" defer></script>
 </head>
 <body>
 <header class="topbar">
   <div class="container topbar-inner">
-    <a class="brand" href="/">{{.Site}}</a>
+    <a class="brand" href="/">
+      <img src="/static/favicon.svg" alt="" class="brand-icon" width="22" height="22">
+      <span>{{.Site}}</span>
+    </a>
     <span class="host">{{host}}</span>
     <nav class="account" aria-label="Account">
+      <button type="button" class="button theme-toggle" id="theme-toggle" aria-label="Toggle color theme" title="Toggle light/dark theme">Theme</button>
       {{if .Viewer.Username}}
-      <span class="viewer">Signed in as <strong id="viewer-name">{{.Viewer.Username}}</strong></span>
-      <a class="button" href="/settings/tokens">Tokens</a>
-      <form method="post" action="/logout" class="inline-form">
-        <input type="hidden" name="csrf_token" value="{{.Viewer.CSRFToken}}">
-        <button type="submit" class="button">Sign out</button>
-      </form>
+      <details class="user-menu">
+        <summary class="button user-menu-trigger"><strong id="viewer-name">{{.Viewer.Username}}</strong></summary>
+        <div class="user-menu-panel" role="menu">
+          <div class="user-menu-header">Signed in as <strong>{{.Viewer.Username}}</strong></div>
+          <a class="user-menu-item" role="menuitem" href="/{{seg .Viewer.Username}}">Profile</a>
+          <a class="user-menu-item" role="menuitem" href="/settings/tokens">Tokens</a>
+          <form method="post" action="/logout" class="user-menu-form">
+            <input type="hidden" name="csrf_token" value="{{.Viewer.CSRFToken}}">
+            <button type="submit" class="user-menu-item user-menu-signout" role="menuitem">Sign out</button>
+          </form>
+        </div>
+      </details>
       {{else}}
-      <a class="button" href="/login">Sign in</a>
+      <a class="button primary nav-signin" href="/login">Sign in</a>
       {{end}}
     </nav>
   </div>

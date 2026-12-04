@@ -65,22 +65,27 @@ type Options struct {
 	// OAuth2Providers lists Web UI OAuth2 sign-in providers rendered when the
 	// visitor is not signed in.
 	OAuth2Providers []OAuth2Link
+	// DisablePasswordLogin hides and rejects username/password verification on
+	// /oauth2/device/verify, keeping Web UI session approval and OIDC/OAuth2
+	// sign-in links enabled.
+	DisablePasswordLogin bool
 }
 
 // Handler serves the /oauth2/device/* HTTP endpoints.
 type Handler struct {
-	meta            storage.MetadataStore
-	cfg             config.Config
-	logger          *slog.Logger
-	now             func() time.Time
-	failDelay       time.Duration
-	passwordAuth    *passwordAuthenticator
-	oidcAuth        *oidcAuthenticator
-	sessionAuth     func(*http.Request) (storage.User, bool)
-	oauth2Providers []OAuth2Link
-	csrfKey         [32]byte
-	verifyTmpl      *template.Template
-	throttle        *loginthrottle.Throttle
+	meta                 storage.MetadataStore
+	cfg                  config.Config
+	logger               *slog.Logger
+	now                  func() time.Time
+	failDelay            time.Duration
+	passwordAuth         *passwordAuthenticator
+	oidcAuth             *oidcAuthenticator
+	sessionAuth          func(*http.Request) (storage.User, bool)
+	oauth2Providers      []OAuth2Link
+	disablePasswordLogin bool
+	csrfKey              [32]byte
+	verifyTmpl           *template.Template
+	throttle             *loginthrottle.Throttle
 
 	clientNamesMu sync.Mutex
 	clientNames   map[string]string
@@ -113,12 +118,16 @@ func New(meta storage.MetadataStore, cfg config.Config, logger *slog.Logger, thr
 	} else if _, err := rand.Read(h.csrfKey[:]); err != nil {
 		panic(fmt.Sprintf("deviceflow: generate csrf key: %v", err))
 	}
+	h.disablePasswordLogin = cfg.Auth.DisablePasswordLogin
 	for _, opt := range opts {
 		if opt.SessionAuth != nil {
 			h.sessionAuth = opt.SessionAuth
 		}
 		if len(opt.OAuth2Providers) > 0 {
 			h.oauth2Providers = append([]OAuth2Link(nil), opt.OAuth2Providers...)
+		}
+		if opt.DisablePasswordLogin {
+			h.disablePasswordLogin = true
 		}
 	}
 	h.passwordAuth = &passwordAuthenticator{meta: meta}

@@ -34,6 +34,10 @@ type moduleRow struct {
 }
 
 type homeData struct {
+	SignedIn      bool
+	Username      string
+	ShowUsers     bool
+	MyModules     []moduleRow
 	Organizations []storage.Owner
 	Users         []storage.Owner
 	Modules       []moduleRow
@@ -41,7 +45,12 @@ type homeData struct {
 
 func (h *Handler) homePage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	var data homeData
+	p := auth.FromContext(ctx)
+	data := homeData{
+		SignedIn:  p.Authenticated(),
+		Username:  p.Username,
+		ShowUsers: p.Authenticated() && p.Admin,
+	}
 	page := storage.Page{Size: 250}
 	for len(data.Organizations) < maxListed {
 		orgs, next, err := h.reg.ListOrganizations(ctx, registry.ListOrganizationsInput{Page: page})
@@ -55,18 +64,41 @@ func (h *Handler) homePage(w http.ResponseWriter, r *http.Request) {
 		}
 		page.Token = next
 	}
-	page = storage.Page{Size: 250}
-	for len(data.Users) < maxListed {
-		users, next, err := h.meta.ListOwners(ctx, storage.ListOwnersQuery{Kind: storage.OwnerKindUser, Page: page})
+	if data.ShowUsers {
+		page = storage.Page{Size: 250}
+		for len(data.Users) < maxListed {
+			users, next, err := h.meta.ListOwners(ctx, storage.ListOwnersQuery{Kind: storage.OwnerKindUser, Page: page})
+			if err != nil {
+				h.fail(w, r, err)
+				return
+			}
+			data.Users = append(data.Users, users...)
+			if next == "" {
+				break
+			}
+			page.Token = next
+		}
+	}
+	if p.Authenticated() {
+		myMods, _, err := h.reg.ListModules(ctx, registry.ListModulesInput{
+			Owners: []registry.OwnerRefInput{{ID: p.UserID}},
+			Page:   storage.Page{Size: 20},
+			Desc:   true,
+		})
 		if err != nil {
 			h.fail(w, r, err)
 			return
 		}
-		data.Users = append(data.Users, users...)
-		if next == "" {
-			break
+		for _, m := range myMods {
+			data.MyModules = append(data.MyModules, moduleRow{
+				Owner:       p.Username,
+				Name:        m.Name,
+				Description: m.Description,
+				Private:     m.Visibility != storage.VisibilityPublic,
+				Deprecated:  m.State == storage.ModuleStateDeprecated,
+				Created:     fmtTime(m.CreateTime),
+			})
 		}
-		page.Token = next
 	}
 	mods, _, err := h.reg.ListModules(ctx, registry.ListModulesInput{Page: storage.Page{Size: 50}, Desc: true})
 	if err != nil {
