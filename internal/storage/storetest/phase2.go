@@ -14,6 +14,7 @@ func testOrgMembers(t *testing.T, s storage.MetadataStore) {
 	ctx := context.Background()
 	alice := mustCreateUser(t, s, "alice")
 	bob := mustCreateUser(t, s, "bob")
+	carol := mustCreateUser(t, s, "carol")
 	org := mustCreateOrg(t, s, "acme", baseTime)
 	org2 := mustCreateOrg(t, s, "beta", baseTime)
 
@@ -21,9 +22,11 @@ func testOrgMembers(t *testing.T, s storage.MetadataStore) {
 		CreateTime: baseTime, UpdateTime: baseTime}
 	mb := storage.OrgMember{OrgID: org.ID, UserID: bob.ID, Role: storage.OrgRoleMember,
 		CreateTime: baseTime.Add(time.Second), UpdateTime: baseTime.Add(time.Second)}
-	ma2 := storage.OrgMember{OrgID: org2.ID, UserID: alice.ID, Role: storage.OrgRoleMember,
+	mc := storage.OrgMember{OrgID: org.ID, UserID: carol.ID, Role: storage.OrgRoleViewer,
 		CreateTime: baseTime.Add(2 * time.Second), UpdateTime: baseTime.Add(2 * time.Second)}
-	for _, m := range []storage.OrgMember{ma, mb, ma2} {
+	ma2 := storage.OrgMember{OrgID: org2.ID, UserID: alice.ID, Role: storage.OrgRoleMember,
+		CreateTime: baseTime.Add(3 * time.Second), UpdateTime: baseTime.Add(3 * time.Second)}
+	for _, m := range []storage.OrgMember{ma, mb, mc, ma2} {
 		if err := s.PutOrgMember(ctx, m); err != nil {
 			t.Fatalf("PutOrgMember: %v", err)
 		}
@@ -31,6 +34,10 @@ func testOrgMembers(t *testing.T, s storage.MetadataStore) {
 	got, err := s.GetOrgMember(ctx, org.ID, bob.ID)
 	if err != nil || got != mb {
 		t.Fatalf("GetOrgMember = %+v, %v; want %+v", got, err, mb)
+	}
+	gotViewer, err := s.GetOrgMember(ctx, org.ID, carol.ID)
+	if err != nil || gotViewer != mc {
+		t.Fatalf("GetOrgMember(viewer) = %+v, %v; want %+v", gotViewer, err, mc)
 	}
 
 	// Re-putting updates role and update time but keeps create time.
@@ -46,9 +53,39 @@ func testOrgMembers(t *testing.T, s storage.MetadataStore) {
 		t.Fatalf("after update = %+v, %v", got, err)
 	}
 
+	// Updating viewer -> member -> viewer preserves create time.
+	carolUpd := mc
+	carolUpd.Role = storage.OrgRoleMember
+	carolUpd.CreateTime = baseTime.Add(2 * time.Hour)
+	carolUpd.UpdateTime = baseTime.Add(2 * time.Hour)
+	if err := s.PutOrgMember(ctx, carolUpd); err != nil {
+		t.Fatalf("PutOrgMember viewer->member: %v", err)
+	}
+	gotViewer, err = s.GetOrgMember(ctx, org.ID, carol.ID)
+	if err != nil || gotViewer.Role != storage.OrgRoleMember || !gotViewer.CreateTime.Equal(mc.CreateTime) || !gotViewer.UpdateTime.Equal(carolUpd.UpdateTime) {
+		t.Fatalf("after viewer->member = %+v, %v", gotViewer, err)
+	}
+	carolDemote := mc
+	carolDemote.Role = storage.OrgRoleViewer
+	carolDemote.UpdateTime = baseTime.Add(3 * time.Hour)
+	if err := s.PutOrgMember(ctx, carolDemote); err != nil {
+		t.Fatalf("PutOrgMember member->viewer: %v", err)
+	}
+	gotViewer, err = s.GetOrgMember(ctx, org.ID, carol.ID)
+	if err != nil || gotViewer.Role != storage.OrgRoleViewer || !gotViewer.CreateTime.Equal(mc.CreateTime) || !gotViewer.UpdateTime.Equal(carolDemote.UpdateTime) {
+		t.Fatalf("after member->viewer = %+v, %v", gotViewer, err)
+	}
+
 	members, err := s.ListOrgMembers(ctx, org.ID)
-	if err != nil || len(members) != 2 || members[0].UserID != alice.ID || members[1].UserID != bob.ID {
+	if err != nil || len(members) != 3 ||
+		members[0].UserID != alice.ID ||
+		members[1].UserID != bob.ID ||
+		members[2].UserID != carol.ID || members[2].Role != storage.OrgRoleViewer {
 		t.Fatalf("ListOrgMembers = %+v, %v", members, err)
+	}
+	carolMemberships, err := s.ListUserOrgMemberships(ctx, carol.ID)
+	if err != nil || len(carolMemberships) != 1 || carolMemberships[0].OrgID != org.ID || carolMemberships[0].Role != storage.OrgRoleViewer {
+		t.Fatalf("ListUserOrgMemberships(viewer) = %+v, %v", carolMemberships, err)
 	}
 	memberships, err := s.ListUserOrgMemberships(ctx, alice.ID)
 	if err != nil || len(memberships) != 2 || memberships[0].OrgID != org.ID || memberships[1].OrgID != org2.ID {
@@ -78,7 +115,7 @@ func testOrgMembers(t *testing.T, s storage.MetadataStore) {
 	if err := s.DeleteOrgMember(ctx, org.ID, bob.ID); !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("DeleteOrgMember twice err = %v, want ErrNotFound", err)
 	}
-	if members, err := s.ListOrgMembers(ctx, org.ID); err != nil || len(members) != 1 {
+	if members, err := s.ListOrgMembers(ctx, org.ID); err != nil || len(members) != 2 {
 		t.Fatalf("members after delete = %+v, %v", members, err)
 	}
 }

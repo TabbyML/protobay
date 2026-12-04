@@ -176,12 +176,16 @@ func TestOrgMembersAPI(t *testing.T) {
 	status, body = s.do(t, http.MethodDelete, members+"/alice", bearer(s.bob), "")
 	wantError(t, status, body, http.StatusNotFound, "not_found")
 
-	// Admin token manages any org.
-	if status, body = s.do(t, http.MethodPut, members+"/carol", bearer(testAdminToken), `{"role":"member"}`); status != http.StatusOK {
-		t.Fatalf("admin PUT carol = %d %s", status, body)
+	// Admin token manages any org (including viewer role).
+	if status, body = s.do(t, http.MethodPut, members+"/carol", bearer(testAdminToken), `{"role":"viewer"}`); status != http.StatusOK {
+		t.Fatalf("admin PUT carol viewer = %d %s", status, body)
+	}
+	if !strings.Contains(body, `"role":"viewer"`) {
+		t.Fatalf("PUT carol viewer body = %s, want role viewer", body)
 	}
 	status, body = s.do(t, http.MethodGet, members, "", "")
-	if status != http.StatusOK || !strings.Contains(body, `"username":"bob"`) || !strings.Contains(body, `"username":"carol"`) ||
+	if status != http.StatusOK || !strings.Contains(body, `"username":"bob"`) ||
+		!strings.Contains(body, `"username":"carol"`) || !strings.Contains(body, `"role":"viewer"`) ||
 		strings.Contains(body, `"username":"alice"`) {
 		t.Fatalf("final members = %d %s", status, body)
 	}
@@ -198,6 +202,8 @@ func TestRoleNames(t *testing.T) {
 		want storage.OrgRole
 		ok   bool
 	}{
+		{"viewer", storage.OrgRoleViewer, true},
+		{"Viewer", storage.OrgRoleViewer, true},
 		{"member", storage.OrgRoleMember, true},
 		{"Owner", storage.OrgRoleOwner, true},
 		{"admin", 0, false},
@@ -208,7 +214,7 @@ func TestRoleNames(t *testing.T) {
 			t.Errorf("ParseRole(%q) = %d, %t", tc.in, got, ok)
 		}
 	}
-	if RoleName(storage.OrgRoleOwner) != "owner" || RoleName(storage.OrgRoleMember) != "member" {
+	if RoleName(storage.OrgRoleOwner) != "owner" || RoleName(storage.OrgRoleMember) != "member" || RoleName(storage.OrgRoleViewer) != "viewer" {
 		t.Error("RoleName mismatch")
 	}
 }

@@ -288,6 +288,93 @@ func TestOrgModuleAccess(t *testing.T) {
 	assertErrIs(t, err, ErrPermissionDenied)
 }
 
+func TestOrgViewerAccess(t *testing.T) {
+	f := newFixture(t)
+	f.createOrg(t, f.alice, "acme")
+	carol := f.createUser(t, "carol", false)
+
+	// Last-owner guard also blocks demoting the last owner to viewer.
+	_, err := f.svc.PutOrgMember(ctxFor(f.alice), OwnerRefInput{Name: "acme"}, "alice", storage.OrgRoleViewer)
+	assertErrIs(t, err, ErrFailedPrecondition)
+
+	// Owner creates a private org module and uploads a commit.
+	priv := f.createModule(t, f.alice, "acme", "petapis", storage.VisibilityPrivate)
+	in := UploadInput{Contents: []UploadContent{content("acme", "petapis", file("pet/v1/pet.proto", "syntax = \"proto3\";\npackage pet.v1;\n"))}}
+	commits := f.upload(t, f.alice, in)
+
+	// Add carol as viewer.
+	info, err := f.svc.PutOrgMember(ctxFor(f.alice), OwnerRefInput{Name: "acme"}, "carol", storage.OrgRoleViewer)
+	if err != nil || info.Role != storage.OrgRoleViewer || info.Username != "carol" {
+		t.Fatalf("PutOrgMember(viewer) = %+v, %v", info, err)
+	}
+
+	// Viewer CAN read private org modules (GetModules, ListModules, ResolveCommit, Download, ListCommits, ListLabels, GetGraph).
+	if _, err := f.svc.GetModules(ctxFor(carol), []ModuleRefInput{{ID: priv.ID}}); err != nil {
+		t.Fatalf("viewer GetModules: %v", err)
+	}
+	listed, _, err := f.svc.ListModules(ctxFor(carol), ListModulesInput{})
+	if err != nil || len(listed) != 1 || listed[0].ID != priv.ID {
+		t.Fatalf("viewer ListModules = %+v, %v", listed, err)
+	}
+	if _, err := f.svc.ResolveCommit(ctxFor(carol), ResourceRefInput{ID: commits[0].ID}); err != nil {
+		t.Fatalf("viewer ResolveCommit: %v", err)
+	}
+	if _, err := f.svc.Download(ctxFor(carol), []DownloadInput{{Resource: ResourceRefInput{ID: commits[0].ID}}}); err != nil {
+		t.Fatalf("viewer Download: %v", err)
+	}
+	if gotCommits, _, err := f.svc.ListCommits(ctxFor(carol), ListCommitsInput{Resource: ResourceRefInput{ID: priv.ID}}); err != nil || len(gotCommits) != 1 {
+		t.Fatalf("viewer ListCommits = %+v, %v", gotCommits, err)
+	}
+	if _, _, err := f.svc.ListLabels(ctxFor(carol), ListLabelsInput{Resource: ResourceRefInput{ID: priv.ID}}); err != nil {
+		t.Fatalf("viewer ListLabels: %v", err)
+	}
+	if _, err := f.svc.GetGraph(ctxFor(carol), []ResourceRefInput{{ID: commits[0].ID}}); err != nil {
+		t.Fatalf("viewer GetGraph: %v", err)
+	}
+
+	// Viewer CANNOT create, push, update, label, or delete org modules.
+	_, err = f.svc.CreateModules(ctxFor(carol), []CreateModuleInput{{Owner: OwnerRefInput{Name: "acme"}, Name: "newmod"}})
+	assertErrIs(t, err, ErrPermissionDenied)
+	_, err = f.svc.Upload(ctxFor(carol), UploadInput{Contents: []UploadContent{
+		content("acme", "petapis", file("pet/v1/pet.proto", "syntax = \"proto3\";\npackage pet.v1;\nmessage Dog {}\n")),
+	}})
+	assertErrIs(t, err, ErrPermissionDenied)
+	desc := "viewer edit"
+	_, err = f.svc.UpdateModules(ctxFor(carol), []UpdateModuleInput{{Module: ModuleRefInput{ID: priv.ID}, Description: &desc}})
+	assertErrIs(t, err, ErrPermissionDenied)
+	_, err = f.svc.CreateOrUpdateLabels(ctxFor(carol), []CreateOrUpdateLabelInput{{
+		Label: ModuleLabelRefInput{Owner: "acme", Module: "petapis", Label: "v1"}, CommitID: commits[0].ID,
+	}})
+	assertErrIs(t, err, ErrPermissionDenied)
+	err = f.svc.DeleteModules(ctxFor(carol), []ModuleRefInput{{ID: priv.ID}})
+	assertErrIs(t, err, ErrPermissionDenied)
+
+	// Viewer CANNOT manage the organization or its membership.
+	_, err = f.svc.UpdateOrganizations(ctxFor(carol), []UpdateOrganizationInput{{Ref: OwnerRefInput{Name: "acme"}, Description: &desc}})
+	assertErrIs(t, err, ErrPermissionDenied)
+	err = f.svc.DeleteOrganizations(ctxFor(carol), []OwnerRefInput{{Name: "acme"}})
+	assertErrIs(t, err, ErrPermissionDenied)
+	_, err = f.svc.PutOrgMember(ctxFor(carol), OwnerRefInput{Name: "acme"}, "bob", storage.OrgRoleViewer)
+	assertErrIs(t, err, ErrPermissionDenied)
+	err = f.svc.RemoveOrgMember(ctxFor(carol), OwnerRefInput{Name: "acme"}, "alice")
+	assertErrIs(t, err, ErrPermissionDenied)
+
+	// AdminPutOrgMember also supports viewer.
+	if _, err := AdminPutOrgMember(context.Background(), f.meta, "acme", "bob", storage.OrgRoleViewer); err != nil {
+		t.Fatalf("AdminPutOrgMember(viewer): %v", err)
+	}
+	if _, err := f.svc.GetModules(ctxFor(f.bob), []ModuleRefInput{{ID: priv.ID}}); err != nil {
+		t.Fatalf("admin-added viewer GetModules: %v", err)
+	}
+
+	// Removing viewer revokes read access.
+	if err := f.svc.RemoveOrgMember(ctxFor(f.alice), OwnerRefInput{Name: "acme"}, "carol"); err != nil {
+		t.Fatalf("RemoveOrgMember(viewer): %v", err)
+	}
+	_, err = f.svc.GetModules(ctxFor(carol), []ModuleRefInput{{ID: priv.ID}})
+	assertErrIs(t, err, ErrPermissionDenied)
+}
+
 func TestAdminOrgHelpers(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()

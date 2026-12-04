@@ -131,6 +131,8 @@ func orgRoleName(r storage.OrgRole) string {
 		return "owner"
 	case storage.OrgRoleMember:
 		return "member"
+	case storage.OrgRoleViewer:
+		return "viewer"
 	default:
 		return fmt.Sprintf("unknown(%d)", r)
 	}

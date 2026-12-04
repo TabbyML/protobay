@@ -213,11 +213,7 @@ func (h *Handler) ownerPage(w http.ResponseWriter, r *http.Request) {
 			if p.Authenticated() && m.UserID == p.UserID {
 				role = m.Role
 			}
-			roleName := "member"
-			if m.Role == storage.OrgRoleOwner {
-				roleName = "owner"
-			}
-			data.Members = append(data.Members, memberRow{Username: m.Username, Role: roleName})
+			data.Members = append(data.Members, memberRow{Username: m.Username, Role: formatOrgRole(m.Role)})
 		}
 		if p.Authenticated() {
 			data.CanManage = auth.CanManageOrg(p, data.Owner.ID, role) == nil

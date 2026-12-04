@@ -816,3 +816,131 @@ func TestModuleSettingsUpdateAndDelete(t *testing.T) {
 		t.Fatalf("GET deleted module = %d, want 404", r.status)
 	}
 }
+
+func TestOrgViewerRoleWebUI(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	if _, err := auth.CreateUser(ctx, env.meta, "carol", false); err != nil {
+		t.Fatal(err)
+	}
+	carolTok, _, err := auth.CreateToken(ctx, env.meta, "carol", "carol-tok", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	alice := newBrowser(t, env.server.URL)
+	alice.signIn(t, "/acme/settings", "username", "alice", "password", alicePassword)
+	settingsPage := alice.get(t, "/acme/settings")
+	wantPage(t, settingsPage, "/acme/settings", http.StatusOK,
+		`<option value="viewer">viewer</option>`,
+		`<option value="member"`,
+		`<option value="owner"`,
+	)
+	orgCSRF := formCSRF(t, settingsPage, "/acme/settings")
+
+	// Cannot demote the last owner to viewer.
+	rDemoteLast := alice.post(t, "/acme/settings/members/role", url.Values{
+		"csrf_token": {orgCSRF},
+		"username":   {"alice"},
+		"role":       {"viewer"},
+	}, "Sec-Fetch-Site", "same-origin")
+	if rDemoteLast.status != http.StatusConflict {
+		t.Fatalf("demote last owner to viewer = %d, want 409", rDemoteLast.status)
+	}
+
+	// Owner adds Carol as viewer.
+	rAdd := alice.post(t, "/acme/settings/members/add", url.Values{
+		"csrf_token": {orgCSRF},
+		"username":   {"carol"},
+		"role":       {"viewer"},
+	}, "Sec-Fetch-Site", "same-origin")
+	if rAdd.status != http.StatusSeeOther || rAdd.header.Get("Location") != "/acme/settings?saved=member" {
+		t.Fatalf("add viewer = %d %q\n%s", rAdd.status, rAdd.header.Get("Location"), rAdd.body)
+	}
+	wantPage(t, alice.get(t, "/acme/settings"), "/acme/settings", http.StatusOK,
+		`<option value="viewer" selected>viewer</option>`,
+	)
+	wantPage(t, alice.get(t, "/acme"), "/acme", http.StatusOK, "carol", "viewer")
+
+	// Carol signs in as viewer of acme.
+	carol := newBrowser(t, env.server.URL)
+	carol.signIn(t, "/", "token", carolTok)
+
+	// Viewer CAN read private org module pages and search results, but sees no Settings links.
+	secretPage := carol.get(t, "/acme/secret")
+	wantPage(t, secretPage, "/acme/secret", http.StatusOK, "secret", "badge private")
+	wantAbsent(t, secretPage, "/acme/secret", `href="/acme/secret/settings"`)
+	wantAbsent(t, carol.get(t, "/acme/weather"), "/acme/weather", `href="/acme/weather/settings"`)
+	wantPage(t, carol.get(t, "/acme/secret/commits"), "/acme/secret/commits", http.StatusOK, "secret")
+	wantPage(t, carol.get(t, "/acme/secret/labels"), "/acme/secret/labels", http.StatusOK, "main")
+	wantPage(t, carol.get(t, "/acme/secret/files/main"), "/acme/secret/files/main", http.StatusOK, "secret.proto")
+	wantPage(t, carol.get(t, "/acme/secret/docs/main"), "/acme/secret/docs/main", http.StatusOK, "Classified")
+	wantPage(t, carol.get(t, "/search?q=secret"), "/search?q=secret", http.StatusOK, "acme/secret")
+	orgPage := carol.get(t, "/acme")
+	wantPage(t, orgPage, "/acme", http.StatusOK, "secret", "viewer")
+	wantAbsent(t, orgPage, "/acme", `href="/acme/settings"`)
+
+	// Viewer does NOT see acme in /new writable owners dropdown and cannot create modules under acme.
+	newPage := carol.get(t, "/new")
+	wantPage(t, newPage, "/new", http.StatusOK, `<option value="carol" selected>carol</option>`)
+	wantAbsent(t, newPage, "/new", `<option value="acme"`)
+	newCSRF := formCSRF(t, newPage, "/new")
+	rCreate := carol.post(t, "/new", url.Values{
+		"csrf_token": {newCSRF},
+		"kind":       {"module"},
+		"owner":      {"acme"},
+		"name":       {"viewer-mod"},
+		"visibility": {"private"},
+	}, "Sec-Fetch-Site", "same-origin")
+	if rCreate.status != http.StatusForbidden {
+		t.Fatalf("viewer POST /new under acme = %d, want 403\n%s", rCreate.status, rCreate.body)
+	}
+
+	// Viewer DOES see acme in /settings/tokens accessible owners dropdown.
+	tokPage := carol.get(t, "/settings/tokens")
+	wantPage(t, tokPage, "/settings/tokens", http.StatusOK, `<option value="acme"`)
+
+	// Viewer CANNOT access module settings, delete modules, or manage org settings/members.
+	if r := carol.get(t, "/acme/secret/settings"); r.status != http.StatusForbidden {
+		t.Fatalf("viewer GET /acme/secret/settings = %d, want 403", r.status)
+	}
+	if r := carol.post(t, "/acme/secret/settings", url.Values{
+		"description": {"nope"}, "visibility": {"private"}, "default_label": {"main"},
+	}, "Sec-Fetch-Site", "same-origin"); r.status != http.StatusForbidden {
+		t.Fatalf("viewer POST /acme/secret/settings = %d, want 403", r.status)
+	}
+	if r := carol.post(t, "/acme/secret/settings/delete", url.Values{
+		"confirm_name": {"secret"},
+	}, "Sec-Fetch-Site", "same-origin"); r.status != http.StatusForbidden {
+		t.Fatalf("viewer POST /acme/secret/settings/delete = %d, want 403", r.status)
+	}
+	if r := carol.get(t, "/acme/settings"); r.status != http.StatusForbidden {
+		t.Fatalf("viewer GET /acme/settings = %d, want 403", r.status)
+	}
+	if r := carol.post(t, "/acme/settings", url.Values{"description": {"nope"}}, "Sec-Fetch-Site", "same-origin"); r.status != http.StatusForbidden {
+		t.Fatalf("viewer POST /acme/settings = %d, want 403", r.status)
+	}
+	if r := carol.post(t, "/acme/settings/members/add", url.Values{"username": {"bob"}, "role": {"viewer"}}, "Sec-Fetch-Site", "same-origin"); r.status != http.StatusForbidden {
+		t.Fatalf("viewer POST /acme/settings/members/add = %d, want 403", r.status)
+	}
+	if r := carol.post(t, "/acme/settings/members/role", url.Values{"username": {"carol"}, "role": {"owner"}}, "Sec-Fetch-Site", "same-origin"); r.status != http.StatusForbidden {
+		t.Fatalf("viewer POST /acme/settings/members/role = %d, want 403", r.status)
+	}
+	if r := carol.post(t, "/acme/settings/members/remove", url.Values{"username": {"alice"}}, "Sec-Fetch-Site", "same-origin"); r.status != http.StatusForbidden {
+		t.Fatalf("viewer POST /acme/settings/members/remove = %d, want 403", r.status)
+	}
+
+	// Promoting Carol from viewer to member grants write access and shows acme in /new.
+	rPromote := alice.post(t, "/acme/settings/members/role", url.Values{
+		"csrf_token": {orgCSRF},
+		"username":   {"carol"},
+		"role":       {"member"},
+	}, "Sec-Fetch-Site", "same-origin")
+	if rPromote.status != http.StatusSeeOther {
+		t.Fatalf("promote viewer to member = %d", rPromote.status)
+	}
+	wantPage(t, carol.get(t, "/new"), "/new", http.StatusOK, `<option value="acme">acme</option>`)
+	if r := carol.get(t, "/acme/secret/settings"); r.status != http.StatusOK {
+		t.Fatalf("promoted member GET /acme/secret/settings = %d, want 200", r.status)
+	}
+}

@@ -75,7 +75,7 @@ func (h *Handler) renderTokens(w http.ResponseWriter, r *http.Request, status in
 		h.renderError(w, r, http.StatusInternalServerError)
 		return
 	}
-	accessibleOwners, err := h.writableOwners(ctx, p)
+	accessibleOwners, err := h.accessibleOwners(ctx, p)
 	if err != nil {
 		h.logger.ErrorContext(ctx, "webui list accessible owners failed", "user_id", p.UserID, "error", err)
 		h.renderError(w, r, http.StatusInternalServerError)
