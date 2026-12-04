@@ -1,0 +1,104 @@
+{{define "content"}}
+{{template "module_header" .Header}}
+{{if .IsCommitDiff}}
+<h2>Commit <code>{{shortID .Head.CommitID}}</code></h2>
+{{if or .HeadAuthor .HeadCreated}}<p class="meta">{{if .HeadAuthor}}Author: {{.HeadAuthor}}{{end}}{{if and .HeadAuthor .HeadCreated}} · {{end}}{{if .HeadCreated}}{{.HeadCreated}}{{end}}</p>{{end}}
+{{else}}
+<h2>Compare <code>{{.Base.Display}}</code> … <code>{{.Head.Display}}</code></h2>
+{{end}}
+
+<section class="diff-summary" id="diff-summary" aria-label="Diff summary">
+  <div class="diff-refs">
+    <span class="diff-ref-item">
+      <span class="muted">Base:</span>
+      {{if .Base.CommitID}}
+      <a href="{{.Base.FilesURL}}"><code>{{.Base.Display}}</code></a>{{if .Base.ShowID}} <span class="muted">(<code>{{shortID .Base.CommitID}}</code>)</span>{{end}}
+      · <a href="{{.Base.DocsURL}}">docs</a>
+      {{else}}
+      <span class="muted">empty tree (initial commit)</span>
+      {{end}}
+    </span>
+    <span class="diff-ref-sep muted">→</span>
+    <span class="diff-ref-item">
+      <span class="muted">Head:</span>
+      <a href="{{.Head.FilesURL}}"><code>{{.Head.Display}}</code></a>{{if .Head.ShowID}} <span class="muted">(<code>{{shortID .Head.CommitID}}</code>)</span>{{end}}
+      · <a href="{{.Head.DocsURL}}">docs</a>
+    </span>
+  </div>
+  <div class="diff-stats">
+    <span class="diff-stat-files">{{.Diff.FilesChanged}} {{if eq .Diff.FilesChanged 1}}file{{else}}files{{end}} changed</span>
+    <span class="diff-stat-add">+{{.Diff.TotalAdditions}}</span>
+    <span class="diff-stat-del">-{{.Diff.TotalDeletions}}</span>
+  </div>
+</section>
+
+{{if .Diff.Truncated}}
+<p class="notice" id="diff-truncated">Showing first {{len .Diff.Files}} of {{.Diff.FilesChanged}} changed files ({{.Diff.OmittedFiles}} additional {{if eq .Diff.OmittedFiles 1}}file{{else}}files{{end}} omitted).</p>
+{{end}}
+
+{{if .Diff.Files}}
+<div class="diff-files" id="diff-files">
+{{range .Diff.Files}}
+<section class="diff-file">
+  <header class="diff-file-head">
+    <div class="diff-file-meta">
+      {{if eq .Status "added"}}<span class="badge diff-badge-add">added</span>
+      {{else if eq .Status "removed"}}<span class="badge diff-badge-del">removed</span>
+      {{else}}<span class="badge diff-badge-mod">modified</span>{{end}}
+      {{if eq .Status "removed"}}
+        {{if $.Base.FilesURL}}<a class="diff-file-path" href="{{$.Base.FilesURL}}/{{filePath .Path}}"><code>{{.Path}}</code></a>{{else}}<code class="diff-file-path">{{.Path}}</code>{{end}}
+      {{else}}
+        <a class="diff-file-path" href="{{$.Head.FilesURL}}/{{filePath .Path}}"><code>{{.Path}}</code></a>
+      {{end}}
+    </div>
+    {{if not (or .Binary .TooLarge)}}
+    <div class="diff-file-stats">
+      <span class="diff-stat-add">+{{.Additions}}</span>
+      <span class="diff-stat-del">-{{.Deletions}}</span>
+    </div>
+    {{end}}
+  </header>
+  {{if .Notice}}
+  <p class="diff-notice muted">{{.Notice}}</p>
+  {{else if .Hunks}}
+  <div class="scroll">
+  <table class="diff-table">
+    <tbody>
+    {{range .Hunks}}
+    <tr class="diff-hunk">
+      <td class="diff-ln" colspan="2">…</td>
+      <td class="diff-code"><code>{{.Header}}</code></td>
+    </tr>
+    {{range .Lines}}
+    {{if eq .Kind "add"}}
+    <tr class="diff-add">
+      <td class="diff-ln"></td>
+      <td class="diff-ln">{{.NewLine}}</td>
+      <td class="diff-code"><span class="diff-sig">+</span><code>{{.Text}}</code></td>
+    </tr>
+    {{else if eq .Kind "del"}}
+    <tr class="diff-del">
+      <td class="diff-ln">{{.OldLine}}</td>
+      <td class="diff-ln"></td>
+      <td class="diff-code"><span class="diff-sig">-</span><code>{{.Text}}</code></td>
+    </tr>
+    {{else}}
+    <tr class="diff-ctx">
+      <td class="diff-ln">{{.OldLine}}</td>
+      <td class="diff-ln">{{.NewLine}}</td>
+      <td class="diff-code"><span class="diff-sig"> </span><code>{{.Text}}</code></td>
+    </tr>
+    {{end}}
+    {{end}}
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+  {{end}}
+</section>
+{{end}}
+</div>
+{{else}}
+<p class="empty">No changes between these commits.</p>
+{{end}}
+{{end}}
