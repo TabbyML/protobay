@@ -5,11 +5,13 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/icycodes/protobay/internal/audit"
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/storage"
 )
@@ -44,18 +46,32 @@ type OrgMemberInfo struct {
 // owner of each. Returns them in request order.
 func (s *Service) CreateOrganizations(ctx context.Context, inputs []CreateOrganizationInput) ([]storage.Owner, error) {
 	p := auth.FromContext(ctx)
-	if err := auth.CanCreateOrg(p); err != nil {
+	logFail := func(err error) ([]storage.Owner, error) {
+		names := make([]string, 0, len(inputs))
+		for _, in := range inputs {
+			names = append(names, in.Name)
+		}
+		audit.Log(ctx, s.logger(), audit.Event{
+			Actor:   auditActor(p),
+			Action:  "org.create",
+			Target:  "org:" + strings.Join(names, ","),
+			Outcome: auditErrorOutcome(err),
+			Attrs:   []slog.Attr{slog.String("error", err.Error())},
+		})
 		return nil, err
+	}
+	if err := auth.CanCreateOrg(p); err != nil {
+		return logFail(err)
 	}
 	if err := s.checkWriteRate(p); err != nil {
-		return nil, err
+		return logFail(err)
 	}
 	if len(inputs) == 0 {
-		return nil, invalidArgumentf("at least one organization is required")
+		return logFail(invalidArgumentf("at least one organization is required"))
 	}
 	for _, in := range inputs {
 		if err := validateOwnerName(in.Name); err != nil {
-			return nil, err
+			return logFail(err)
 		}
 	}
 	now := s.timestamp()
@@ -72,7 +88,16 @@ func (s *Service) CreateOrganizations(ctx context.Context, inputs []CreateOrgani
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return logFail(err)
+	}
+	for _, org := range out {
+		audit.Log(ctx, s.logger(), audit.Event{
+			Actor:   auditActor(p),
+			Action:  "org.create",
+			Target:  "org:" + org.Name,
+			Outcome: audit.OutcomeSuccess,
+			Attrs:   []slog.Attr{slog.String("org_id", org.ID)},
+		})
 	}
 	return out, nil
 }
@@ -194,17 +219,31 @@ func pageSlice[T any](items []T, page storage.Page) ([]T, string, error) {
 // UpdateOrganizations applies all updates atomically; each requires CanManageOrg.
 func (s *Service) UpdateOrganizations(ctx context.Context, inputs []UpdateOrganizationInput) ([]storage.Owner, error) {
 	p := auth.FromContext(ctx)
-	if !p.Authenticated() {
-		return nil, ErrUnauthenticated
-	}
-	if p.TokenScope == storage.TokenScopeRead {
-		return nil, ErrPermissionDenied
-	}
-	if err := s.checkWriteRate(p); err != nil {
+	logFail := func(err error) ([]storage.Owner, error) {
+		refs := make([]string, 0, len(inputs))
+		for _, in := range inputs {
+			refs = append(refs, ownerRefTarget(in.Ref))
+		}
+		audit.Log(ctx, s.logger(), audit.Event{
+			Actor:   auditActor(p),
+			Action:  "org.update",
+			Target:  "org:" + strings.Join(refs, ","),
+			Outcome: auditErrorOutcome(err),
+			Attrs:   []slog.Attr{slog.String("error", err.Error())},
+		})
 		return nil, err
 	}
+	if !p.Authenticated() {
+		return logFail(ErrUnauthenticated)
+	}
+	if p.TokenScope == storage.TokenScopeRead {
+		return logFail(ErrPermissionDenied)
+	}
+	if err := s.checkWriteRate(p); err != nil {
+		return logFail(err)
+	}
 	if len(inputs) == 0 {
-		return nil, invalidArgumentf("at least one organization is required")
+		return logFail(invalidArgumentf("at least one organization is required"))
 	}
 	now := s.timestamp()
 	out := make([]storage.Owner, 0, len(inputs))
@@ -227,7 +266,16 @@ func (s *Service) UpdateOrganizations(ctx context.Context, inputs []UpdateOrgani
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return logFail(err)
+	}
+	for _, org := range out {
+		audit.Log(ctx, s.logger(), audit.Event{
+			Actor:   auditActor(p),
+			Action:  "org.update",
+			Target:  "org:" + org.Name,
+			Outcome: audit.OutcomeSuccess,
+			Attrs:   []slog.Attr{slog.String("org_id", org.ID)},
+		})
 	}
 	return out, nil
 }
@@ -237,19 +285,35 @@ func (s *Service) UpdateOrganizations(ctx context.Context, inputs []UpdateOrgani
 // storage.ErrInUse (FailedPrecondition).
 func (s *Service) DeleteOrganizations(ctx context.Context, refs []OwnerRefInput) error {
 	p := auth.FromContext(ctx)
-	if !p.Authenticated() {
-		return ErrUnauthenticated
-	}
-	if p.TokenScope == storage.TokenScopeRead {
-		return ErrPermissionDenied
-	}
-	if err := s.checkWriteRate(p); err != nil {
+	logFail := func(err error) error {
+		targets := make([]string, 0, len(refs))
+		for _, ref := range refs {
+			targets = append(targets, ownerRefTarget(ref))
+		}
+		audit.Log(ctx, s.logger(), audit.Event{
+			Actor:   auditActor(p),
+			Action:  "org.delete",
+			Target:  "org:" + strings.Join(targets, ","),
+			Outcome: auditErrorOutcome(err),
+			Attrs:   []slog.Attr{slog.String("error", err.Error())},
+		})
 		return err
 	}
-	if len(refs) == 0 {
-		return invalidArgumentf("at least one organization ref is required")
+	if !p.Authenticated() {
+		return logFail(ErrUnauthenticated)
 	}
-	return s.meta.WithTx(ctx, func(tx storage.MetadataStore) error {
+	if p.TokenScope == storage.TokenScopeRead {
+		return logFail(ErrPermissionDenied)
+	}
+	if err := s.checkWriteRate(p); err != nil {
+		return logFail(err)
+	}
+	if len(refs) == 0 {
+		return logFail(invalidArgumentf("at least one organization ref is required"))
+	}
+	deleted := make([]storage.Owner, 0, len(refs))
+	err := s.meta.WithTx(ctx, func(tx storage.MetadataStore) error {
+		deleted = deleted[:0]
 		for _, ref := range refs {
 			org, err := resolveManagedOrg(ctx, tx, p, ref)
 			if err != nil {
@@ -258,9 +322,23 @@ func (s *Service) DeleteOrganizations(ctx context.Context, refs []OwnerRefInput)
 			if err := tx.DeleteOwner(ctx, org.ID); err != nil {
 				return fmt.Errorf("delete organization %q: %w", org.Name, err)
 			}
+			deleted = append(deleted, org)
 		}
 		return nil
 	})
+	if err != nil {
+		return logFail(err)
+	}
+	for _, org := range deleted {
+		audit.Log(ctx, s.logger(), audit.Event{
+			Actor:   auditActor(p),
+			Action:  "org.delete",
+			Target:  "org:" + org.Name,
+			Outcome: audit.OutcomeSuccess,
+			Attrs:   []slog.Attr{slog.String("org_id", org.ID)},
+		})
+	}
+	return nil
 }
 
 // ListOrgMembers returns the organization's members ordered by join time.
@@ -279,31 +357,55 @@ func (s *Service) ListOrgMembers(ctx context.Context, org OwnerRefInput) ([]OrgM
 // CanManageOrg; a non-admin cannot demote the last owner.
 func (s *Service) PutOrgMember(ctx context.Context, org OwnerRefInput, username string, role storage.OrgRole) (OrgMemberInfo, error) {
 	p := auth.FromContext(ctx)
+	logFail := func(err error) (OrgMemberInfo, error) {
+		audit.Log(ctx, s.logger(), audit.Event{
+			Actor:   auditActor(p),
+			Action:  "org.member.add",
+			Target:  "org:" + ownerRefTarget(org) + "/member:" + username,
+			Outcome: auditErrorOutcome(err),
+			Attrs:   []slog.Attr{slog.String("role", orgRoleName(role)), slog.String("error", err.Error())},
+		})
+		return OrgMemberInfo{}, err
+	}
 	if !p.Authenticated() {
-		return OrgMemberInfo{}, ErrUnauthenticated
+		return logFail(ErrUnauthenticated)
 	}
 	if p.TokenScope == storage.TokenScopeRead {
-		return OrgMemberInfo{}, ErrPermissionDenied
+		return logFail(ErrPermissionDenied)
 	}
 	if err := s.checkWriteRate(p); err != nil {
-		return OrgMemberInfo{}, err
+		return logFail(err)
 	}
 	if err := validateOrgRole(role); err != nil {
-		return OrgMemberInfo{}, err
+		return logFail(err)
 	}
 	now := s.timestamp()
-	var out OrgMemberInfo
+	var (
+		out      OrgMemberInfo
+		resolved storage.Owner
+	)
 	err := s.meta.WithTx(ctx, func(tx storage.MetadataStore) error {
 		o, err := resolveManagedOrg(ctx, tx, p, org)
 		if err != nil {
 			return err
 		}
+		resolved = o
 		out, err = putOrgMember(ctx, tx, o, username, role, now, auth.CanAdminWrite(p, o.ID) != nil)
 		return err
 	})
 	if err != nil {
-		return OrgMemberInfo{}, err
+		return logFail(err)
 	}
+	audit.Log(ctx, s.logger(), audit.Event{
+		Actor:   auditActor(p),
+		Action:  "org.member.add",
+		Target:  "org:" + resolved.Name + "/member:" + out.Username,
+		Outcome: audit.OutcomeSuccess,
+		Attrs: []slog.Attr{
+			slog.String("org_id", resolved.ID),
+			slog.String("role", orgRoleName(out.Role)),
+		},
+	})
 	return out, nil
 }
 
@@ -311,22 +413,45 @@ func (s *Service) PutOrgMember(ctx context.Context, org OwnerRefInput, username 
 // cannot remove the last owner.
 func (s *Service) RemoveOrgMember(ctx context.Context, org OwnerRefInput, username string) error {
 	p := auth.FromContext(ctx)
-	if !p.Authenticated() {
-		return ErrUnauthenticated
-	}
-	if p.TokenScope == storage.TokenScopeRead {
-		return ErrPermissionDenied
-	}
-	if err := s.checkWriteRate(p); err != nil {
+	logFail := func(err error) error {
+		audit.Log(ctx, s.logger(), audit.Event{
+			Actor:   auditActor(p),
+			Action:  "org.member.remove",
+			Target:  "org:" + ownerRefTarget(org) + "/member:" + username,
+			Outcome: auditErrorOutcome(err),
+			Attrs:   []slog.Attr{slog.String("error", err.Error())},
+		})
 		return err
 	}
-	return s.meta.WithTx(ctx, func(tx storage.MetadataStore) error {
+	if !p.Authenticated() {
+		return logFail(ErrUnauthenticated)
+	}
+	if p.TokenScope == storage.TokenScopeRead {
+		return logFail(ErrPermissionDenied)
+	}
+	if err := s.checkWriteRate(p); err != nil {
+		return logFail(err)
+	}
+	var resolved storage.Owner
+	err := s.meta.WithTx(ctx, func(tx storage.MetadataStore) error {
 		o, err := resolveManagedOrg(ctx, tx, p, org)
 		if err != nil {
 			return err
 		}
+		resolved = o
 		return removeOrgMember(ctx, tx, o, username, auth.CanAdminWrite(p, o.ID) != nil)
 	})
+	if err != nil {
+		return logFail(err)
+	}
+	audit.Log(ctx, s.logger(), audit.Event{
+		Actor:   auditActor(p),
+		Action:  "org.member.remove",
+		Target:  "org:" + resolved.Name + "/member:" + username,
+		Outcome: audit.OutcomeSuccess,
+		Attrs:   []slog.Attr{slog.String("org_id", resolved.ID)},
+	})
+	return nil
 }
 
 // AdminCreateOrganization creates an organization without a principal check

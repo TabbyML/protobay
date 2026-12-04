@@ -74,6 +74,16 @@ type Runner struct {
 
 	mu     sync.RWMutex
 	status LastRunStatus
+	onRun  func(outcome string, res Result)
+}
+
+// SetOnRun registers an optional callback invoked after each periodic GC pass
+// in RunLoop with the run outcome ("ok", "partial", "error", "cancelled") and
+// its Result.
+func (r *Runner) SetOnRun(fn func(outcome string, res Result)) {
+	r.mu.Lock()
+	r.onRun = fn
+	r.mu.Unlock()
 }
 
 // New constructs a Runner backed by meta and blobs.
@@ -266,7 +276,11 @@ func (r *Runner) runTick(ctx context.Context, grace time.Duration, logger *slog.
 		Result: res,
 		Err:    err,
 	}
+	onRun := r.onRun
 	r.mu.Unlock()
+	if onRun != nil {
+		onRun(status, res)
+	}
 }
 
 // LastStatus returns a snapshot of the most recent periodic GC run.

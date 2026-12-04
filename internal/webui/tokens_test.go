@@ -1,9 +1,12 @@
 package webui
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -543,4 +546,110 @@ func TestTokensScopesAndOwnerRestrictions(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWebUITokenAuditLogging(t *testing.T) {
+	env := newTestEnv(t)
+	var logBuf bytes.Buffer
+	env.handler.logger = slog.New(slog.NewJSONHandler(&logBuf, nil))
+
+	ctx := context.Background()
+	aliceSeed, _, err := auth.CreateToken(ctx, env.meta, "alice", "seed", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, bobTok, err := auth.CreateToken(ctx, env.meta, "bob", "bob-tok", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	b := newBrowser(t, env.server.URL)
+	b.signIn(t, "/settings/tokens", "token", aliceSeed)
+	page := b.get(t, "/settings/tokens")
+	csrf := tokensCSRF(t, page)
+
+	// Create token via Web UI.
+	createResp := b.post(t, "/settings/tokens", url.Values{
+		"csrf_token": {csrf},
+		"note":       {"audit-test"},
+		"expires":    {"never"},
+		"scope":      {storage.TokenScopeWrite},
+	}, "Sec-Fetch-Site", "same-origin")
+	if createResp.status != http.StatusOK {
+		t.Fatalf("POST /settings/tokens status = %d, want 200", createResp.status)
+	}
+	createdPlain := rawTokenRe.FindString(createResp.body)
+	if createdPlain == "" {
+		t.Fatal("created token plaintext not rendered")
+	}
+
+	// Find created token ID.
+	alice, err := env.meta.GetUserByUsername(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	toks, err := env.meta.ListTokensForUser(ctx, alice.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var createdID string
+	for _, tk := range toks {
+		if tk.Note == "audit-test" {
+			createdID = tk.ID
+			break
+		}
+	}
+	if createdID == "" {
+		t.Fatal("created token not found in store")
+	}
+
+	// Attempt to revoke Bob's token -> denied audit record.
+	denyResp := b.post(t, "/settings/tokens/revoke", url.Values{
+		"csrf_token": {csrf},
+		"token_id":   {bobTok.ID},
+	}, "Sec-Fetch-Site", "same-origin")
+	if denyResp.status != http.StatusNotFound {
+		t.Fatalf("revoke bob token status = %d, want 404", denyResp.status)
+	}
+
+	// Revoke own token -> success audit record.
+	revResp := b.post(t, "/settings/tokens/revoke", url.Values{
+		"csrf_token": {csrf},
+		"token_id":   {createdID},
+	}, "Sec-Fetch-Site", "same-origin")
+	if revResp.status != http.StatusSeeOther {
+		t.Fatalf("revoke own token status = %d, want 303", revResp.status)
+	}
+
+	raw := logBuf.String()
+	if strings.Contains(raw, createdPlain) {
+		t.Fatal("webui audit logs leaked plaintext token")
+	}
+
+	var audits []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("unmarshal log line %q: %v", line, err)
+		}
+		if rec["audit"] == true {
+			audits = append(audits, rec)
+		}
+	}
+
+	wantAudit := func(actor, action, target, outcome string) {
+		t.Helper()
+		for _, r := range audits {
+			if r["actor"] == actor && r["action"] == action && r["target"] == target && r["outcome"] == outcome {
+				return
+			}
+		}
+		t.Errorf("missing audit record actor=%q action=%q target=%q outcome=%q in:\n%s", actor, action, target, outcome, raw)
+	}
+	wantAudit("alice", "token.create", "token:"+createdID, "success")
+	wantAudit("alice", "token.revoke", "token:"+bobTok.ID, "denied")
+	wantAudit("alice", "token.revoke", "token:"+createdID, "success")
 }

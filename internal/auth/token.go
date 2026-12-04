@@ -7,9 +7,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
+	"github.com/icycodes/protobay/internal/audit"
 	"github.com/icycodes/protobay/internal/storage"
 )
 
@@ -43,8 +45,8 @@ func HashToken(plaintext string) []byte {
 // reservedOwnerNames are owner names that collide with server routes (§1.1).
 var reservedOwnerNames = map[string]bool{
 	"api": true, "oauth2": true, "static": true, "healthz": true, "readyz": true,
-	"buf": true, "admin-api": true, "login": true, "logout": true, "settings": true,
-	"new": true, "search": true,
+	"metrics": true, "buf": true, "admin-api": true, "login": true, "logout": true,
+	"settings": true, "new": true, "search": true,
 }
 
 // IsReservedOwnerName reports whether name (case-insensitive) is reserved and
@@ -84,8 +86,29 @@ func CreateUser(ctx context.Context, meta storage.MetadataStore, username string
 type TokenOptions struct {
 	Note      string
 	ExpiresIn time.Duration
-	Scope     string // "" defaults to storage.TokenScopeWrite
-	OwnerID   string // "" = all owners accessible to the user
+	Scope     string       // "" defaults to storage.TokenScopeWrite
+	OwnerID   string       // "" = all owners accessible to the user
+	Actor     string       // optional audit actor override; defaults to principal or username
+	Logger    *slog.Logger // optional audit logger; nil falls back to slog.Default()
+}
+
+// RevokeTokenOptions configures audit metadata when revoking a bearer token.
+type RevokeTokenOptions struct {
+	Actor  string       // optional audit actor override; defaults to principal or "system"
+	Logger *slog.Logger // optional audit logger; nil falls back to slog.Default()
+}
+
+func tokenAuditActor(ctx context.Context, override, fallback string) string {
+	if override != "" {
+		return override
+	}
+	if p := FromContext(ctx); p.Authenticated() {
+		return audit.Actor(p.Username, p.UserID)
+	}
+	if fallback != "" {
+		return fallback
+	}
+	return "system"
 }
 
 // ValidateTokenScope normalizes and validates a token scope string. Empty
@@ -117,25 +140,36 @@ func CreateToken(ctx context.Context, meta storage.MetadataStore, username, note
 // non-expiring token.
 func CreateTokenWithOptions(ctx context.Context, meta storage.MetadataStore, username string, opts TokenOptions) (plaintext string, tok storage.Token, err error) {
 	username = strings.TrimSpace(username)
+	actor := tokenAuditActor(ctx, opts.Actor, username)
+	logFail := func(e error) (string, storage.Token, error) {
+		audit.Log(ctx, opts.Logger, audit.Event{
+			Actor:   actor,
+			Action:  "token.create",
+			Target:  "user:" + username,
+			Outcome: audit.OutcomeFailure,
+			Attrs:   []slog.Attr{slog.String("error", e.Error())},
+		})
+		return "", storage.Token{}, e
+	}
 	if username == "" {
-		return "", storage.Token{}, errors.New("auth: username must not be empty")
+		return logFail(errors.New("auth: username must not be empty"))
 	}
 	if opts.ExpiresIn < 0 {
-		return "", storage.Token{}, errors.New("auth: token expiry duration must not be negative")
+		return logFail(errors.New("auth: token expiry duration must not be negative"))
 	}
 	scope, err := ValidateTokenScope(opts.Scope)
 	if err != nil {
-		return "", storage.Token{}, err
+		return logFail(err)
 	}
 
 	user, err := meta.GetUserByUsername(ctx, username)
 	if err != nil {
-		return "", storage.Token{}, fmt.Errorf("auth: lookup user %q: %w", username, err)
+		return logFail(fmt.Errorf("auth: lookup user %q: %w", username, err))
 	}
 
 	plaintext, hash, err := MintToken()
 	if err != nil {
-		return "", storage.Token{}, err
+		return logFail(err)
 	}
 
 	now := time.Now().UTC()
@@ -156,7 +190,44 @@ func CreateTokenWithOptions(ctx context.Context, meta storage.MetadataStore, use
 		ExpireTime: expireTime,
 	}
 	if err := meta.CreateToken(ctx, tok); err != nil {
-		return "", storage.Token{}, fmt.Errorf("auth: store token: %w", err)
+		return logFail(fmt.Errorf("auth: store token: %w", err))
 	}
+	attrs := []slog.Attr{
+		slog.String("user", user.Username),
+		slog.String("scope", tok.Scope),
+	}
+	if tok.OwnerID != "" {
+		attrs = append(attrs, slog.String("owner_id", tok.OwnerID))
+	}
+	audit.Log(ctx, opts.Logger, audit.Event{
+		Actor:   actor,
+		Action:  "token.create",
+		Target:  "token:" + tok.ID,
+		Outcome: audit.OutcomeSuccess,
+		Attrs:   attrs,
+	})
 	return plaintext, tok, nil
+}
+
+// RevokeToken deletes the token identified by tokenID from meta and emits a
+// structured audit log record.
+func RevokeToken(ctx context.Context, meta storage.MetadataStore, tokenID string, opts RevokeTokenOptions) error {
+	actor := tokenAuditActor(ctx, opts.Actor, "system")
+	if err := meta.DeleteToken(ctx, tokenID); err != nil {
+		audit.Log(ctx, opts.Logger, audit.Event{
+			Actor:   actor,
+			Action:  "token.revoke",
+			Target:  "token:" + tokenID,
+			Outcome: audit.OutcomeFailure,
+			Attrs:   []slog.Attr{slog.String("error", err.Error())},
+		})
+		return err
+	}
+	audit.Log(ctx, opts.Logger, audit.Event{
+		Actor:   actor,
+		Action:  "token.revoke",
+		Target:  "token:" + tokenID,
+		Outcome: audit.OutcomeSuccess,
+	})
+	return nil
 }

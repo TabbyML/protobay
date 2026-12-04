@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
+	"github.com/icycodes/protobay/internal/audit"
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/digest"
 	"github.com/icycodes/protobay/internal/storage"
@@ -55,6 +57,9 @@ type Options struct {
 	// ExternalFetcher resolves and caches external cross-registry dependencies
 	// (T023). Nil disables cross-registry dependency resolution.
 	ExternalFetcher ExternalFetcher
+	// Logger receives structured audit logs for mutating governance actions.
+	// Nil falls back to slog.Default().
+	Logger *slog.Logger
 }
 
 // Service is the registry domain service.
@@ -79,6 +84,63 @@ func New(meta storage.MetadataStore, blobs storage.BlobStore, opts Options) *Ser
 // modules and owners.
 func (s *Service) AllowAnonymousRead() bool {
 	return s.opts.AllowAnonymousRead
+}
+
+func (s *Service) logger() *slog.Logger {
+	if s.opts.Logger != nil {
+		return s.opts.Logger
+	}
+	return slog.Default()
+}
+
+func auditActor(p auth.Principal) string {
+	return audit.Actor(p.Username, p.UserID)
+}
+
+func auditErrorOutcome(err error) string {
+	if errors.Is(err, ErrPermissionDenied) || errors.Is(err, ErrUnauthenticated) {
+		return audit.OutcomeDenied
+	}
+	return audit.OutcomeFailure
+}
+
+func ownerNameOrID(ctx context.Context, meta storage.MetadataStore, hint, ownerID string) string {
+	if hint != "" {
+		return hint
+	}
+	if o, err := meta.GetOwnerByID(ctx, ownerID); err == nil && o.Name != "" {
+		return o.Name
+	}
+	return ownerID
+}
+
+func visibilityName(v storage.Visibility) string {
+	switch v {
+	case storage.VisibilityPublic:
+		return "public"
+	case storage.VisibilityPrivate:
+		return "private"
+	default:
+		return fmt.Sprintf("unknown(%d)", v)
+	}
+}
+
+func orgRoleName(r storage.OrgRole) string {
+	switch r {
+	case storage.OrgRoleOwner:
+		return "owner"
+	case storage.OrgRoleMember:
+		return "member"
+	default:
+		return fmt.Sprintf("unknown(%d)", r)
+	}
+}
+
+func ownerRefTarget(ref OwnerRefInput) string {
+	if ref.Name != "" {
+		return ref.Name
+	}
+	return ref.ID
 }
 
 // RestrictPublicToAdmins reports whether creating public modules or switching

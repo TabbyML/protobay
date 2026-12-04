@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/icycodes/protobay/internal/audit"
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/storage"
 )
@@ -224,6 +225,8 @@ func (h *Handler) tokenCreateSubmit(w http.ResponseWriter, r *http.Request) {
 		ExpiresIn: expiresIn,
 		Scope:     scope,
 		OwnerID:   ownerID,
+		Actor:     audit.Actor(p.Username, p.UserID),
+		Logger:    h.logger,
 	})
 	if err != nil {
 		h.logger.ErrorContext(ctx, "webui create token failed", "user_id", p.UserID, "error", err)
@@ -286,10 +289,19 @@ func (h *Handler) tokenRevokeSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if tok.UserID != p.UserID {
+		audit.Log(r.Context(), h.logger, audit.Event{
+			Actor:   audit.Actor(p.Username, p.UserID),
+			Action:  "token.revoke",
+			Target:  "token:" + tok.ID,
+			Outcome: audit.OutcomeDenied,
+		})
 		h.renderError(w, r, http.StatusNotFound)
 		return
 	}
-	if err := h.meta.DeleteToken(r.Context(), tok.ID); err != nil && !errors.Is(err, storage.ErrNotFound) {
+	if err := auth.RevokeToken(r.Context(), h.meta, tok.ID, auth.RevokeTokenOptions{
+		Actor:  audit.Actor(p.Username, p.UserID),
+		Logger: h.logger,
+	}); err != nil && !errors.Is(err, storage.ErrNotFound) {
 		h.logger.ErrorContext(r.Context(), "webui revoke token failed", "user_id", p.UserID, "token_id", tok.ID, "error", err)
 		h.renderError(w, r, http.StatusInternalServerError)
 		return

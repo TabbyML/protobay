@@ -50,6 +50,9 @@ type Server struct {
 	TLS             TLS      `yaml:"tls"`
 	ShutdownTimeout Duration `yaml:"shutdown_timeout"`
 	MaxRequestBytes int64    `yaml:"max_request_bytes"`
+	// T037: optional Prometheus /metrics endpoint.
+	MetricsEnabled bool   `yaml:"metrics_enabled"`
+	MetricsAddr    string `yaml:"metrics_addr"`
 }
 
 type TLS struct {
@@ -515,6 +518,8 @@ func applyEnv(cfg *Config) error {
 	envString(&cfg.Server.PublicHost, "PROTOBAY_SERVER_PUBLIC_HOST")
 	envString(&cfg.Server.TLS.CertFile, "PROTOBAY_SERVER_TLS_CERT_FILE")
 	envString(&cfg.Server.TLS.KeyFile, "PROTOBAY_SERVER_TLS_KEY_FILE")
+	// T037:
+	envString(&cfg.Server.MetricsAddr, "PROTOBAY_SERVER_METRICS_ADDR")
 	envString(&cfg.Storage.DataDir, "PROTOBAY_STORAGE_DATA_DIR")
 	envString(&cfg.Storage.SQLitePath, "PROTOBAY_STORAGE_SQLITE_PATH")
 	// T011:
@@ -545,6 +550,8 @@ func applyEnv(cfg *Config) error {
 
 	for _, override := range []error{
 		envBool(&cfg.Server.H2C, "PROTOBAY_SERVER_H2C"),
+		// T037:
+		envBool(&cfg.Server.MetricsEnabled, "PROTOBAY_SERVER_METRICS_ENABLED"),
 		envBool(&cfg.Auth.AllowAnonymousRead, "PROTOBAY_AUTH_ALLOW_ANONYMOUS_READ"),
 		// T045:
 		envBool(&cfg.Auth.DisablePasswordLogin, "PROTOBAY_AUTH_DISABLE_PASSWORD_LOGIN"),

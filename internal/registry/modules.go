@@ -5,10 +5,13 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/icycodes/protobay/internal/audit"
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/storage"
 )
@@ -49,35 +52,50 @@ type ListModulesInput struct {
 // when the caller is an admin and is PermissionDenied otherwise.
 func (s *Service) CreateModules(ctx context.Context, inputs []CreateModuleInput) ([]storage.Module, error) {
 	p := auth.FromContext(ctx)
-	if !p.Authenticated() {
-		return nil, ErrUnauthenticated
-	}
-	if p.TokenScope == storage.TokenScopeRead {
-		return nil, ErrPermissionDenied
-	}
-	if err := s.checkWriteRate(p); err != nil {
+	logFail := func(err error) ([]storage.Module, error) {
+		targets := make([]string, 0, len(inputs))
+		for _, in := range inputs {
+			targets = append(targets, ownerRefTarget(in.Owner)+"/"+in.Name)
+		}
+		audit.Log(ctx, s.logger(), audit.Event{
+			Actor:   auditActor(p),
+			Action:  "module.create",
+			Target:  "module:" + strings.Join(targets, ","),
+			Outcome: auditErrorOutcome(err),
+			Attrs:   []slog.Attr{slog.String("error", err.Error())},
+		})
 		return nil, err
 	}
+	if !p.Authenticated() {
+		return logFail(ErrUnauthenticated)
+	}
+	if p.TokenScope == storage.TokenScopeRead {
+		return logFail(ErrPermissionDenied)
+	}
+	if err := s.checkWriteRate(p); err != nil {
+		return logFail(err)
+	}
 	if len(inputs) == 0 {
-		return nil, invalidArgumentf("at least one module is required")
+		return logFail(invalidArgumentf("at least one module is required"))
 	}
 	for _, in := range inputs {
 		if !moduleNamePattern.MatchString(in.Name) {
-			return nil, invalidArgumentf("invalid module name %q: must match %s", in.Name, moduleNamePattern)
+			return logFail(invalidArgumentf("invalid module name %q: must match %s", in.Name, moduleNamePattern))
 		}
 		if in.Visibility != 0 && in.Visibility != storage.VisibilityPublic && in.Visibility != storage.VisibilityPrivate {
-			return nil, invalidArgumentf("invalid visibility %d", in.Visibility)
+			return logFail(invalidArgumentf("invalid visibility %d", in.Visibility))
 		}
 		if err := validateHTTPURL(in.URL); err != nil {
-			return nil, err
+			return logFail(err)
 		}
 		if s.opts.RestrictPublicToAdmins && (!p.Admin || p.TokenScope == storage.TokenScopeRead) && in.Visibility == storage.VisibilityPublic {
-			return nil, fmt.Errorf("%w: creating public modules requires admin privileges", auth.ErrPermissionDenied)
+			return logFail(fmt.Errorf("%w: creating public modules requires admin privileges", auth.ErrPermissionDenied))
 		}
 	}
 
 	now := s.timestamp()
 	out := make([]storage.Module, 0, len(inputs))
+	var createdOwners []storage.Owner
 	err := s.meta.WithTx(ctx, func(tx storage.MetadataStore) error {
 		out = out[:0]
 		owners := make([]storage.Owner, len(inputs))
@@ -140,10 +158,23 @@ func (s *Service) CreateModules(ctx context.Context, inputs []CreateModuleInput)
 			}
 			out = append(out, m)
 		}
+		createdOwners = owners
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return logFail(err)
+	}
+	for i, m := range out {
+		audit.Log(ctx, s.logger(), audit.Event{
+			Actor:   auditActor(p),
+			Action:  "module.create",
+			Target:  "module:" + createdOwners[i].Name + "/" + m.Name,
+			Outcome: audit.OutcomeSuccess,
+			Attrs: []slog.Attr{
+				slog.String("module_id", m.ID),
+				slog.String("visibility", visibilityName(m.Visibility)),
+			},
+		})
 	}
 	return out, nil
 }
@@ -263,22 +294,44 @@ func (s *Service) ListModules(ctx context.Context, in ListModulesInput) ([]stora
 // UpdateModules applies all updates atomically and returns the updated modules in request order.
 func (s *Service) UpdateModules(ctx context.Context, inputs []UpdateModuleInput) ([]storage.Module, error) {
 	p := auth.FromContext(ctx)
-	if !p.Authenticated() {
-		return nil, ErrUnauthenticated
-	}
-	if p.TokenScope == storage.TokenScopeRead {
-		return nil, ErrPermissionDenied
-	}
-	if err := s.checkWriteRate(p); err != nil {
+	logFail := func(err error) ([]storage.Module, error) {
+		targets := make([]string, 0, len(inputs))
+		for _, in := range inputs {
+			targets = append(targets, in.Module.String())
+		}
+		audit.Log(ctx, s.logger(), audit.Event{
+			Actor:   auditActor(p),
+			Action:  "module.update",
+			Target:  "module:" + strings.Join(targets, ","),
+			Outcome: auditErrorOutcome(err),
+			Attrs:   []slog.Attr{slog.String("error", err.Error())},
+		})
 		return nil, err
 	}
+	if !p.Authenticated() {
+		return logFail(ErrUnauthenticated)
+	}
+	if p.TokenScope == storage.TokenScopeRead {
+		return logFail(ErrPermissionDenied)
+	}
+	if err := s.checkWriteRate(p); err != nil {
+		return logFail(err)
+	}
 	if len(inputs) == 0 {
-		return nil, invalidArgumentf("at least one module is required")
+		return logFail(invalidArgumentf("at least one module is required"))
+	}
+	type updatedAudit struct {
+		target string
+		modID  string
+		oldVis storage.Visibility
+		newVis storage.Visibility
 	}
 	now := s.timestamp()
 	out := make([]storage.Module, 0, len(inputs))
+	audits := make([]updatedAudit, 0, len(inputs))
 	err := s.meta.WithTx(ctx, func(tx storage.MetadataStore) error {
 		out = out[:0]
+		audits = audits[:0]
 		for _, in := range inputs {
 			m, err := resolveModuleRef(ctx, tx, in.Module)
 			if err != nil {
@@ -287,6 +340,7 @@ func (s *Service) UpdateModules(ctx context.Context, inputs []UpdateModuleInput)
 			if err := checkModuleWrite(ctx, tx, m); err != nil {
 				return fmt.Errorf("module %s: %w", in.Module, err)
 			}
+			oldVis := m.Visibility
 			if in.Visibility != nil {
 				if *in.Visibility != storage.VisibilityPublic && *in.Visibility != storage.VisibilityPrivate {
 					return invalidArgumentf("invalid visibility %d", *in.Visibility)
@@ -321,12 +375,39 @@ func (s *Service) UpdateModules(ctx context.Context, inputs []UpdateModuleInput)
 			if err := tx.UpdateModule(ctx, m); err != nil {
 				return fmt.Errorf("module %s: %w", in.Module, err)
 			}
+			ownerName := ownerNameOrID(ctx, tx, in.Module.Owner, m.OwnerID)
+			audits = append(audits, updatedAudit{
+				target: "module:" + ownerName + "/" + m.Name,
+				modID:  m.ID,
+				oldVis: oldVis,
+				newVis: m.Visibility,
+			})
 			out = append(out, m)
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return logFail(err)
+	}
+	for _, a := range audits {
+		attrs := []slog.Attr{
+			slog.String("module_id", a.modID),
+			slog.String("visibility", visibilityName(a.newVis)),
+		}
+		if a.oldVis != a.newVis {
+			attrs = append(attrs,
+				slog.Bool("visibility_changed", true),
+				slog.String("visibility_from", visibilityName(a.oldVis)),
+				slog.String("visibility_to", visibilityName(a.newVis)),
+			)
+		}
+		audit.Log(ctx, s.logger(), audit.Event{
+			Actor:   auditActor(p),
+			Action:  "module.update",
+			Target:  a.target,
+			Outcome: audit.OutcomeSuccess,
+			Attrs:   attrs,
+		})
 	}
 	return out, nil
 }
@@ -336,19 +417,39 @@ func (s *Service) UpdateModules(ctx context.Context, inputs []UpdateModuleInput)
 // (FailedPrecondition).
 func (s *Service) DeleteModules(ctx context.Context, refs []ModuleRefInput) error {
 	p := auth.FromContext(ctx)
-	if !p.Authenticated() {
-		return ErrUnauthenticated
-	}
-	if p.TokenScope == storage.TokenScopeRead {
-		return ErrPermissionDenied
-	}
-	if err := s.checkWriteRate(p); err != nil {
+	logFail := func(err error) error {
+		targets := make([]string, 0, len(refs))
+		for _, ref := range refs {
+			targets = append(targets, ref.String())
+		}
+		audit.Log(ctx, s.logger(), audit.Event{
+			Actor:   auditActor(p),
+			Action:  "module.delete",
+			Target:  "module:" + strings.Join(targets, ","),
+			Outcome: auditErrorOutcome(err),
+			Attrs:   []slog.Attr{slog.String("error", err.Error())},
+		})
 		return err
 	}
-	if len(refs) == 0 {
-		return invalidArgumentf("at least one module ref is required")
+	if !p.Authenticated() {
+		return logFail(ErrUnauthenticated)
 	}
-	return s.meta.WithTx(ctx, func(tx storage.MetadataStore) error {
+	if p.TokenScope == storage.TokenScopeRead {
+		return logFail(ErrPermissionDenied)
+	}
+	if err := s.checkWriteRate(p); err != nil {
+		return logFail(err)
+	}
+	if len(refs) == 0 {
+		return logFail(invalidArgumentf("at least one module ref is required"))
+	}
+	type deletedAudit struct {
+		target string
+		modID  string
+	}
+	deleted := make([]deletedAudit, 0, len(refs))
+	err := s.meta.WithTx(ctx, func(tx storage.MetadataStore) error {
+		deleted = deleted[:0]
 		for _, ref := range refs {
 			m, err := resolveModuleRef(ctx, tx, ref)
 			if err != nil {
@@ -357,12 +458,30 @@ func (s *Service) DeleteModules(ctx context.Context, refs []ModuleRefInput) erro
 			if err := checkModuleWrite(ctx, tx, m); err != nil {
 				return fmt.Errorf("module %s: %w", ref, err)
 			}
+			ownerName := ownerNameOrID(ctx, tx, ref.Owner, m.OwnerID)
 			if err := tx.DeleteModule(ctx, m.ID); err != nil {
 				return fmt.Errorf("delete module %s: %w", ref, err)
 			}
+			deleted = append(deleted, deletedAudit{
+				target: "module:" + ownerName + "/" + m.Name,
+				modID:  m.ID,
+			})
 		}
 		return nil
 	})
+	if err != nil {
+		return logFail(err)
+	}
+	for _, d := range deleted {
+		audit.Log(ctx, s.logger(), audit.Event{
+			Actor:   auditActor(p),
+			Action:  "module.delete",
+			Target:  d.target,
+			Outcome: audit.OutcomeSuccess,
+			Attrs:   []slog.Attr{slog.String("module_id", d.modID)},
+		})
+	}
+	return nil
 }
 
 // validateHTTPURL accepts "" or an absolute http(s) URL (module url, source control url).

@@ -152,3 +152,130 @@ func TestRunGracefulShutdown(t *testing.T) {
 		t.Fatal("Run did not return within the shutdown timeout")
 	}
 }
+
+func TestMetricsListenerModes(t *testing.T) {
+	metricsHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("test_metric 1\n"))
+	})
+
+	t.Run("disabled", func(t *testing.T) {
+		cfg := testConfig()
+		cfg.MetricsEnabled = false
+		cfg.MetricsAddr = "127.0.0.1:0"
+
+		s := New(cfg, testLogger())
+		s.SetMetricsHandler(metricsHandler)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- s.Run(ctx) }()
+		<-s.started
+		defer func() {
+			cancel()
+			if err := <-done; err != nil {
+				t.Errorf("shutdown: %v", err)
+			}
+		}()
+
+		if s.MetricsAddr() != "" {
+			t.Fatalf("MetricsAddr = %q, want empty when disabled", s.MetricsAddr())
+		}
+		resp, err := http.Get("http://" + s.addr + "/metrics")
+		if err != nil {
+			t.Fatalf("GET /metrics: %v", err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("GET /metrics status = %d, want 404", resp.StatusCode)
+		}
+	})
+
+	t.Run("main mux", func(t *testing.T) {
+		cfg := testConfig()
+		cfg.MetricsEnabled = true
+		cfg.MetricsAddr = ""
+
+		s := New(cfg, testLogger())
+		s.SetMetricsHandler(metricsHandler)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- s.Run(ctx) }()
+		<-s.started
+		defer func() {
+			cancel()
+			if err := <-done; err != nil {
+				t.Errorf("shutdown: %v", err)
+			}
+		}()
+
+		if s.MetricsAddr() != "" {
+			t.Fatalf("MetricsAddr = %q, want empty when mounted on main mux", s.MetricsAddr())
+		}
+		resp, err := http.Get("http://" + s.addr + "/metrics")
+		if err != nil {
+			t.Fatalf("GET /metrics: %v", err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || string(body) != "test_metric 1\n" {
+			t.Fatalf("GET /metrics = %d %q, want 200 test_metric 1", resp.StatusCode, body)
+		}
+	})
+
+	t.Run("dedicated metrics_addr", func(t *testing.T) {
+		cfg := testConfig()
+		cfg.MetricsEnabled = true
+		cfg.MetricsAddr = "127.0.0.1:0"
+
+		s := New(cfg, testLogger())
+		s.SetMetricsHandler(metricsHandler)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- s.Run(ctx) }()
+		<-s.started
+
+		mAddr := s.MetricsAddr()
+		if mAddr == "" || mAddr == s.addr {
+			cancel()
+			t.Fatalf("MetricsAddr = %q (main=%q), want dedicated address", mAddr, s.addr)
+		}
+
+		// Main mux must not expose /metrics.
+		mainResp, err := http.Get("http://" + s.addr + "/metrics")
+		if err != nil {
+			cancel()
+			t.Fatalf("GET main /metrics: %v", err)
+		}
+		_ = mainResp.Body.Close()
+		if mainResp.StatusCode != http.StatusNotFound {
+			cancel()
+			t.Fatalf("main /metrics status = %d, want 404", mainResp.StatusCode)
+		}
+
+		// Dedicated listener serves /metrics.
+		resp, err := http.Get("http://" + mAddr + "/metrics")
+		if err != nil {
+			cancel()
+			t.Fatalf("GET dedicated /metrics: %v", err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || string(body) != "test_metric 1\n" {
+			cancel()
+			t.Fatalf("dedicated /metrics = %d %q, want 200 test_metric 1", resp.StatusCode, body)
+		}
+
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("Run shutdown error: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Run did not shut down cleanly")
+		}
+	})
+}

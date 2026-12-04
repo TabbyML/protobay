@@ -9,6 +9,7 @@ import (
 	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/module/v1beta1/modulev1beta1connect"
 	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/owner/v1/ownerv1connect"
 	"connectrpc.com/connect"
+	"github.com/icycodes/protobay/internal/metrics"
 	"github.com/icycodes/protobay/internal/registry"
 	"github.com/icycodes/protobay/internal/storage"
 )
@@ -25,12 +26,18 @@ type Dependencies struct {
 	Meta     storage.MetadataStore
 	Registry *registry.Service
 	Logger   *slog.Logger
+	Metrics  *metrics.Registry
 }
 
 // Register mounts all ConnectRPC service handlers on mux using opts.
 // Each ticket appends its own service registrations below without reordering
 // existing lines.
 func Register(mux Mux, deps Dependencies, opts ...connect.HandlerOption) {
+	if deps.Metrics != nil {
+		// Prepend metrics interceptor as the outermost layer so total RPC
+		// duration and auth rejections are recorded alongside handler outcomes.
+		opts = append([]connect.HandlerOption{connect.WithInterceptors(deps.Metrics.Interceptor())}, opts...)
+	}
 	// T004: buf.alpha.registry.v1alpha1.AuthnService
 	if deps.Meta != nil {
 		mux.Handle(registryv1alpha1connect.NewAuthnServiceHandler(NewAuthnHandler(deps.Meta, deps.Logger), opts...))

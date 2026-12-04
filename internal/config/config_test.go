@@ -1390,3 +1390,63 @@ auth:
 		t.Fatal("Load accepted invalid PROTOBAY_AUTH_DISABLE_PASSWORD_LOGIN")
 	}
 }
+
+// T037:
+func TestMetricsConfig(t *testing.T) {
+	def := Default()
+	if def.Server.MetricsEnabled {
+		t.Error("default server.metrics_enabled = true, want false")
+	}
+	if def.Server.MetricsAddr != "" {
+		t.Errorf("default server.metrics_addr = %q, want empty", def.Server.MetricsAddr)
+	}
+
+	path := writeConfig(t, `
+server:
+  metrics_enabled: true
+  metrics_addr: "127.0.0.1:9090"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load yaml: %v", err)
+	}
+	if !cfg.Server.MetricsEnabled {
+		t.Error("yaml server.metrics_enabled = false, want true")
+	}
+	if got, want := cfg.Server.MetricsAddr, "127.0.0.1:9090"; got != want {
+		t.Errorf("yaml server.metrics_addr = %q, want %q", got, want)
+	}
+
+	// Env overrides YAML values.
+	t.Setenv("PROTOBAY_SERVER_METRICS_ENABLED", "false")
+	t.Setenv("PROTOBAY_SERVER_METRICS_ADDR", "127.0.0.1:9191")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("Load env override yaml: %v", err)
+	}
+	if cfg.Server.MetricsEnabled {
+		t.Error("env server.metrics_enabled = true, want false")
+	}
+	if got, want := cfg.Server.MetricsAddr, "127.0.0.1:9191"; got != want {
+		t.Errorf("env server.metrics_addr = %q, want %q", got, want)
+	}
+
+	// Env overrides defaults.
+	t.Setenv("PROTOBAY_SERVER_METRICS_ENABLED", "true")
+	t.Setenv("PROTOBAY_SERVER_METRICS_ADDR", ":9091")
+	cfg, err = Load("")
+	if err != nil {
+		t.Fatalf("Load env override defaults: %v", err)
+	}
+	if !cfg.Server.MetricsEnabled {
+		t.Error("env server.metrics_enabled = false, want true")
+	}
+	if got, want := cfg.Server.MetricsAddr, ":9091"; got != want {
+		t.Errorf("env server.metrics_addr = %q, want %q", got, want)
+	}
+
+	t.Setenv("PROTOBAY_SERVER_METRICS_ENABLED", "not-a-bool")
+	if _, err := Load(""); err == nil {
+		t.Fatal("Load accepted invalid PROTOBAY_SERVER_METRICS_ENABLED")
+	}
+}
