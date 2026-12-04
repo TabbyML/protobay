@@ -673,7 +673,7 @@ func testTokenCRUD(t *testing.T, s storage.MetadataStore) {
 
 	expire := baseTime.Add(24 * time.Hour)
 	t1 := storage.Token{ID: storage.NewID(), UserID: u.ID, Hash: hash32("one"), Note: "ci",
-		CreateTime: baseTime, ExpireTime: &expire}
+		Scope: storage.TokenScopeWrite, CreateTime: baseTime, ExpireTime: &expire}
 	t2 := storage.Token{ID: storage.NewID(), UserID: u.ID, Hash: hash32("two"),
 		CreateTime: baseTime.Add(time.Second)}
 	t3 := storage.Token{ID: storage.NewID(), UserID: other.ID, Hash: hash32("three"), CreateTime: baseTime}
@@ -734,7 +734,7 @@ func testGetTokenByID(t *testing.T, s storage.MetadataStore) {
 	expire := baseTime.Add(time.Hour)
 	used := baseTime.Add(time.Minute)
 	tok := storage.Token{ID: storage.NewID(), UserID: u.ID, Hash: hash32("one"), Note: "n",
-		CreateTime: baseTime, ExpireTime: &expire, LastUsedTime: &used}
+		Scope: storage.TokenScopeWrite, CreateTime: baseTime, ExpireTime: &expire, LastUsedTime: &used}
 	if err := s.CreateToken(ctx, tok); err != nil {
 		t.Fatal(err)
 	}
@@ -744,5 +744,76 @@ func testGetTokenByID(t *testing.T, s storage.MetadataStore) {
 	}
 	if _, err := s.GetTokenByID(ctx, "missing"); !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("GetTokenByID missing err = %v, want ErrNotFound", err)
+	}
+}
+
+func testTokenScopes(t *testing.T, s storage.MetadataStore) {
+	ctx := context.Background()
+	u := mustCreateUser(t, s, "alice")
+	org := mustCreateOrg(t, s, "acme", baseTime)
+
+	// Empty Scope defaults to TokenScopeWrite and empty OwnerID.
+	defaultTok := storage.Token{
+		ID:         storage.NewID(),
+		UserID:     u.ID,
+		Hash:       hash32("default-scope"),
+		Note:       "default",
+		CreateTime: baseTime,
+	}
+	readTok := storage.Token{
+		ID:         storage.NewID(),
+		UserID:     u.ID,
+		Hash:       hash32("read-scope"),
+		Note:       "ci-read",
+		Scope:      storage.TokenScopeRead,
+		OwnerID:    org.ID,
+		CreateTime: baseTime.Add(time.Second),
+	}
+	writeOwnerTok := storage.Token{
+		ID:         storage.NewID(),
+		UserID:     u.ID,
+		Hash:       hash32("write-owner-scope"),
+		Note:       "ci-write-org",
+		Scope:      storage.TokenScopeWrite,
+		OwnerID:    org.ID,
+		CreateTime: baseTime.Add(2 * time.Second),
+	}
+
+	for _, tok := range []storage.Token{defaultTok, readTok, writeOwnerTok} {
+		if err := s.CreateToken(ctx, tok); err != nil {
+			t.Fatalf("CreateToken(%s): %v", tok.Note, err)
+		}
+	}
+
+	wantDefault := defaultTok
+	wantDefault.Scope = storage.TokenScopeWrite
+	wantAll := []storage.Token{wantDefault, readTok, writeOwnerTok}
+
+	for _, want := range wantAll {
+		gotByHash, err := s.GetTokenByHash(ctx, want.Hash)
+		if err != nil || !reflect.DeepEqual(gotByHash, want) {
+			t.Fatalf("GetTokenByHash(%s) = %+v, %v; want %+v", want.Note, gotByHash, err, want)
+		}
+		gotByID, err := s.GetTokenByID(ctx, want.ID)
+		if err != nil || !reflect.DeepEqual(gotByID, want) {
+			t.Fatalf("GetTokenByID(%s) = %+v, %v; want %+v", want.Note, gotByID, err, want)
+		}
+	}
+
+	list, err := s.ListTokensForUser(ctx, u.ID)
+	if err != nil || !reflect.DeepEqual(list, wantAll) {
+		t.Fatalf("ListTokensForUser = %+v, %v; want %+v", list, err, wantAll)
+	}
+
+	// Invalid scope is rejected by database constraint.
+	badTok := storage.Token{
+		ID:         storage.NewID(),
+		UserID:     u.ID,
+		Hash:       hash32("bad-scope"),
+		Scope:      "admin",
+		CreateTime: baseTime.Add(3 * time.Second),
+	}
+	if err := s.CreateToken(ctx, badTok); err == nil {
+		t.Fatal("CreateToken with invalid scope succeeded, want error")
 	}
 }

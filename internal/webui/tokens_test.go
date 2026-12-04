@@ -14,6 +14,7 @@ import (
 
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/registry"
+	"github.com/icycodes/protobay/internal/storage"
 )
 
 var (
@@ -384,5 +385,162 @@ func TestTokensCSRFAndValidationErrors(t *testing.T) {
 	// Seed token was never revoked by any failed attempt.
 	if _, err := env.meta.GetTokenByID(ctx, aliceTok.ID); err != nil {
 		t.Fatalf("seed token missing: %v", err)
+	}
+}
+
+func TestTokensScopesAndOwnerRestrictions(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+
+	// Create an org that alice does NOT belong to (owned by bob).
+	if _, err := registry.AdminCreateOrganization(ctx, env.meta, "bobsorg", "Bob only", "bob"); err != nil {
+		t.Fatal(err)
+	}
+	aliceSeedPlain, _, err := auth.CreateToken(ctx, env.meta, "alice", "seed", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceOwner, err := env.meta.GetOwnerByName(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	acmeOwner, err := env.meta.GetOwnerByName(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	alice := newBrowser(t, env.server.URL)
+	alice.signIn(t, "/settings/tokens", "token", aliceSeedPlain)
+
+	// GET /settings/tokens shows scope selector and accessible owners (alice, acme), NOT bobsorg or bob.
+	r := alice.get(t, "/settings/tokens")
+	wantPage(t, r, "/settings/tokens", http.StatusOK,
+		`name="scope"`,
+		`Read &amp; Write`,
+		`Read-only (CI)`,
+		`name="owner"`,
+		`All accessible owners`,
+		`<option value="alice">alice</option>`,
+		`<option value="acme">acme</option>`,
+		`<th>Scope</th>`,
+		`<span class="badge">write</span>`,
+	)
+	if strings.Contains(r.body, `value="bobsorg"`) || strings.Contains(r.body, `value="bob"`) {
+		t.Fatalf("GET /settings/tokens leaked inaccessible owner in dropdown:\n%s", r.body)
+	}
+	csrf := tokensCSRF(t, r)
+
+	// 1. Create a read-only token restricted to org "acme".
+	readOrgResp := alice.post(t, "/settings/tokens", url.Values{
+		"csrf_token": {csrf},
+		"note":       {"ci-acme-read"},
+		"scope":      {"read"},
+		"owner":      {"acme"},
+		"expires":    {"720h"},
+	}, "Sec-Fetch-Site", "same-origin")
+	if readOrgResp.status != http.StatusOK {
+		t.Fatalf("create read+acme token = %d\n%s", readOrgResp.status, readOrgResp.body)
+	}
+	readOrgRaw := rawTokenRe.FindString(readOrgResp.body)
+	if readOrgRaw == "" {
+		t.Fatalf("missing raw token in response:\n%s", readOrgResp.body)
+	}
+	wantPage(t, readOrgResp, "/settings/tokens", http.StatusOK,
+		`ci-acme-read`,
+		`<span class="badge scope-read">read</span>`,
+		`<span class="badge">acme</span>`,
+	)
+
+	// 2. Create a write token restricted to alice's own account.
+	writeSelfResp := alice.post(t, "/settings/tokens", url.Values{
+		"csrf_token": {csrf},
+		"note":       {"self-write"},
+		"scope":      {"write"},
+		"owner":      {"alice"},
+		"expires":    {"never"},
+	}, "Sec-Fetch-Site", "same-origin")
+	if writeSelfResp.status != http.StatusOK {
+		t.Fatalf("create write+alice token = %d\n%s", writeSelfResp.status, writeSelfResp.body)
+	}
+	writeSelfRaw := rawTokenRe.FindString(writeSelfResp.body)
+	if writeSelfRaw == "" {
+		t.Fatalf("missing raw token in response:\n%s", writeSelfResp.body)
+	}
+
+	// Verify both tokens authenticate with the expected TokenScope and TokenOwnerID.
+	authn := auth.NewAuthenticator(env.meta, auth.Config{})
+	pReadOrg, err := authn.Authenticate(ctx, readOrgRaw)
+	if err != nil {
+		t.Fatalf("Authenticate(readOrgRaw): %v", err)
+	}
+	if pReadOrg.TokenScope != storage.TokenScopeRead || pReadOrg.TokenOwnerID != acmeOwner.ID {
+		t.Fatalf("pReadOrg = %+v, want scope=read owner=%s", pReadOrg, acmeOwner.ID)
+	}
+	pWriteSelf, err := authn.Authenticate(ctx, writeSelfRaw)
+	if err != nil {
+		t.Fatalf("Authenticate(writeSelfRaw): %v", err)
+	}
+	if pWriteSelf.TokenScope != storage.TokenScopeWrite || pWriteSelf.TokenOwnerID != aliceOwner.ID {
+		t.Fatalf("pWriteSelf = %+v, want scope=write owner=%s", pWriteSelf, aliceOwner.ID)
+	}
+
+	// Subsequent GET /settings/tokens shows both scope badges and owner names in the table.
+	listResp := alice.get(t, "/settings/tokens")
+	wantPage(t, listResp, "/settings/tokens", http.StatusOK,
+		`ci-acme-read`,
+		`self-write`,
+		`<span class="badge scope-read">read</span> <span class="badge">acme</span>`,
+		`<span class="badge">write</span> <span class="badge">alice</span>`,
+	)
+
+	// 3. Validation errors: invalid scope, unknown owner, inaccessible org, other user.
+	for _, tc := range []struct {
+		name  string
+		scope string
+		owner string
+	}{
+		{"invalid-scope", "admin", ""},
+		{"unknown-owner", "read", "doesnotexist"},
+		{"inaccessible-org", "read", "bobsorg"},
+		{"other-user", "read", "bob"},
+	} {
+		t.Run("validate/"+tc.name, func(t *testing.T) {
+			resp := alice.post(t, "/settings/tokens", url.Values{
+				"csrf_token": {csrf},
+				"note":       {"bad-" + tc.name},
+				"scope":      {tc.scope},
+				"owner":      {tc.owner},
+				"expires":    {"never"},
+			}, "Sec-Fetch-Site", "same-origin")
+			if resp.status != http.StatusBadRequest {
+				t.Fatalf("POST /settings/tokens (%s) = %d, want 400", tc.name, resp.status)
+			}
+		})
+	}
+
+	// 4. Restricted tokens (read-only or owner-scoped) must NOT be accepted for Web UI /login
+	// (preventing escalation to a full-scope browser session).
+	for _, tc := range []struct {
+		name string
+		tok  string
+	}{
+		{"read-org-token", readOrgRaw},
+		{"write-self-scoped-token", writeSelfRaw},
+	} {
+		t.Run("login-rejects/"+tc.name, func(t *testing.T) {
+			b := newBrowser(t, env.server.URL)
+			loginPage := b.get(t, "/login")
+			loginCSRF := csrfToken(t, loginPage)
+			resp := b.post(t, "/login", url.Values{
+				"csrf_token": {loginCSRF},
+				"token":      {tc.tok},
+			}, "Sec-Fetch-Site", "same-origin")
+			if resp.status != http.StatusUnauthorized {
+				t.Fatalf("POST /login with %s = %d, want 401", tc.name, resp.status)
+			}
+			if b.cookie(t, sessionCookieName) != "" {
+				t.Fatalf("POST /login with %s unexpectedly issued session cookie", tc.name)
+			}
+		})
 	}
 }

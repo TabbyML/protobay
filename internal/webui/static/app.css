@@ -123,6 +123,7 @@ h4 { font-size: 1rem; margin: 0 0 .4rem; }
 }
 .badge.private { color: var(--danger); border-color: var(--danger); }
 .badge.warn { color: var(--warn); border-color: var(--warn); }
+.badge.scope-read { color: var(--accent); border-color: var(--accent); }
 .description { margin: .2rem 0; }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 16px 0; overflow-x: auto; }
 .tabs a { padding: 8px 14px; color: var(--fg); border-bottom: 2px solid transparent; white-space: nowrap; }

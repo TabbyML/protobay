@@ -112,6 +112,42 @@ func TestCreateUserAndCreateTokenStoresOnlyHash(t *testing.T) {
 	}
 }
 
+func TestCreateTokenWithOptionsScopes(t *testing.T) {
+	ctx := context.Background()
+	store := newMemStore()
+
+	if _, err := auth.CreateUser(ctx, store, "alice", false); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
+	// Default empty scope becomes "write".
+	_, defTok, err := auth.CreateTokenWithOptions(ctx, store, "alice", auth.TokenOptions{Note: "default"})
+	if err != nil {
+		t.Fatalf("CreateTokenWithOptions default: %v", err)
+	}
+	if defTok.Scope != storage.TokenScopeWrite || defTok.OwnerID != "" {
+		t.Fatalf("default token = %+v, want scope=write owner_id=''", defTok)
+	}
+
+	// Explicit read scope + owner restriction.
+	_, scopedTok, err := auth.CreateTokenWithOptions(ctx, store, "alice", auth.TokenOptions{
+		Note:    "ci-read",
+		Scope:   storage.TokenScopeRead,
+		OwnerID: "org-acme",
+	})
+	if err != nil {
+		t.Fatalf("CreateTokenWithOptions scoped: %v", err)
+	}
+	if scopedTok.Scope != storage.TokenScopeRead || scopedTok.OwnerID != "org-acme" {
+		t.Fatalf("scoped token = %+v, want scope=read owner_id=org-acme", scopedTok)
+	}
+
+	// Invalid scope is rejected.
+	if _, _, err := auth.CreateTokenWithOptions(ctx, store, "alice", auth.TokenOptions{Scope: "admin"}); err == nil {
+		t.Fatal("CreateTokenWithOptions(invalid scope) succeeded, want error")
+	}
+}
+
 func TestCreateUserRejectsReservedNames(t *testing.T) {
 	ctx := context.Background()
 	store := newMemStore()

@@ -407,7 +407,7 @@ func TestUserSetPasswordAndTokenListRevokeCLI(t *testing.T) {
 	if len(lines) != 3 {
 		t.Fatalf("expected header + 2 token lines, got %d:\n%s", len(lines), listOut)
 	}
-	if lines[0] != "ID\tNOTE\tCREATED\tEXPIRES\tLAST_USED" {
+	if lines[0] != "ID\tNOTE\tSCOPE\tCREATED\tEXPIRES\tLAST_USED" {
 		t.Fatalf("unexpected header: %q", lines[0])
 	}
 	if !strings.Contains(listOut, "laptop") || !strings.Contains(listOut, "ci-bot") || !strings.Contains(listOut, "never") {
@@ -613,8 +613,11 @@ auth:
 	if fields[1] != "device login: buf-e2e" {
 		t.Fatalf("token note = %q, want %q", fields[1], "device login: buf-e2e")
 	}
-	if fields[4] == "never" {
-		t.Fatalf("expected LAST_USED to be updated after GetCurrentUser, got %q", fields[4])
+	if fields[2] != "write" {
+		t.Fatalf("token scope = %q, want %q", fields[2], "write")
+	}
+	if fields[5] == "never" {
+		t.Fatalf("expected LAST_USED to be updated after GetCurrentUser, got %q", fields[5])
 	}
 
 	out.Reset()
@@ -1375,5 +1378,129 @@ func TestUserReapDefaultGraceFromConfig(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(blobRoot, "shake256", yamlKey[:2], yamlKey)); err != nil {
 		t.Fatalf("fresh blob should be protected by storage.gc_grace=24h: %v", err)
+	}
+}
+
+func TestTokenCreateWithScopeAndOwnerCLI(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	dbPath := filepath.Join(tmp, "protobay.db")
+	blobRoot := filepath.Join(tmp, "blobs")
+	cfgPath := filepath.Join(tmp, "config.yaml")
+	cfgYAML := fmt.Sprintf("storage:\n  sqlite_path: %q\n  blob_root: %q\n", dbPath, blobRoot)
+	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	c := defaultCLI()
+	var out, errOut bytes.Buffer
+
+	// Create user alice and org acme.
+	if code := c.run(ctx, []string{"user", "create", "alice", "--config", cfgPath}, &out, &errOut); code != 0 {
+		t.Fatalf("user create alice exit=%d stderr=%q", code, errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := c.run(ctx, []string{"org", "create", "acme", "--owner", "alice", "--config", cfgPath}, &out, &errOut); code != 0 {
+		t.Fatalf("org create acme exit=%d stderr=%q", code, errOut.String())
+	}
+
+	// Invalid --scope => exit 2.
+	out.Reset()
+	errOut.Reset()
+	if code := c.run(ctx, []string{"token", "create", "--user", "alice", "--scope", "admin", "--config", cfgPath}, &out, &errOut); code != 2 {
+		t.Fatalf("invalid --scope exit=%d, want 2 (stderr=%q)", code, errOut.String())
+	}
+
+	// Unknown --owner => exit 1.
+	out.Reset()
+	errOut.Reset()
+	if code := c.run(ctx, []string{"token", "create", "--user", "alice", "--owner", "ghost", "--config", cfgPath}, &out, &errOut); code != 1 {
+		t.Fatalf("unknown --owner exit=%d, want 1 (stderr=%q)", code, errOut.String())
+	}
+
+	// Create 4 tokens: default, read-only, read-only+org, write+user.
+	mint := func(args ...string) string {
+		t.Helper()
+		out.Reset()
+		errOut.Reset()
+		full := append([]string{"token", "create", "--user", "alice", "--config", cfgPath}, args...)
+		if code := c.run(ctx, full, &out, &errOut); code != 0 {
+			t.Fatalf("token create %v exit=%d stderr=%q", args, code, errOut.String())
+		}
+		return strings.TrimSpace(out.String())
+	}
+	tokDefault := mint("--note", "default-write")
+	tokReadAll := mint("--note", "ci-read-all", "--scope", "read")
+	tokReadOrg := mint("--note", "ci-read-acme", "--scope", "read", "--owner", "acme")
+	tokWriteSelf := mint("--note", "self-write", "--scope", "write", "--owner", "alice")
+
+	// List tokens and check SCOPE column output.
+	out.Reset()
+	errOut.Reset()
+	if code := c.run(ctx, []string{"token", "list", "--user", "alice", "--config", cfgPath}, &out, &errOut); code != 0 {
+		t.Fatalf("token list exit=%d stderr=%q", code, errOut.String())
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 5 {
+		t.Fatalf("expected header + 4 tokens, got:\n%s", out.String())
+	}
+	if lines[0] != "ID\tNOTE\tSCOPE\tCREATED\tEXPIRES\tLAST_USED" {
+		t.Fatalf("header = %q", lines[0])
+	}
+	gotByNote := map[string]string{}
+	for _, line := range lines[1:] {
+		fields := strings.Split(line, "\t")
+		if len(fields) != 6 {
+			t.Fatalf("expected 6 columns, got %d: %q", len(fields), line)
+		}
+		gotByNote[fields[1]] = fields[2]
+	}
+	wantScopes := map[string]string{
+		"default-write": "write",
+		"ci-read-all":   "read",
+		"ci-read-acme":  "read (acme)",
+		"self-write":    "write (alice)",
+	}
+	for note, want := range wantScopes {
+		if got := gotByNote[note]; got != want {
+			t.Errorf("token %q SCOPE = %q, want %q", note, got, want)
+		}
+	}
+
+	// Authenticate each minted token and verify Principal.TokenScope & TokenOwnerID.
+	meta, err := sqlite.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("sqlite.Open: %v", err)
+	}
+	defer meta.Close()
+	aliceOwner, err := meta.GetOwnerByName(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	acmeOwner, err := meta.GetOwnerByName(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	authn := auth.NewAuthenticator(meta, auth.Config{})
+	for _, tc := range []struct {
+		name        string
+		raw         string
+		wantScope   string
+		wantOwnerID string
+	}{
+		{"default", tokDefault, storage.TokenScopeWrite, ""},
+		{"read-all", tokReadAll, storage.TokenScopeRead, ""},
+		{"read-acme", tokReadOrg, storage.TokenScopeRead, acmeOwner.ID},
+		{"write-alice", tokWriteSelf, storage.TokenScopeWrite, aliceOwner.ID},
+	} {
+		p, err := authn.Authenticate(ctx, tc.raw)
+		if err != nil {
+			t.Fatalf("Authenticate(%s): %v", tc.name, err)
+		}
+		if p.TokenScope != tc.wantScope || p.TokenOwnerID != tc.wantOwnerID {
+			t.Errorf("Authenticate(%s) = (scope=%q, owner=%q), want (%q, %q)",
+				tc.name, p.TokenScope, p.TokenOwnerID, tc.wantScope, tc.wantOwnerID)
+		}
 	}
 }

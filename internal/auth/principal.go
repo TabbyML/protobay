@@ -10,6 +10,13 @@ type Principal struct {
 	UserID   string
 	Username string
 	Admin    bool
+	// TokenScope is the authenticated API token's scope ("read" or "write").
+	// Empty means unrestricted user scope (session cookies, bootstrap admin token,
+	// or legacy/default write tokens).
+	TokenScope string
+	// TokenOwnerID optionally restricts an API token to a single owner ID
+	// (empty = all owners the user can access).
+	TokenOwnerID string
 }
 
 // Authenticated reports whether p represents an authenticated user.

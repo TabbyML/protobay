@@ -8,6 +8,10 @@
   {{if .Created}}
   <section class="card token-created" role="status">
     <h2>Token created{{if .Created.Note}} — {{.Created.Note}}{{end}}</h2>
+    <p class="badges">
+      <span class="badge{{if eq .Created.Scope "read"}} scope-read{{end}}">{{.Created.Scope}}</span>
+      {{if .Created.OwnerName}}<span class="badge">{{.Created.OwnerName}}</span>{{end}}
+    </p>
     <p>Copy this token now — it will not be shown again.</p>
     {{template "copyblock" .Created.Token}}
     <p>Sign in with the <code>buf</code> CLI:</p>
@@ -21,6 +25,18 @@
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <label for="token-note">Note <span class="muted">(optional)</span></label>
       <input id="token-note" name="note" type="text" maxlength="200" placeholder="e.g. laptop, ci" value="{{.Note}}">
+      <label for="token-scope">Scope</label>
+      <select id="token-scope" name="scope">
+        <option value="write"{{if ne .Scope "read"}} selected{{end}}>Read &amp; Write</option>
+        <option value="read"{{if eq .Scope "read"}} selected{{end}}>Read-only (CI)</option>
+      </select>
+      <label for="token-owner">Owner restriction <span class="muted">(optional)</span></label>
+      <select id="token-owner" name="owner">
+        <option value=""{{if eq .Owner ""}} selected{{end}}>All accessible owners</option>
+        {{range .AccessibleOwners}}
+        <option value="{{.}}"{{if eq . $.Owner}} selected{{end}}>{{.}}</option>
+        {{end}}
+      </select>
       <label for="token-expires">Expiration</label>
       <select id="token-expires" name="expires">
         <option value="720h"{{if eq .Expires "720h"}} selected{{end}}>30 days</option>
@@ -43,6 +59,7 @@
           <tr>
             <th>ID</th>
             <th>Note</th>
+            <th>Scope</th>
             <th>Created</th>
             <th>Expires</th>
             <th>Last used</th>
@@ -54,6 +71,7 @@
           <tr>
             <td><code>{{.ID}}</code></td>
             <td>{{if .Note}}{{.Note}}{{else}}<span class="muted">—</span>{{end}}</td>
+            <td><span class="badge{{if eq .Scope "read"}} scope-read{{end}}">{{.Scope}}</span>{{if .OwnerName}} <span class="badge">{{.OwnerName}}</span>{{end}}</td>
             <td>{{.Created}}</td>
             <td>{{.Expires}}{{if .Expired}} <span class="badge warn">expired</span>{{end}}</td>
             <td>{{.LastUsed}}</td>

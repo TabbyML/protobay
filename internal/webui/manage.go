@@ -593,7 +593,7 @@ func (h *Handler) resolveManagedOrg(w http.ResponseWriter, r *http.Request) (sto
 			role = mem.Role
 		}
 	}
-	if err := auth.CanManageOrg(p, role); err != nil {
+	if err := auth.CanManageOrg(p, org.ID, role); err != nil {
 		h.renderPermissionDenied(w, r)
 		return storage.Owner{}, false
 	}

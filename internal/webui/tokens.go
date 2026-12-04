@@ -23,27 +23,34 @@ const (
 // stored token hashes; Created is populated only on the single POST response
 // that minted a new token.
 type tokensData struct {
-	CSRFToken string
-	Note      string
-	Expires   string
-	Error     string
-	Created   *createdToken
-	Tokens    []tokenRow
+	CSRFToken        string
+	Note             string
+	Expires          string
+	Scope            string
+	Owner            string
+	AccessibleOwners []string
+	Error            string
+	Created          *createdToken
+	Tokens           []tokenRow
 }
 
 type createdToken struct {
-	Token   string
-	Note    string
-	Command string
+	Token     string
+	Note      string
+	Scope     string
+	OwnerName string
+	Command   string
 }
 
 type tokenRow struct {
-	ID       string
-	Note     string
-	Created  string
-	Expires  string
-	LastUsed string
-	Expired  bool
+	ID        string
+	Note      string
+	Scope     string
+	OwnerName string
+	Created   string
+	Expires   string
+	LastUsed  string
+	Expired   bool
 }
 
 func (h *Handler) tokensPage(w http.ResponseWriter, r *http.Request) {
@@ -58,14 +65,22 @@ func (h *Handler) tokensPage(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) renderTokens(w http.ResponseWriter, r *http.Request, status int, data tokensData) {
 	w.Header().Set("Cache-Control", "no-store")
-	p := auth.FromContext(r.Context())
-	v := viewerFrom(r.Context())
-	tokens, err := h.meta.ListTokensForUser(r.Context(), p.UserID)
+	ctx := r.Context()
+	p := auth.FromContext(ctx)
+	v := viewerFrom(ctx)
+	tokens, err := h.meta.ListTokensForUser(ctx, p.UserID)
 	if err != nil {
-		h.logger.ErrorContext(r.Context(), "webui list tokens failed", "user_id", p.UserID, "error", err)
+		h.logger.ErrorContext(ctx, "webui list tokens failed", "user_id", p.UserID, "error", err)
 		h.renderError(w, r, http.StatusInternalServerError)
 		return
 	}
+	accessibleOwners, err := h.writableOwners(ctx, p)
+	if err != nil {
+		h.logger.ErrorContext(ctx, "webui list accessible owners failed", "user_id", p.UserID, "error", err)
+		h.renderError(w, r, http.StatusInternalServerError)
+		return
+	}
+	ownerNames := make(map[string]string)
 	now := h.sessions.now().UTC()
 	rows := make([]tokenRow, 0, len(tokens))
 	for _, tok := range tokens {
@@ -79,16 +94,43 @@ func (h *Handler) renderTokens(w http.ResponseWriter, r *http.Request, status in
 		if tok.LastUsedTime != nil {
 			lastUsed = fmtTime(*tok.LastUsedTime)
 		}
+		scope := tok.Scope
+		if scope == "" {
+			scope = storage.TokenScopeWrite
+		}
+		var ownerName string
+		if tok.OwnerID != "" {
+			var ok bool
+			if ownerName, ok = ownerNames[tok.OwnerID]; !ok {
+				o, err := h.meta.GetOwnerByID(ctx, tok.OwnerID)
+				if err == nil {
+					ownerName = o.Name
+				} else if errors.Is(err, storage.ErrNotFound) {
+					ownerName = tok.OwnerID
+				} else {
+					h.logger.ErrorContext(ctx, "webui lookup token owner failed", "owner_id", tok.OwnerID, "error", err)
+					h.renderError(w, r, http.StatusInternalServerError)
+					return
+				}
+				ownerNames[tok.OwnerID] = ownerName
+			}
+		}
 		rows = append(rows, tokenRow{
-			ID:       tok.ID,
-			Note:     tok.Note,
-			Created:  fmtTime(tok.CreateTime),
-			Expires:  expires,
-			LastUsed: lastUsed,
-			Expired:  expired,
+			ID:        tok.ID,
+			Note:      tok.Note,
+			Scope:     scope,
+			OwnerName: ownerName,
+			Created:   fmtTime(tok.CreateTime),
+			Expires:   expires,
+			LastUsed:  lastUsed,
+			Expired:   expired,
 		})
 	}
+	if data.Scope == "" {
+		data.Scope = storage.TokenScopeWrite
+	}
 	data.CSRFToken = h.sessions.tokensCSRFToken(v.session)
+	data.AccessibleOwners = accessibleOwners
 	data.Tokens = rows
 	h.render(w, r, status, "tokens", "API tokens", data)
 }
@@ -99,8 +141,9 @@ func (h *Handler) tokenCreateSubmit(w http.ResponseWriter, r *http.Request) {
 		h.renderError(w, r, http.StatusForbidden)
 		return
 	}
-	p := auth.FromContext(r.Context())
-	v := viewerFrom(r.Context())
+	ctx := r.Context()
+	p := auth.FromContext(ctx)
+	v := viewerFrom(ctx)
 	if !p.Authenticated() || v.Username == "" {
 		h.redirect(w, r, "/login?next="+url.QueryEscape(tokensPath))
 		return
@@ -117,31 +160,77 @@ func (h *Handler) tokenCreateSubmit(w http.ResponseWriter, r *http.Request) {
 
 	note := strings.TrimSpace(r.PostForm.Get("note"))
 	expiresRaw := strings.TrimSpace(r.PostForm.Get("expires"))
+	scopeRaw := strings.TrimSpace(r.PostForm.Get("scope"))
+	ownerRaw := strings.TrimSpace(r.PostForm.Get("owner"))
+	formData := tokensData{
+		Note:    note,
+		Expires: expiresRaw,
+		Scope:   scopeRaw,
+		Owner:   ownerRaw,
+	}
 	if len(note) > maxTokenNoteBytes {
-		h.renderTokens(w, r, http.StatusBadRequest, tokensData{
-			Note:    note,
-			Expires: expiresRaw,
-			Error:   "Note must be 200 characters or fewer.",
-		})
+		formData.Error = "Note must be 200 characters or fewer."
+		h.renderTokens(w, r, http.StatusBadRequest, formData)
 		return
 	}
 	expiresIn, err := parseTokenExpiry(expiresRaw)
 	if err != nil {
-		h.renderTokens(w, r, http.StatusBadRequest, tokensData{
-			Note:    note,
-			Expires: expiresRaw,
-			Error:   "Invalid expiration duration.",
-		})
+		formData.Error = "Invalid expiration duration."
+		h.renderTokens(w, r, http.StatusBadRequest, formData)
+		return
+	}
+	scope, err := auth.ValidateTokenScope(scopeRaw)
+	if err != nil {
+		formData.Error = "Invalid token scope."
+		h.renderTokens(w, r, http.StatusBadRequest, formData)
 		return
 	}
 
-	plaintext, tok, err := auth.CreateToken(r.Context(), h.meta, p.Username, note, expiresIn)
+	var ownerID, ownerName string
+	if ownerRaw != "" {
+		owner, err := h.meta.GetOwnerByName(ctx, ownerRaw)
+		if errors.Is(err, storage.ErrNotFound) {
+			formData.Error = "Selected owner was not found."
+			h.renderTokens(w, r, http.StatusBadRequest, formData)
+			return
+		}
+		if err != nil {
+			h.logger.ErrorContext(ctx, "webui lookup owner for token failed", "user_id", p.UserID, "owner", ownerRaw, "error", err)
+			h.renderError(w, r, http.StatusInternalServerError)
+			return
+		}
+		if !p.Admin && owner.ID != p.UserID {
+			if owner.Kind != storage.OwnerKindOrganization {
+				formData.Error = "Selected owner is not accessible to your account."
+				h.renderTokens(w, r, http.StatusBadRequest, formData)
+				return
+			}
+			if _, err := h.meta.GetOrgMember(ctx, owner.ID, p.UserID); errors.Is(err, storage.ErrNotFound) {
+				formData.Error = "Selected owner is not accessible to your account."
+				h.renderTokens(w, r, http.StatusBadRequest, formData)
+				return
+			} else if err != nil {
+				h.logger.ErrorContext(ctx, "webui lookup org membership for token failed", "user_id", p.UserID, "owner_id", owner.ID, "error", err)
+				h.renderError(w, r, http.StatusInternalServerError)
+				return
+			}
+		}
+		ownerID = owner.ID
+		ownerName = owner.Name
+	}
+
+	plaintext, tok, err := auth.CreateTokenWithOptions(ctx, h.meta, p.Username, auth.TokenOptions{
+		Note:      note,
+		ExpiresIn: expiresIn,
+		Scope:     scope,
+		OwnerID:   ownerID,
+	})
 	if err != nil {
-		h.logger.ErrorContext(r.Context(), "webui create token failed", "user_id", p.UserID, "error", err)
+		h.logger.ErrorContext(ctx, "webui create token failed", "user_id", p.UserID, "error", err)
 		h.renderError(w, r, http.StatusInternalServerError)
 		return
 	}
-	h.logger.InfoContext(r.Context(), "webui token created", "user_id", p.UserID, "token_id", tok.ID)
+	h.logger.InfoContext(ctx, "webui token created", "user_id", p.UserID, "token_id", tok.ID, "scope", tok.Scope, "owner_id", tok.OwnerID)
 
 	host := h.opts.PublicHost
 	if host == "" {
@@ -150,9 +239,11 @@ func (h *Handler) tokenCreateSubmit(w http.ResponseWriter, r *http.Request) {
 	cmd := fmt.Sprintf("echo '%s' | buf registry login %s --token-stdin", plaintext, host)
 	h.renderTokens(w, r, http.StatusOK, tokensData{
 		Created: &createdToken{
-			Token:   plaintext,
-			Note:    note,
-			Command: cmd,
+			Token:     plaintext,
+			Note:      note,
+			Scope:     tok.Scope,
+			OwnerName: ownerName,
+			Command:   cmd,
 		},
 	})
 }

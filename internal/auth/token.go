@@ -79,15 +79,53 @@ func CreateUser(ctx context.Context, meta storage.MetadataStore, username string
 	return u, nil
 }
 
-// CreateToken mints a bearer token for the named user and stores only its
-// SHA-256 hash in meta. A zero expiresIn creates a non-expiring token.
+// TokenOptions configures optional metadata, lifetime, scope, and owner
+// restriction when minting a bearer token.
+type TokenOptions struct {
+	Note      string
+	ExpiresIn time.Duration
+	Scope     string // "" defaults to storage.TokenScopeWrite
+	OwnerID   string // "" = all owners accessible to the user
+}
+
+// ValidateTokenScope normalizes and validates a token scope string. Empty
+// defaults to storage.TokenScopeWrite.
+func ValidateTokenScope(scope string) (string, error) {
+	s := strings.ToLower(strings.TrimSpace(scope))
+	if s == "" {
+		return storage.TokenScopeWrite, nil
+	}
+	if s != storage.TokenScopeRead && s != storage.TokenScopeWrite {
+		return "", fmt.Errorf("auth: invalid token scope %q (must be %q or %q)", scope, storage.TokenScopeRead, storage.TokenScopeWrite)
+	}
+	return s, nil
+}
+
+// CreateToken mints a bearer token for the named user with default write scope
+// and stores only its SHA-256 hash in meta. A zero expiresIn creates a
+// non-expiring token.
 func CreateToken(ctx context.Context, meta storage.MetadataStore, username, note string, expiresIn time.Duration) (plaintext string, tok storage.Token, err error) {
+	return CreateTokenWithOptions(ctx, meta, username, TokenOptions{
+		Note:      note,
+		ExpiresIn: expiresIn,
+		Scope:     storage.TokenScopeWrite,
+	})
+}
+
+// CreateTokenWithOptions mints a bearer token for the named user with the given
+// options and stores only its SHA-256 hash in meta. A zero ExpiresIn creates a
+// non-expiring token.
+func CreateTokenWithOptions(ctx context.Context, meta storage.MetadataStore, username string, opts TokenOptions) (plaintext string, tok storage.Token, err error) {
 	username = strings.TrimSpace(username)
 	if username == "" {
 		return "", storage.Token{}, errors.New("auth: username must not be empty")
 	}
-	if expiresIn < 0 {
+	if opts.ExpiresIn < 0 {
 		return "", storage.Token{}, errors.New("auth: token expiry duration must not be negative")
+	}
+	scope, err := ValidateTokenScope(opts.Scope)
+	if err != nil {
+		return "", storage.Token{}, err
 	}
 
 	user, err := meta.GetUserByUsername(ctx, username)
@@ -102,8 +140,8 @@ func CreateToken(ctx context.Context, meta storage.MetadataStore, username, note
 
 	now := time.Now().UTC()
 	var expireTime *time.Time
-	if expiresIn > 0 {
-		exp := now.Add(expiresIn)
+	if opts.ExpiresIn > 0 {
+		exp := now.Add(opts.ExpiresIn)
 		expireTime = &exp
 	}
 
@@ -111,7 +149,9 @@ func CreateToken(ctx context.Context, meta storage.MetadataStore, username, note
 		ID:         storage.NewID(),
 		UserID:     user.ID,
 		Hash:       hash,
-		Note:       note,
+		Note:       opts.Note,
+		Scope:      scope,
+		OwnerID:    strings.TrimSpace(opts.OwnerID),
 		CreateTime: now,
 		ExpireTime: expireTime,
 	}

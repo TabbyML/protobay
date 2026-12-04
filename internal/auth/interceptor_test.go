@@ -377,3 +377,60 @@ func TestInterceptorStreamingHandler(t *testing.T) {
 		t.Fatalf("invalid stream code = %v, want CodeUnauthenticated", got)
 	}
 }
+
+func TestAuthenticatePopulatesTokenScopeAndOwnerID(t *testing.T) {
+	ctx := context.Background()
+	store := newMemStore()
+
+	if _, err := auth.EnsureAdmin(ctx, store, "root"); err != nil {
+		t.Fatalf("EnsureAdmin: %v", err)
+	}
+	if _, err := auth.CreateUser(ctx, store, "alice", false); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
+	readTok, _, err := auth.CreateTokenWithOptions(ctx, store, "alice", auth.TokenOptions{
+		Note:    "ci-read",
+		Scope:   storage.TokenScopeRead,
+		OwnerID: "org-acme",
+	})
+	if err != nil {
+		t.Fatalf("CreateTokenWithOptions read: %v", err)
+	}
+	writeTok, _, err := auth.CreateToken(ctx, store, "alice", "default-write", 0)
+	if err != nil {
+		t.Fatalf("CreateToken write: %v", err)
+	}
+
+	const bootstrapSecret = "bootstrap-secret"
+	authn := auth.NewAuthenticator(store, auth.Config{
+		AdminToken:    bootstrapSecret,
+		AdminUsername: "root",
+		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+
+	pRead, err := authn.Authenticate(ctx, readTok)
+	if err != nil {
+		t.Fatalf("Authenticate(readTok): %v", err)
+	}
+	if pRead.TokenScope != storage.TokenScopeRead || pRead.TokenOwnerID != "org-acme" {
+		t.Fatalf("readTok principal = %+v, want TokenScope=read TokenOwnerID=org-acme", pRead)
+	}
+
+	pWrite, err := authn.Authenticate(ctx, writeTok)
+	if err != nil {
+		t.Fatalf("Authenticate(writeTok): %v", err)
+	}
+	if pWrite.TokenScope != storage.TokenScopeWrite || pWrite.TokenOwnerID != "" {
+		t.Fatalf("writeTok principal = %+v, want TokenScope=write TokenOwnerID=''", pWrite)
+	}
+
+	// Bootstrap admin token has full user scope (empty TokenScope and TokenOwnerID).
+	pAdmin, err := authn.Authenticate(ctx, bootstrapSecret)
+	if err != nil {
+		t.Fatalf("Authenticate(bootstrap): %v", err)
+	}
+	if !pAdmin.Admin || pAdmin.TokenScope != "" || pAdmin.TokenOwnerID != "" {
+		t.Fatalf("bootstrap principal = %+v, want Admin=true and empty scope/owner", pAdmin)
+	}
+}

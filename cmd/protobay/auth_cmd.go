@@ -31,7 +31,7 @@ const (
   protobay user reap --older-than <duration> [--dry-run] [--yes] [--grace <duration>] [--config <path>]
 `
 	tokenUsage = `Usage:
-  protobay token create --user <name> [--note <text>] [--expires <duration>] [--config <path>]
+  protobay token create --user <name> [--note <text>] [--expires <duration>] [--scope read|write] [--owner <owner-name>] [--config <path>]
   protobay token list --user <name> [--config <path>]
   protobay token revoke <token-id> [--user <name>] [--config <path>]
 `
@@ -516,6 +516,8 @@ func (c cli) runTokenCreate(ctx context.Context, args []string, stdout, stderr i
 	username := flags.String("user", "", "username to mint a token for")
 	note := flags.String("note", "", "optional token description")
 	expiresStr := flags.String("expires", "", "optional lifetime duration (e.g. 720h)")
+	scopeStr := flags.String("scope", storage.TokenScopeWrite, "token scope: read or write")
+	ownerName := flags.String("owner", "", "optional owner name to restrict token access to")
 
 	pos, err := parseFlagsInterspersed(flags, args)
 	if err != nil {
@@ -523,6 +525,12 @@ func (c cli) runTokenCreate(ctx context.Context, args []string, stdout, stderr i
 	}
 	if len(pos) != 0 || *username == "" {
 		fmt.Fprint(stderr, tokenUsage)
+		return 2
+	}
+
+	scope, err := auth.ValidateTokenScope(*scopeStr)
+	if err != nil {
+		fmt.Fprintf(stderr, "protobay: invalid --scope %q (must be \"read\" or \"write\")\n", *scopeStr)
 		return 2
 	}
 
@@ -541,7 +549,26 @@ func (c cli) runTokenCreate(ctx context.Context, args []string, stdout, stderr i
 	}
 	defer meta.Close()
 
-	plaintext, _, err := auth.CreateToken(ctx, meta, *username, *note, expiresIn)
+	var ownerID string
+	if trimmedOwner := strings.TrimSpace(*ownerName); trimmedOwner != "" {
+		owner, err := meta.GetOwnerByName(ctx, trimmedOwner)
+		if err != nil {
+			if errors.Is(err, storage.ErrNotFound) {
+				fmt.Fprintf(stderr, "protobay: owner %q not found\n", trimmedOwner)
+			} else {
+				fmt.Fprintf(stderr, "protobay: lookup owner %q: %v\n", trimmedOwner, err)
+			}
+			return 1
+		}
+		ownerID = owner.ID
+	}
+
+	plaintext, _, err := auth.CreateTokenWithOptions(ctx, meta, *username, auth.TokenOptions{
+		Note:      *note,
+		ExpiresIn: expiresIn,
+		Scope:     scope,
+		OwnerID:   ownerID,
+	})
 	if err != nil {
 		fmt.Fprintf(stderr, "protobay: %v\n", err)
 		return 1
@@ -582,11 +609,32 @@ func (c cli) runTokenList(ctx context.Context, args []string, stdout, stderr io.
 		return 1
 	}
 
-	fmt.Fprintln(stdout, "ID\tNOTE\tCREATED\tEXPIRES\tLAST_USED")
+	ownerNames := make(map[string]string)
+	fmt.Fprintln(stdout, "ID\tNOTE\tSCOPE\tCREATED\tEXPIRES\tLAST_USED")
 	for _, tok := range tokens {
 		note := tok.Note
 		if note == "" {
 			note = "-"
+		}
+		scope := tok.Scope
+		if scope == "" {
+			scope = storage.TokenScopeWrite
+		}
+		if tok.OwnerID != "" {
+			ownerLabel, ok := ownerNames[tok.OwnerID]
+			if !ok {
+				o, err := meta.GetOwnerByID(ctx, tok.OwnerID)
+				if err == nil {
+					ownerLabel = o.Name
+				} else if errors.Is(err, storage.ErrNotFound) {
+					ownerLabel = tok.OwnerID
+				} else {
+					fmt.Fprintf(stderr, "protobay: lookup owner %q: %v\n", tok.OwnerID, err)
+					return 1
+				}
+				ownerNames[tok.OwnerID] = ownerLabel
+			}
+			scope = fmt.Sprintf("%s (%s)", scope, ownerLabel)
 		}
 		expires := "never"
 		if tok.ExpireTime != nil {
@@ -596,9 +644,10 @@ func (c cli) runTokenList(ctx context.Context, args []string, stdout, stderr io.
 		if tok.LastUsedTime != nil {
 			lastUsed = tok.LastUsedTime.UTC().Format(time.RFC3339)
 		}
-		fmt.Fprintf(stdout, "%s\t%s\t%s\t%s\t%s\n",
+		fmt.Fprintf(stdout, "%s\t%s\t%s\t%s\t%s\t%s\n",
 			tok.ID,
 			note,
+			scope,
 			tok.CreateTime.UTC().Format(time.RFC3339),
 			expires,
 			lastUsed,
