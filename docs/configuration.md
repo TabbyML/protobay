@@ -120,7 +120,7 @@ To back up:
 
 - **SQLite + FS:** stop the server and copy `storage.data_dir`, or take a consistent online
   snapshot with `sqlite3 protobay.db ".backup backup.db"` (or `VACUUM INTO`; see
-  [`docs/deploy.md`](deploy.md#12-backups)) and copy `blobs/` separately.
+  [`examples/deploy/digitalocean/README.md`](../examples/deploy/digitalocean/README.md#12-backups)) and copy `blobs/` separately.
 - **PostgreSQL + S3:** back up the database with `pg_dump` and rely on S3 bucket versioning
   or replication. Because blobs are immutable and content-addressed, a blob backup taken after
   the database backup is always consistent with it.

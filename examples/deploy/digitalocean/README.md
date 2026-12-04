@@ -13,14 +13,14 @@ Example files shipped with the repository and referenced below:
 
 | File | Purpose |
 |---|---|
-| [`examples/deploy/digitalocean/Caddyfile`](../examples/deploy/digitalocean/Caddyfile) | Caddy site: automatic TLS + h2c reverse proxy |
-| [`examples/deploy/digitalocean/protobay.service`](../examples/deploy/digitalocean/protobay.service) | systemd unit for `protobay serve` |
-| [`examples/deploy/digitalocean/backup.sh`](../examples/deploy/digitalocean/backup.sh) | SQLite `VACUUM INTO` + blob archive |
+| [`examples/deploy/digitalocean/Caddyfile`](Caddyfile) | Caddy site: automatic TLS + h2c reverse proxy |
+| [`examples/deploy/digitalocean/protobay.service`](protobay.service) | systemd unit for `protobay serve` |
+| [`examples/deploy/digitalocean/backup.sh`](backup.sh) | SQLite `VACUUM INTO` + blob archive |
 
 Looking for container or Kubernetes deployments instead?
 
-- **Docker Compose stack (PostgreSQL + MinIO + Caddy):** [`examples/deploy/docker-compose/`](../examples/deploy/docker-compose/)
-- **Kubernetes minimal Helm chart:** [`charts/protobay/`](../charts/protobay/)
+- **Docker Compose stack (PostgreSQL + MinIO + Caddy):** [`examples/deploy/docker-compose/`](../docker-compose/)
+- **Kubernetes minimal Helm chart:** [`charts/protobay/`](../../../charts/protobay/)
 
 ## 0. Prerequisites
 
@@ -340,7 +340,7 @@ buf registry login registry.example.com
 
 ## 12. Backups
 
-[`examples/deploy/digitalocean/backup.sh`](../examples/deploy/digitalocean/backup.sh) takes a consistent online SQLite snapshot with
+[`examples/deploy/digitalocean/backup.sh`](backup.sh) takes a consistent online SQLite snapshot with
 `VACUUM INTO` and archives the blob directory; it is safe to run while the server is live.
 Install it and run it once:
 

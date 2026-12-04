@@ -10,7 +10,7 @@
 
 [Unit]
 Description=protobay Buf Schema Registry
-Documentation=https://github.com/TabbyML/protobay/blob/main/docs/deploy.md
+Documentation=https://github.com/TabbyML/protobay/blob/main/examples/deploy/digitalocean/README.md
 After=network-online.target
 Wants=network-online.target
 

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/favicon.svg" alt="protobay" width="56" height="56">
+<img src="site/assets/favicon.svg" alt="protobay" width="56" height="56">
 
 # protobay
 
@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://demo.protobay.dev">
-    <img src="docs/assets/module.png" alt="protobay Web UI module overview" width="840">
+    <img src="site/assets/module.png" alt="protobay Web UI module overview" width="840">
   </a>
   <br>
   <sub>Explore schemas, generated API docs, commit diffs, and dependency graphs in the <a href="https://demo.protobay.dev">live demo</a>.</sub>
@@ -91,7 +91,7 @@ buf breaking . --against-registry
 
 - **Docker Compose (PostgreSQL + MinIO + Caddy):** [`examples/deploy/docker-compose/`](examples/deploy/docker-compose/) — turnkey stateless stack with automatic TLS and `h2c` proxying.
 - **Kubernetes (Helm):** [`charts/protobay/`](charts/protobay/) — Helm chart wired to PostgreSQL, S3-compatible blobs, probes, and `h2c` Ingress.
-- **Single VM + Caddy (systemd + backups):** [`docs/deploy.md`](docs/deploy.md) — step-by-step runbook with systemd unit, Caddyfile, and online SQLite backup scripts.
+- **Single VM + Caddy (systemd + backups):** [`examples/deploy/digitalocean/README.md`](examples/deploy/digitalocean/README.md) — step-by-step runbook with systemd unit, Caddyfile, and online SQLite backup scripts.
 
 ## Documentation
 
@@ -99,7 +99,7 @@ buf breaking . --against-registry
 |---|---|
 | [`docs/configuration.md`](docs/configuration.md) | Storage (SQLite/Postgres, FS/S3), TLS/h2c, SSO (OIDC/OAuth2/GitHub + group sync), scoped tokens, upstreams, webhooks, observability, hardening & env vars |
 | [`docs/cli-and-api.md`](docs/cli-and-api.md) | Complete `protobay` CLI reference, `buf` workflows, Web UI routes, supported Buf ConnectRPC services, JSON/HTTP endpoints & architecture |
-| [`docs/deploy.md`](docs/deploy.md) | Production single-VM deployment runbook with systemd, Caddy TLS/`h2c`, backups, and restore |
+| [`examples/deploy/digitalocean/README.md`](examples/deploy/digitalocean/README.md) | Production single-VM deployment runbook with systemd, Caddy TLS/`h2c`, backups, and restore |
 | [`config.example.yaml`](config.example.yaml) | Fully commented YAML configuration template with every key and built-in default |
 | [`examples/deploy/docker-compose/README.md`](examples/deploy/docker-compose/README.md) | 60-second Docker Compose quickstart with PostgreSQL, MinIO, and Caddy |
 
