@@ -44,7 +44,7 @@ func HashToken(plaintext string) []byte {
 var reservedOwnerNames = map[string]bool{
 	"api": true, "oauth2": true, "static": true, "healthz": true, "readyz": true,
 	"buf": true, "admin-api": true, "login": true, "logout": true, "settings": true,
-	"new": true,
+	"new": true, "search": true,
 }
 
 // IsReservedOwnerName reports whether name (case-insensitive) is reserved and

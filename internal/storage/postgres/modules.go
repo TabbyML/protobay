@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/icycodes/protobay/internal/storage"
 )
@@ -86,6 +87,58 @@ func (s *Store) ListModules(ctx context.Context, q storage.ListModulesQuery) ([]
 		out = out[:limit]
 	}
 	return out, next, nil
+}
+
+// SearchModules returns modules matching query case-insensitively on owner name,
+// module name, "owner/module", or description, ordered by lower(owner), lower(module), id.
+func (s *Store) SearchModules(ctx context.Context, query string, limit int) ([]storage.ModuleSearchResult, error) {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = storage.DefaultPageSize
+	}
+	if limit > storage.MaxPageSize {
+		limit = storage.MaxPageSize
+	}
+	pattern := "%" + storage.EscapeLike(strings.ToLower(q)) + "%"
+	const sqlQuery = `SELECT m.id, m.owner_id, m.name, m.visibility, m.state, m.description, m.url,
+  m.default_label_name, m.create_time, m.update_time, o.name
+FROM modules m
+JOIN owners o ON o.id = m.owner_id
+WHERE lower(o.name) LIKE $1 ESCAPE '\'
+   OR lower(m.name) LIKE $1 ESCAPE '\'
+   OR lower(m.description) LIKE $1 ESCAPE '\'
+   OR lower(o.name || '/' || m.name) LIKE $1 ESCAPE '\'
+ORDER BY lower(o.name) ASC, lower(m.name) ASC, m.id ASC
+LIMIT $2`
+	rows, err := s.q.Query(ctx, sqlQuery, pattern, limit)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: search modules: %w", err)
+	}
+	defer rows.Close()
+	var out []storage.ModuleSearchResult
+	for rows.Next() {
+		var (
+			res            storage.ModuleSearchResult
+			create, update int64
+		)
+		if err := rows.Scan(
+			&res.ID, &res.OwnerID, &res.Name, &res.Visibility, &res.State,
+			&res.Description, &res.URL, &res.DefaultLabelName, &create, &update,
+			&res.OwnerName,
+		); err != nil {
+			return nil, mapReadErr(err)
+		}
+		res.CreateTime = fromMicros(create)
+		res.UpdateTime = fromMicros(update)
+		out = append(out, res)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: search modules: %w", err)
+	}
+	return out, nil
 }
 
 // UpdateModule persists Name, Visibility, State, Description, URL, DefaultLabelName and UpdateTime.

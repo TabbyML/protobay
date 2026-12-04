@@ -75,6 +75,12 @@ func New(meta storage.MetadataStore, blobs storage.BlobStore, opts Options) *Ser
 	}
 }
 
+// AllowAnonymousRead reports whether unauthenticated callers may read public
+// modules and owners.
+func (s *Service) AllowAnonymousRead() bool {
+	return s.opts.AllowAnonymousRead
+}
+
 // RestrictPublicToAdmins reports whether creating public modules or switching
 // a module's visibility to public is restricted to site administrators.
 func (s *Service) RestrictPublicToAdmins() bool {

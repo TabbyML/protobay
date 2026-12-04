@@ -129,6 +129,100 @@ func testListModules(t *testing.T, s storage.MetadataStore) {
 	}
 }
 
+func testSearchModules(t *testing.T, s storage.MetadataStore) {
+	ctx := context.Background()
+	acme := mustCreateOrg(t, s, "Acme", baseTime)
+	beta := mustCreateUser(t, s, "beta")
+
+	mk := func(ownerID, name, desc string, vis storage.Visibility) storage.Module {
+		t.Helper()
+		m := storage.Module{
+			ID: storage.NewID(), OwnerID: ownerID, Name: name, Visibility: vis,
+			State: storage.ModuleStateActive, Description: desc, DefaultLabelName: "main",
+			CreateTime: baseTime, UpdateTime: baseTime,
+		}
+		if err := s.CreateModule(ctx, m); err != nil {
+			t.Fatalf("CreateModule(%s): %v", name, err)
+		}
+		return m
+	}
+
+	mWeather := mk(acme.ID, "weather", "Forecasts with 100% accuracy", storage.VisibilityPublic)
+	mGeo := mk(acme.ID, "geo_core", `WGS84 coordinates a\b`, storage.VisibilityPublic)
+	mGeoOther := mk(acme.ID, "geoXcore", "Coordinates without underscore", storage.VisibilityPrivate)
+	mBilling := mk(beta.ID, "billing", "Invoice APIs for ACME partners", storage.VisibilityPublic)
+
+	// Empty and whitespace queries return no results.
+	for _, q := range []string{"", "   \t\n  "} {
+		got, err := s.SearchModules(ctx, q, 10)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("SearchModules(%q) = %+v, %v; want empty", q, got, err)
+		}
+	}
+
+	names := func(rs []storage.ModuleSearchResult) []string {
+		out := make([]string, len(rs))
+		for i, r := range rs {
+			out[i] = r.OwnerName + "/" + r.Name
+		}
+		return out
+	}
+
+	// Case-insensitive owner name and description match, deterministic order.
+	got, err := s.SearchModules(ctx, "ACME", 0)
+	if err != nil {
+		t.Fatalf("SearchModules(ACME): %v", err)
+	}
+	wantAcme := []string{"Acme/geo_core", "Acme/geoXcore", "Acme/weather", "beta/billing"}
+	if !reflect.DeepEqual(names(got), wantAcme) {
+		t.Fatalf("SearchModules(ACME) = %v, want %v", names(got), wantAcme)
+	}
+
+	// Limit is respected.
+	limited, err := s.SearchModules(ctx, "acme", 2)
+	if err != nil || !reflect.DeepEqual(names(limited), wantAcme[:2]) {
+		t.Fatalf("SearchModules(acme, 2) = %v, %v; want %v", names(limited), err, wantAcme[:2])
+	}
+
+	// Module name match (case-insensitive) and owner/module match.
+	byMod, err := s.SearchModules(ctx, "WEATHER", 10)
+	if err != nil || len(byMod) != 1 || byMod[0].ID != mWeather.ID || byMod[0].OwnerName != "Acme" {
+		t.Fatalf("SearchModules(WEATHER) = %+v, %v; want %s", byMod, err, mWeather.ID)
+	}
+	byFull, err := s.SearchModules(ctx, "beta/billing", 10)
+	if err != nil || len(byFull) != 1 || byFull[0].ID != mBilling.ID {
+		t.Fatalf("SearchModules(beta/billing) = %+v, %v; want %s", byFull, err, mBilling.ID)
+	}
+
+	// LIKE wildcard escaping: '%' matches literal '%' only, not everything.
+	pct, err := s.SearchModules(ctx, "100%", 10)
+	if err != nil || len(pct) != 1 || pct[0].ID != mWeather.ID {
+		t.Fatalf("SearchModules(100%%) = %+v, %v; want only weather", pct, err)
+	}
+	barePct, err := s.SearchModules(ctx, "%", 10)
+	if err != nil || len(barePct) != 1 || barePct[0].ID != mWeather.ID {
+		t.Fatalf("SearchModules(%%) = %+v, %v; want only weather (containing literal %%)", barePct, err)
+	}
+
+	// LIKE wildcard escaping: '_' matches literal '_' only, NOT 'X'.
+	under, err := s.SearchModules(ctx, "geo_core", 10)
+	if err != nil || len(under) != 1 || under[0].ID != mGeo.ID {
+		t.Fatalf("SearchModules(geo_core) = %+v, %v; want only geo_core (not geoXcore %s)", under, err, mGeoOther.ID)
+	}
+
+	// LIKE escape character '\' matches literal '\' only.
+	bs, err := s.SearchModules(ctx, `a\b`, 10)
+	if err != nil || len(bs) != 1 || bs[0].ID != mGeo.ID {
+		t.Fatalf("SearchModules(a\\b) = %+v, %v; want only geo_core", bs, err)
+	}
+
+	// SQL injection strings are treated as literal text.
+	inj, err := s.SearchModules(ctx, `' OR '1'='1`, 10)
+	if err != nil || len(inj) != 0 {
+		t.Fatalf("SearchModules(SQLi) = %+v, %v; want empty", inj, err)
+	}
+}
+
 // testDeleteModuleCascades covers ErrInUse for a module whose commit is
 // referenced by another module's commit (commit_deps), and the cascade of
 // commits, files, deps, labels and label history on delete.

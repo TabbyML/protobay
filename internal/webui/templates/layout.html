@@ -18,6 +18,10 @@
       <span>{{.Site}}</span>
     </a>
     <span class="host">{{host}}</span>
+    <form class="nav-search" action="/search" method="get" role="search">
+      <input type="search" name="q" value="{{.SearchQuery}}" class="nav-search-input" placeholder="Search modules &amp; symbols…" aria-label="Search modules and symbols">
+      <button type="submit" class="button nav-search-btn">Search</button>
+    </form>
     <nav class="account" aria-label="Account">
       <button type="button" class="button theme-toggle" id="theme-toggle" aria-label="Toggle color theme" title="Toggle light/dark theme">Theme</button>
       {{if .Viewer.Username}}

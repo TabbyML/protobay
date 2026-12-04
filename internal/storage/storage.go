@@ -126,6 +126,22 @@ type Module struct {
 	UpdateTime       time.Time
 }
 
+// ModuleSearchResult is a module matched by MetadataStore.SearchModules along
+// with its owner's name.
+type ModuleSearchResult struct {
+	Module
+	OwnerName string
+}
+
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// EscapeLike escapes SQL LIKE wildcard characters ('%', '_', and '\') using '\'
+// as the escape character, returning a string safe to embed in a parameterized
+// LIKE pattern with `ESCAPE '\'`.
+func EscapeLike(s string) string {
+	return likeEscaper.Replace(s)
+}
+
 // FileType values equal buf.registry.module.v1.FileType numbers.
 type FileType int
 
@@ -272,6 +288,11 @@ type MetadataStore interface {
 	GetModuleByID(ctx context.Context, id string) (Module, error)
 	GetModuleByName(ctx context.Context, ownerID, name string) (Module, error)
 	ListModules(ctx context.Context, q ListModulesQuery) (mods []Module, nextToken string, err error)
+	// SearchModules returns up to limit modules whose owner name, module name,
+	// "owner/module", or description case-insensitively contains query, ordered
+	// by lower(owner), lower(module), id. Empty/whitespace queries return nil, nil.
+	// Callers must enforce read authorization on returned modules.
+	SearchModules(ctx context.Context, query string, limit int) ([]ModuleSearchResult, error)
 	UpdateModule(ctx context.Context, m Module) error
 	// DeleteModule cascades commits/labels; returns ErrInUse when another module's
 	// commit depends on one of its commits.
