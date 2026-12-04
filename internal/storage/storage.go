@@ -81,11 +81,18 @@ type InactiveUser struct {
 	TokenCount   int
 }
 
+const (
+	TokenScopeRead  = "read"
+	TokenScopeWrite = "write"
+)
+
 type Token struct {
 	ID           string
 	UserID       string
 	Hash         []byte // sha256(plaintext token), 32 bytes
 	Note         string
+	Scope        string // TokenScopeRead or TokenScopeWrite; empty defaults to TokenScopeWrite
+	OwnerID      string // optional owner ID restriction; empty = all accessible owners
 	CreateTime   time.Time
 	ExpireTime   *time.Time // nil = never expires
 	LastUsedTime *time.Time

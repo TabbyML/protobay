@@ -284,6 +284,9 @@ func (s *Service) CreateOrUpdateLabels(ctx context.Context, inputs []CreateOrUpd
 	if !p.Authenticated() {
 		return nil, ErrUnauthenticated
 	}
+	if p.TokenScope == storage.TokenScopeRead {
+		return nil, ErrPermissionDenied
+	}
 	if err := s.checkWriteRate(p); err != nil {
 		return nil, err
 	}
@@ -346,6 +349,9 @@ func (s *Service) setLabelsArchived(ctx context.Context, refs []ModuleLabelRefIn
 	p := auth.FromContext(ctx)
 	if !p.Authenticated() {
 		return ErrUnauthenticated
+	}
+	if p.TokenScope == storage.TokenScopeRead {
+		return ErrPermissionDenied
 	}
 	if err := s.checkWriteRate(p); err != nil {
 		return err

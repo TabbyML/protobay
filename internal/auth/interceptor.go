@@ -107,9 +107,11 @@ func (a *Authenticator) Authenticate(ctx context.Context, rawToken string) (Prin
 	}
 
 	return Principal{
-		UserID:   user.ID,
-		Username: user.Username,
-		Admin:    user.Admin,
+		UserID:       user.ID,
+		Username:     user.Username,
+		Admin:        user.Admin,
+		TokenScope:   tok.Scope,
+		TokenOwnerID: tok.OwnerID,
 	}, nil
 }
 

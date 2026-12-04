@@ -52,6 +52,9 @@ func (s *Service) CreateModules(ctx context.Context, inputs []CreateModuleInput)
 	if !p.Authenticated() {
 		return nil, ErrUnauthenticated
 	}
+	if p.TokenScope == storage.TokenScopeRead {
+		return nil, ErrPermissionDenied
+	}
 	if err := s.checkWriteRate(p); err != nil {
 		return nil, err
 	}
@@ -68,7 +71,7 @@ func (s *Service) CreateModules(ctx context.Context, inputs []CreateModuleInput)
 		if err := validateHTTPURL(in.URL); err != nil {
 			return nil, err
 		}
-		if s.opts.RestrictPublicToAdmins && !p.Admin && in.Visibility == storage.VisibilityPublic {
+		if s.opts.RestrictPublicToAdmins && (!p.Admin || p.TokenScope == storage.TokenScopeRead) && in.Visibility == storage.VisibilityPublic {
 			return nil, fmt.Errorf("%w: creating public modules requires admin privileges", auth.ErrPermissionDenied)
 		}
 	}
@@ -172,8 +175,8 @@ func ownerForCreate(ctx context.Context, tx storage.MetadataStore, p auth.Princi
 		}
 		return owner, nil
 	case errors.Is(err, storage.ErrNotFound) && ref.Name != "":
-		if !p.Admin {
-			return storage.Owner{}, fmt.Errorf("create module under owner %q: %w", ref.Name, ErrPermissionDenied)
+		if err := auth.CanAdminWrite(p, ""); err != nil {
+			return storage.Owner{}, fmt.Errorf("create module under owner %q: %w", ref.Name, err)
 		}
 		if err := validateOwnerName(ref.Name); err != nil {
 			return storage.Owner{}, err
@@ -263,6 +266,9 @@ func (s *Service) UpdateModules(ctx context.Context, inputs []UpdateModuleInput)
 	if !p.Authenticated() {
 		return nil, ErrUnauthenticated
 	}
+	if p.TokenScope == storage.TokenScopeRead {
+		return nil, ErrPermissionDenied
+	}
 	if err := s.checkWriteRate(p); err != nil {
 		return nil, err
 	}
@@ -285,7 +291,7 @@ func (s *Service) UpdateModules(ctx context.Context, inputs []UpdateModuleInput)
 				if *in.Visibility != storage.VisibilityPublic && *in.Visibility != storage.VisibilityPrivate {
 					return invalidArgumentf("invalid visibility %d", *in.Visibility)
 				}
-				if s.opts.RestrictPublicToAdmins && !p.Admin && *in.Visibility == storage.VisibilityPublic {
+				if s.opts.RestrictPublicToAdmins && auth.CanAdminWrite(p, m.OwnerID) != nil && *in.Visibility == storage.VisibilityPublic {
 					return fmt.Errorf("%w: publishing a module as public requires admin privileges", auth.ErrPermissionDenied)
 				}
 				m.Visibility = *in.Visibility
@@ -332,6 +338,9 @@ func (s *Service) DeleteModules(ctx context.Context, refs []ModuleRefInput) erro
 	p := auth.FromContext(ctx)
 	if !p.Authenticated() {
 		return ErrUnauthenticated
+	}
+	if p.TokenScope == storage.TokenScopeRead {
+		return ErrPermissionDenied
 	}
 	if err := s.checkWriteRate(p); err != nil {
 		return err

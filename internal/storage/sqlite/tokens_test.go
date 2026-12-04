@@ -24,7 +24,7 @@ func TestTokenCRUD(t *testing.T) {
 
 	expire := baseTime.Add(24 * time.Hour)
 	t1 := storage.Token{ID: storage.NewID(), UserID: u.ID, Hash: tokenHash("one"), Note: "ci",
-		CreateTime: baseTime, ExpireTime: &expire}
+		Scope: storage.TokenScopeWrite, CreateTime: baseTime, ExpireTime: &expire}
 	t2 := storage.Token{ID: storage.NewID(), UserID: u.ID, Hash: tokenHash("two"),
 		CreateTime: baseTime.Add(time.Second)}
 	t3 := storage.Token{ID: storage.NewID(), UserID: other.ID, Hash: tokenHash("three"), CreateTime: baseTime}

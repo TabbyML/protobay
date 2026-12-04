@@ -41,6 +41,7 @@ func Run(t *testing.T, newStore NewStoreFunc) {
 		// Tokens.
 		{"TokenCRUD", testTokenCRUD},
 		{"GetTokenByID", testGetTokenByID},
+		{"TokenScopes", testTokenScopes},
 		// Modules.
 		{"ModuleCRUD", testModuleCRUD},
 		{"ListModules", testListModules},

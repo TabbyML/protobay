@@ -44,8 +44,8 @@ type OrgMemberInfo struct {
 // owner of each. Returns them in request order.
 func (s *Service) CreateOrganizations(ctx context.Context, inputs []CreateOrganizationInput) ([]storage.Owner, error) {
 	p := auth.FromContext(ctx)
-	if !p.Authenticated() {
-		return nil, ErrUnauthenticated
+	if err := auth.CanCreateOrg(p); err != nil {
+		return nil, err
 	}
 	if err := s.checkWriteRate(p); err != nil {
 		return nil, err
@@ -197,6 +197,9 @@ func (s *Service) UpdateOrganizations(ctx context.Context, inputs []UpdateOrgani
 	if !p.Authenticated() {
 		return nil, ErrUnauthenticated
 	}
+	if p.TokenScope == storage.TokenScopeRead {
+		return nil, ErrPermissionDenied
+	}
 	if err := s.checkWriteRate(p); err != nil {
 		return nil, err
 	}
@@ -237,6 +240,9 @@ func (s *Service) DeleteOrganizations(ctx context.Context, refs []OwnerRefInput)
 	if !p.Authenticated() {
 		return ErrUnauthenticated
 	}
+	if p.TokenScope == storage.TokenScopeRead {
+		return ErrPermissionDenied
+	}
 	if err := s.checkWriteRate(p); err != nil {
 		return err
 	}
@@ -276,6 +282,9 @@ func (s *Service) PutOrgMember(ctx context.Context, org OwnerRefInput, username 
 	if !p.Authenticated() {
 		return OrgMemberInfo{}, ErrUnauthenticated
 	}
+	if p.TokenScope == storage.TokenScopeRead {
+		return OrgMemberInfo{}, ErrPermissionDenied
+	}
 	if err := s.checkWriteRate(p); err != nil {
 		return OrgMemberInfo{}, err
 	}
@@ -289,7 +298,7 @@ func (s *Service) PutOrgMember(ctx context.Context, org OwnerRefInput, username 
 		if err != nil {
 			return err
 		}
-		out, err = putOrgMember(ctx, tx, o, username, role, now, !p.Admin)
+		out, err = putOrgMember(ctx, tx, o, username, role, now, auth.CanAdminWrite(p, o.ID) != nil)
 		return err
 	})
 	if err != nil {
@@ -305,6 +314,9 @@ func (s *Service) RemoveOrgMember(ctx context.Context, org OwnerRefInput, userna
 	if !p.Authenticated() {
 		return ErrUnauthenticated
 	}
+	if p.TokenScope == storage.TokenScopeRead {
+		return ErrPermissionDenied
+	}
 	if err := s.checkWriteRate(p); err != nil {
 		return err
 	}
@@ -313,7 +325,7 @@ func (s *Service) RemoveOrgMember(ctx context.Context, org OwnerRefInput, userna
 		if err != nil {
 			return err
 		}
-		return removeOrgMember(ctx, tx, o, username, !p.Admin)
+		return removeOrgMember(ctx, tx, o, username, auth.CanAdminWrite(p, o.ID) != nil)
 	})
 }
 
@@ -433,7 +445,7 @@ func resolveManagedOrg(ctx context.Context, tx storage.MetadataStore, p auth.Pri
 	if err != nil {
 		return storage.Owner{}, err
 	}
-	if err := auth.CanManageOrg(p, role); err != nil {
+	if err := auth.CanManageOrg(p, org.ID, role); err != nil {
 		return storage.Owner{}, fmt.Errorf("organization %q: %w", org.Name, err)
 	}
 	return org, nil

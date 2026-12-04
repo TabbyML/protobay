@@ -220,7 +220,7 @@ func (h *Handler) ownerPage(w http.ResponseWriter, r *http.Request) {
 			data.Members = append(data.Members, memberRow{Username: m.Username, Role: roleName})
 		}
 		if p.Authenticated() {
-			data.CanManage = auth.CanManageOrg(p, role) == nil
+			data.CanManage = auth.CanManageOrg(p, data.Owner.ID, role) == nil
 		}
 	}
 	h.render(w, r, http.StatusOK, "owner", data.Owner.Name, data)

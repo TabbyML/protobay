@@ -252,6 +252,11 @@ func (h *Handler) verifyToken(ctx context.Context, token string) (string, error)
 	if err != nil {
 		return "", err
 	}
+	// Do not allow restricted (read-only or owner-scoped) tokens to mint a
+	// full-scope browser session cookie.
+	if p.TokenScope == storage.TokenScopeRead || p.TokenOwnerID != "" {
+		return "", errInvalidCredentials
+	}
 	return p.UserID, nil
 }
 

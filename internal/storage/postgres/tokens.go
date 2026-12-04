@@ -8,7 +8,7 @@ import (
 	"github.com/icycodes/protobay/internal/storage"
 )
 
-const tokenColumns = `id, user_id, token_hash, note, create_time, expire_time, last_used_time`
+const tokenColumns = `id, user_id, token_hash, note, scope, owner_id, create_time, expire_time, last_used_time`
 
 func scanToken(row interface{ Scan(...any) error }) (storage.Token, error) {
 	var (
@@ -16,7 +16,7 @@ func scanToken(row interface{ Scan(...any) error }) (storage.Token, error) {
 		create           int64
 		expire, lastUsed *int64
 	)
-	if err := row.Scan(&t.ID, &t.UserID, &t.Hash, &t.Note, &create, &expire, &lastUsed); err != nil {
+	if err := row.Scan(&t.ID, &t.UserID, &t.Hash, &t.Note, &t.Scope, &t.OwnerID, &create, &expire, &lastUsed); err != nil {
 		return storage.Token{}, mapReadErr(err)
 	}
 	t.CreateTime = fromMicros(create)
@@ -26,9 +26,13 @@ func scanToken(row interface{ Scan(...any) error }) (storage.Token, error) {
 }
 
 func (s *Store) CreateToken(ctx context.Context, t storage.Token) error {
+	scope := t.Scope
+	if scope == "" {
+		scope = storage.TokenScopeWrite
+	}
 	_, err := s.q.Exec(ctx,
-		`INSERT INTO tokens (`+tokenColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		t.ID, t.UserID, t.Hash, t.Note, micros(t.CreateTime), nullMicros(t.ExpireTime), nullMicros(t.LastUsedTime))
+		`INSERT INTO tokens (`+tokenColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		t.ID, t.UserID, t.Hash, t.Note, scope, t.OwnerID, micros(t.CreateTime), nullMicros(t.ExpireTime), nullMicros(t.LastUsedTime))
 	if err != nil {
 		return fmt.Errorf("postgres: create token: %w", mapWriteErr(err))
 	}

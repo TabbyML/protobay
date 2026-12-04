@@ -59,6 +59,9 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) ([]storage.Commit,
 	if !p.Authenticated() {
 		return nil, ErrUnauthenticated
 	}
+	if p.TokenScope == storage.TokenScopeRead {
+		return nil, ErrPermissionDenied
+	}
 	if err := s.checkWriteRate(p); err != nil {
 		return nil, err
 	}

@@ -41,6 +41,7 @@ func TestMigrateUpgradesPhase1Database(t *testing.T) {
 		`INSERT INTO schema_migrations (version, applied_at) VALUES (1, 0)`,
 		`INSERT INTO owners (id, name, kind, description, create_time, update_time) VALUES ('u1', 'alice', 1, '', 0, 0)`,
 		`INSERT INTO users (id, is_admin, deactivated) VALUES ('u1', 1, 0)`,
+		`INSERT INTO tokens (id, user_id, token_hash, note, create_time) VALUES ('t1', 'u1', zeroblob(32), 'legacy', 0)`,
 	}
 	for _, q := range stmts {
 		if _, err := db.ExecContext(ctx, q); err != nil {
@@ -69,8 +70,8 @@ func TestMigrateUpgradesPhase1Database(t *testing.T) {
 		versions = append(versions, v)
 	}
 	rows.Close()
-	if !reflect.DeepEqual(versions, []int{1, 2, 3, 4, 5, 6, 7}) {
-		t.Fatalf("versions = %v, want [1 2 3 4 5 6 7]", versions)
+	if !reflect.DeepEqual(versions, []int{1, 2, 3, 4, 5, 6, 7, 8}) {
+		t.Fatalf("versions = %v, want [1 2 3 4 5 6 7 8]", versions)
 	}
 	u, err := s.GetUserByUsername(ctx, "alice")
 	if err != nil || !u.Admin {
@@ -78,6 +79,10 @@ func TestMigrateUpgradesPhase1Database(t *testing.T) {
 	}
 	if h, err := s.GetUserPasswordHash(ctx, "u1"); err != nil || h != "" {
 		t.Fatalf("GetUserPasswordHash after upgrade = %q, %v", h, err)
+	}
+	tok, err := s.GetTokenByID(ctx, "t1")
+	if err != nil || tok.Scope != storage.TokenScopeWrite || tok.OwnerID != "" {
+		t.Fatalf("legacy token after upgrade = %+v, %v; want scope=write owner_id=''", tok, err)
 	}
 }
 
@@ -331,7 +336,7 @@ func TestGetTokenByID(t *testing.T) {
 	u := mustCreateUser(t, s, "alice")
 	expire := baseTime.Add(time.Hour)
 	tok := storage.Token{ID: storage.NewID(), UserID: u.ID, Hash: tokenHash("one"), Note: "n",
-		CreateTime: baseTime, ExpireTime: &expire}
+		Scope: storage.TokenScopeWrite, CreateTime: baseTime, ExpireTime: &expire}
 	if err := s.CreateToken(ctx, tok); err != nil {
 		t.Fatal(err)
 	}
