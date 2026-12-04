@@ -16,60 +16,68 @@ while remaining a drop-in target for `buf` clients.
 ## Features
 
 - BSR-compatible ConnectRPC surface (Connect, gRPC, and gRPC-Web) for module upload,
-  resolution, download, labels, graph traversal, and FileDescriptorSet generation.
+  resolution, download, labels (with `update_time` ordering), graph traversal, and
+  FileDescriptorSet generation.
 - Works with the official `buf` CLI: `buf registry login` (OAuth2 device flow or
   `--token-stdin`), `buf push`, `buf dep update`, `buf export`, `buf build`, `buf breaking`,
   and `buf registry organization create`.
 - B5 (SHAKE256) module digests computed byte-for-byte the same way as `buf`, so clients
   verify digests locally. Legacy v1beta1 B4 digests are synthesized on the server.
+- Opt-in cross-registry dependencies (`registry.upstreams`): depend on modules from
+  `buf.build` or sibling BSR-compatible registries with SSRF protection, local B5 digest
+  verification, and offline commit/blob caching.
 - Pluggable storage: SQLite (`modernc.org/sqlite`, no cgo) or PostgreSQL metadata store;
   content-addressed blobs on the local filesystem or any S3-compatible object store
-  (AWS S3, Cloudflare R2, MinIO). Ships as a single static binary.
+  (AWS S3, Cloudflare R2, MinIO), with CLI and scheduled blob garbage collection. Ships as
+  a single static binary.
 - Organizations with `owner`/`member`/`viewer` roles: viewers read private org modules;
   members read and push/manage org modules; owners also manage the org and membership.
+  Unauthorized reads of private modules return `NotFound` without leaking module existence.
   Managed with `protobay org ...`, `buf registry organization ...`, the Web UI, or a small JSON API.
-- Bearer-token authentication with a bootstrap admin token; `protobay token list|revoke` for
-  token lifecycle; optional anonymous read access to public modules.
+- Scoped bearer-token authentication (`read` or `write` scope, optional per-owner
+  restriction) with a bootstrap admin token; `protobay token create|list|revoke` and
+  `/settings/tokens` for token lifecycle; optional anonymous read access to public modules.
 - Browser-based `buf registry login <host>` via the OAuth2 device flow, approved on a
   built-in verify page with a local password, an active Web UI browser session (reusing
-  configured OAuth2 providers like GitHub via a single callback URL), or an optional
-  OpenID Connect provider.
-- Embedded web UI: owners, modules, commits, labels, a source browser, a dependency graph,
-  API docs generated from your `.proto` files, browser sign-in (local password, API token,
-  OIDC, or OAuth2) for private modules, and self-service API token management at
-  `/settings/tokens`. No JavaScript framework or external assets.
-- TLS, or plaintext h2c (HTTP/1.1 + unencrypted HTTP/2) for TLS-terminating reverse proxies.
-- `/healthz` and `/readyz` endpoints and graceful shutdown.
+  configured OAuth2 providers like GitHub via a single callback URL), or OpenID Connect;
+  optional OIDC/OAuth2 group-to-organization and admin role sync on sign-in.
+- Embedded web UI: owners, modules, commits, commit diffs and ref comparisons, labels,
+  global module & Protobuf symbol search (`/search`), source browser, SVG dependency graph,
+  generated API docs, self-service module/org creation (`/new`) and settings, personal API
+  token management (`/settings/tokens`), browser sign-in (local password, API token, OIDC,
+  or OAuth2), and light/dark themes. No JavaScript framework or external assets.
+- Asynchronous push webhooks (`commit.pushed`, `label.updated`) with HMAC-SHA256 signing,
+  exponential backoff retries, and SSRF protection (`protobay webhook create|list|delete`).
+- Operations & observability: TLS or plaintext h2c, `/healthz` and `/readyz` probes,
+  optional Prometheus `/metrics` endpoint, structured audit logs (`audit=true`), per-user
+  write rate limits and quotas, graceful shutdown, Docker Compose stack, Helm chart, and
+  prebuilt GitHub Releases / `ghcr.io/tabbyml/protobay` images.
 
 ## Limitations
 
-- B4 digests are synthesized by the server and are self-consistent only; they are not
-  byte-compatible with buf.build's B4 values. Modern `buf` does not upload the workspace
-  `buf.yaml`/`buf.lock`, so the server cannot reconstruct buf.build's exact B4 inputs; it
-  generates them and the resulting digest is meaningful only within this registry.
-- Cross-registry dependencies (for example `buf.build/googleapis/googleapis`) are supported
-  via an opt-in `registry.upstreams` allowlist: `protobay` mounts
-  `buf.registry.module.v1beta1.UploadService` alongside `v1`/`v1beta1` `GraphService` and
-  `FileDescriptorSetService`, fetches referenced commits from allowlisted upstreams with
-  SSRF protection (private/loopback IPs blocked by default), verifies every commit's B5
-  digest locally, and caches commits and blobs for offline compilation. Note that the
-  official `buf` CLI restricts federated `buf push` dependencies to `buf.build` and the
-  target registry by default (custom upstream hosts are accepted by `protobay` over
-  `v1beta1.UploadService` when allowlisted). See
-  [Cross-Registry Dependencies](#cross-registry-dependencies).
-- Organizations have three fixed roles (`viewer`, `member`, `owner`); no teams or custom roles.
-- Web UI sign-in supports local passwords and API tokens only; OpenID Connect sign-in is
-  available for `buf registry login` (device flow) but not yet for the web UI.
-- Web UI sessions are stateless signed cookies: sign-out revokes a session only in the
-  serving process, so with several replicas (or after a restart) a copied cookie stays
-  valid until it expires (`webui.session_ttl`). Deactivating the user ends all sessions.
-- The device verify page and the web UI sign-in page have no lockout beyond a fixed delay
-  after a failed attempt; put the registry behind a rate-limiting proxy if it is exposed to
-  the internet.
-- Scheduled blob garbage collection (`storage.gc_interval`) assumes a single writer and has
-  no distributed lock or leader election: when running multiple replicas against shared storage,
-  enable `storage.gc_interval` on at most one replica, or leave it `0s` and run
-  `protobay blob gc` from a single scheduled job.
+- **No server-side generated SDKs or remote plugins:** protobay serves modules, dependency
+  graphs, and compiled FileDescriptorSets, but does not run remote codegen plugins or host
+  generated language packages (npm, Maven, Go module proxy, etc.). Run `buf generate`
+  locally against modules fetched from the registry.
+- **Synthesized B4 digests:** B4 digests are synthesized by the server and are
+  self-consistent only; they are not byte-compatible with buf.build's B4 values. Modern
+  `buf` does not upload the workspace `buf.yaml`/`buf.lock`, so the server cannot
+  reconstruct buf.build's exact B4 inputs; it generates them and the resulting digest is
+  meaningful only within this registry.
+- **Fixed organization roles:** organizations have three fixed roles (`viewer`, `member`,
+  `owner`); there are no teams or custom RBAC roles.
+- **Stateless Web UI sessions:** Web UI sessions are stateless signed cookies; sign-out
+  revokes a session only in the serving process, so with several replicas (or after a
+  restart) a copied cookie stays valid until it expires (`webui.session_ttl`). Deactivating
+  the user ends all sessions immediately.
+- **Per-process throttling:** failed-login lockouts (5 attempts / 15m lockout shared across
+  `/login` and `/oauth2/device/verify`) and per-user write rate limits
+  (`registry.write_rate_limit`) are tracked in memory per process rather than shared across
+  replicas; place the registry behind a rate-limiting proxy when exposed to the internet.
+- **Single-writer scheduled blob GC:** `storage.gc_interval` has no distributed lock or
+  leader election; when running multiple replicas against shared storage, enable
+  `storage.gc_interval` on at most one replica, or leave it `0s` and run `protobay blob gc`
+  from a single scheduled job.
 
 ## Requirements
 
@@ -78,7 +86,9 @@ while remaining a drop-in target for `buf` clients.
 
 ## Quickstart
 
-Build the binary, prepare a database, create an admin user and token, then start the server.
+Download a prebuilt static binary from [GitHub Releases](https://github.com/TabbyML/protobay/releases),
+pull `ghcr.io/tabbyml/protobay`, or build from source. To build from source, prepare a
+database, create an admin user and token, then start the server:
 
 ```sh
 git clone https://github.com/TabbyML/protobay.git
@@ -123,8 +133,9 @@ protobay user reap --older-than <duration> [--dry-run] [--yes] \
      [--grace <duration>] [--config <path>]                  reap idle non-admin users and run blob GC
 
 protobay token create --user <name> [--note <text>] \
-     [--expires <duration>] [--config <path>]                mint a token (printed once)
-protobay token list --user <name> [--config <path>]              ID, NOTE, CREATED, EXPIRES, LAST_USED
+     [--expires <duration>] [--scope read|write] \
+     [--owner <owner-name>] [--config <path>]                mint a token (printed once)
+protobay token list --user <name> [--config <path>]              ID, NOTE, SCOPE, CREATED, EXPIRES, LAST_USED
 protobay token revoke <token-id> [--user <name>] [--config <path>]
                                                              delete a token (--user checks ownership)
 
@@ -135,21 +146,32 @@ protobay org member add <org> <username> \
 protobay org member remove <org> <username> [--config <path>]    remove a member
 protobay org member list <org> [--config <path>]                 USERNAME, ROLE, ADDED
 
+protobay webhook create --owner <owner> [--module <module>] \
+     --url <url> [--secret <secret>] \
+     [--events commit.pushed,label.updated] [--config <path>] register a push webhook
+protobay webhook list --owner <owner> [--module <module>] \
+     [--config <path>]                                       ID, MODULE, EVENTS, ACTIVE, URL, CREATED
+protobay webhook delete <id> [--config <path>]               delete a webhook
+
 protobay blob gc [--dry-run] [--grace <duration>] [--yes] \
      [--config <path>]                                       delete unreferenced blobs
 ```
 
-Token lifecycle example:
+Token lifecycle example (including scoped read-only or owner-restricted CI tokens):
 
 ```sh
+./bin/protobay token create --user alice --note ci-reader --scope read --owner platform --config protobay.yaml
 ./bin/protobay token list --user alice --config protobay.yaml
-# ID                                NOTE   CREATED               EXPIRES  LAST_USED
-# 01a22dc4efc473ff9b79651278fcdfe3  ci     2026-01-02T10:00:00Z  never    2026-01-03T08:15:00Z
+# ID                                NOTE       SCOPE            CREATED               EXPIRES  LAST_USED
+# 01a22dc4efc473ff9b79651278fcdfe3  ci-reader  read (platform)  2026-01-02T10:00:00Z  never    2026-01-03T08:15:00Z
 ./bin/protobay token revoke 01a22dc4efc473ff9b79651278fcdfe3 --user alice --config protobay.yaml
 # revoked token 01a22dc4efc473ff9b79651278fcdfe3
 ```
 
-A revoked token is rejected immediately; `buf` reports that the token is invalid.
+A revoked token is rejected immediately; `buf` reports that the token is invalid. Tokens
+default to `--scope write` across all owners accessible to the user; pass `--scope read` for
+read-only pulls/builds and `--owner <owner-name>` to restrict the token to a single user or
+organization namespace.
 
 Blob garbage collection example:
 
@@ -306,13 +328,51 @@ recomputes and verifies every B5 digest locally, and caches the metadata and fil
 its own stores. Subsequent `GetFileDescriptorSet`, `GetGraph`, and Web UI dependency graph
 views work offline from the local cache without contacting the upstream again, while `buf`
 consumers resolve local modules from `protobay` and external modules from the upstream
-registry reported in `GraphService`.
+registry reported in `GraphService`. Note that the official `buf` CLI restricts federated
+`buf push` dependencies to `buf.build` and the target registry by default (custom upstream
+hosts are accepted by `protobay` over `v1beta1.UploadService` when allowlisted).
+
+## Push webhooks
+
+`protobay` can deliver asynchronous HTTP `POST` webhooks when commits are pushed
+(`commit.pushed`) or labels are moved (`label.updated`). Register webhooks per owner (all
+modules under that owner) or for a single module:
+
+```sh
+./bin/protobay webhook create --owner platform --url https://ci.example.com/protobay \
+  --secret "$WEBHOOK_SECRET" --events commit.pushed,label.updated --config protobay.yaml
+./bin/protobay webhook list --owner platform --config protobay.yaml
+./bin/protobay webhook delete <webhook-id> --config protobay.yaml
+```
+
+Each delivery sends a JSON payload (`event`, `timestamp`, `registry`, `owner`, `module`,
+`commit_id`, `b5_digest`, optional `label`, `actor`) with headers `X-Protobay-Event`,
+`X-Protobay-Delivery`, and — when a secret is set — `X-Protobay-Signature-256`
+(`sha256=<hex>` HMAC-SHA256 of the raw body). Deliveries run on a bounded background worker
+pool with up to 3 attempts (exponential backoff on network/5xx errors) and block
+loopback/private/link-local IP targets by default (override with
+`webhooks.allow_private_ips: true` only for trusted internal runners).
+
+## Observability: Metrics and audit logs
+
+- **Prometheus `/metrics`:** set `server.metrics_enabled: true` (or
+  `PROTOBAY_SERVER_METRICS_ENABLED=true`). By default `/metrics` is served on the main
+  listener; set `server.metrics_addr` (for example `127.0.0.1:9090`) to expose it on a
+  separate internal address. Exported metrics: `protobay_rpc_requests_total`,
+  `protobay_rpc_duration_seconds`, `protobay_write_rate_limited_total`,
+  `protobay_blob_gc_runs_total`, and `protobay_blob_gc_reclaimed_bytes_total`.
+- **Structured audit logs:** mutating security and governance actions (token creation and
+  revocation, organization and membership changes, module/label mutations, and device-login
+  approvals) emit structured `Info`-level log records with `audit=true`, `actor`, `action`,
+  `target`, and `outcome`. Set `log.format: "json"` for log aggregation pipelines.
 
 ## Organizations and access control
 
 Every module belongs to an owner: a user or an organization. Owner names share one
 namespace, and these names are reserved: `api`, `oauth2`, `static`, `healthz`, `readyz`,
-`metrics`, `buf`, `admin-api`, `login`, `logout`, `settings`, `new`.
+`metrics`, `buf`, `admin-api`, `login`, `logout`, `settings`, `new`, `search`. Unauthorized
+reads of private modules return `NotFound` so callers cannot distinguish missing modules
+from private ones.
 
 | Who | Public module | Private module | Push / labels / create module |
 |---|---|---|---|
@@ -507,20 +567,29 @@ auth:
 
 ## Web UI
 
-When `webui.enabled` is `true` (the default), the server serves a read-only web UI at `/`:
+When `webui.enabled` is `true` (the default), the server serves an embedded web UI at `/`
+(schema pushes remain via `buf push`, while browsing, search, diffs, and account/org/module
+management work directly in the browser):
 
 | Path | Page |
 |---|---|
 | `/` | organizations, most recently created modules, and your own modules when signed in (plus the user directory for admins) |
-| `/<owner>` | an owner's public modules (and members, for organizations) |
-| `/<owner>/<module>` | overview: README, license, file list, and a `buf.yaml` dependency snippet |
+| `/search` | global search across readable modules and compiled Protobuf symbols (packages, services, RPCs, messages, enums) |
+| `/new` | self-service creation of new modules and organizations (signed-in users) |
+| `/<owner>` | an owner's modules (and members, for organizations) |
+| `/<org>/settings` | organization description and member role management (`viewer`/`member`/`owner`) |
+| `/<owner>/<module>` | overview: README, license, file list, and `buf.yaml` dependency snippets |
+| `/<owner>/<module>/settings` | module metadata, default label, visibility, deprecation, and deletion |
 | `/<owner>/<module>/commits`, `/labels`, `/labels/<label>` | commit and label history |
+| `/<owner>/<module>/commits/<commitID>/diff`, `/compare/<base>...<head>` | unified commit diff and ref comparison viewer |
 | `/<owner>/<module>/files/<ref>/<path>` | source browser; append `?raw=1` for the raw file |
 | `/<owner>/<module>/docs/<ref>` | API docs: services, RPCs, messages, enums, and comments |
 | `/<owner>/<module>/deps/<ref>` | dependency graph (SVG) and dependency tree |
-| `/settings/tokens` | self-service API token creation and revocation (signed-in users) |
+| `/settings/tokens` | self-service scoped API token creation and revocation (signed-in users) |
 
-`<ref>` is a label name or commit ID. Set `webui.title` to rename the site.
+`<ref>` is a label name or commit ID. Set `webui.title` to rename the site. The top bar
+includes global search, a light/dark theme toggle, a quick `+` button for `/new`, and a user
+menu for profile, tokens, and sign-out.
 
 ### Signing in
 
@@ -539,7 +608,7 @@ files, commits, labels, and dependency graphs. Anonymous visitors and users with
 get the same 404 page as for a module that does not exist, and private modules never appear
 in their listings. With `auth.allow_anonymous_read: false`, unauthenticated requests are
 redirected (303) to `/login`. `Authorization` headers are ignored on web UI pages; only the
-session cookie counts. Sign out with the button in the header.
+session cookie counts. Sign out from the user menu in the header.
 
 The session is a stateless `HttpOnly`, `SameSite=Lax` cookie (`Secure` when the server
 terminates TLS or the request arrived over TLS) holding the user ID and expiry, signed with
@@ -553,16 +622,17 @@ accepted by every replica; when empty, a random key is generated at startup.
 ### API tokens (`/settings/tokens`)
 
 Signed-in users can manage their own personal access tokens from the **Tokens** link in the
-header (`/settings/tokens`). Unauthenticated visitors are redirected (303) to `/login`.
+user menu (`/settings/tokens`). Unauthenticated visitors are redirected (303) to `/login`.
 
-- **Create token:** enter an optional note and choose an expiration (24 hours, 7 days,
-  30 days, 90 days, 1 year, or never). The raw `protobay_…` token is displayed **once**
-  alongside a ready-to-copy `echo '<token>' | buf registry login <public_host> --token-stdin`
-  command.
-- **List & revoke:** the page lists only the signed-in user's own tokens (ID, note, created,
-  expiration, last used; token hashes are never exposed) with a CSRF-protected **Revoke**
-  button per token. Ownership is verified on revoke so a user cannot revoke another user's
-  token.
+- **Create token:** enter an optional note, choose a scope (`write` or `read`), optionally
+  restrict the token to a specific owner (your own namespace or an organization you belong
+  to), and pick an expiration (24 hours, 7 days, 30 days, 90 days, 1 year, or never). The
+  raw `protobay_…` token is displayed **once** alongside a ready-to-copy
+  `echo '<token>' | buf registry login <public_host> --token-stdin` command.
+- **List & revoke:** the page lists only the signed-in user's own tokens (ID, note, scope,
+  created, expiration, last used; token hashes are never exposed) with a CSRF-protected
+  **Revoke** button per token. Ownership is verified on revoke so a user cannot revoke
+  another user's token.
 - All `/settings/tokens` responses carry `Cache-Control: no-store`, and form submissions
   validate both the session-bound CSRF token and `Sec-Fetch-Site`.
 
@@ -686,9 +756,13 @@ A fully commented example lives in [`config.example.yaml`](config.example.yaml).
 | `auth.oidc.admin_groups` | `[]` | – | IdP groups whose members are granted admin privileges on sign-in (YAML only). |
 | `auth.oidc.org_group_map` | `{}` | – | Map of IdP group name to `"<org>:<role>"` (`viewer`, `member`, or `owner`; YAML only). |
 | `auth.oidc.sync_remove_unlisted` | `false` | `PROTOBAY_AUTH_OIDC_SYNC_REMOVE_UNLISTED` | Remove memberships from orgs managed by `org_group_map` (and demote admin when `admin_groups` is set) when no group matches. |
-| `auth.oauth2` | `[]` | – | Generic OAuth2 provider list for the web UI (T030). Configured in YAML only; see [OAuth2 providers](#oauth2-providers-github-gitlab-gitea). |
+| `auth.oauth2` | `[]` | – | Generic OAuth2 provider list for the web UI. Configured in YAML only; see [OAuth2 providers](#oauth2-providers-github-gitlab-gitea). |
 | `registry.validate_on_upload` | `false` | `PROTOBAY_REGISTRY_VALIDATE_ON_UPLOAD` | Compile uploaded modules and reject invalid ones. |
 | `registry.restrict_public_to_admins` | `false` | `PROTOBAY_REGISTRY_RESTRICT_PUBLIC_TO_ADMINS` | Restrict creating public modules or publishing modules as public to admins. |
+| `registry.write_rate_limit.requests` | `0` | `PROTOBAY_REGISTRY_WRITE_RATE_LIMIT_REQUESTS` | Per-user fixed-window mutating RPC limit per window; `0` disables rate limiting. |
+| `registry.write_rate_limit.window` | `"1m"` | `PROTOBAY_REGISTRY_WRITE_RATE_LIMIT_WINDOW` | Fixed counting window for `write_rate_limit.requests`. |
+| `registry.quotas.max_modules_per_user` | `0` | `PROTOBAY_REGISTRY_QUOTAS_MAX_MODULES_PER_USER` | Maximum user-owned modules per account (`0` = unlimited; orgs unaffected). |
+| `registry.quotas.max_stored_bytes_per_user` | `0` | `PROTOBAY_REGISTRY_QUOTAS_MAX_STORED_BYTES_PER_USER` | Maximum distinct commit file bytes across a user's modules (`0` = unlimited). |
 | `registry.upstreams.enabled` | `false` | `PROTOBAY_REGISTRY_UPSTREAMS_ENABLED` | Enable opt-in cross-registry upstream dependency fetching and local caching. |
 | `registry.upstreams.allow_private_ips` | `false` | `PROTOBAY_REGISTRY_UPSTREAMS_ALLOW_PRIVATE_IPS` | Allow dialing private/loopback IPs for upstreams; keep `false` in production (SSRF protection). |
 | `registry.upstreams.fetch_timeout` | `"30s"` | `PROTOBAY_REGISTRY_UPSTREAMS_FETCH_TIMEOUT` | Per-RPC timeout when fetching from an upstream registry. |
@@ -700,6 +774,8 @@ A fully commented example lives in [`config.example.yaml`](config.example.yaml).
 | `webui.title` | `"protobay"` | `PROTOBAY_WEBUI_TITLE` | Web UI site title. |
 | `webui.session_ttl` | `"12h"` | `PROTOBAY_WEBUI_SESSION_TTL` | Lifetime of a web UI sign-in session. |
 | `webui.session_secret` | `""` | `PROTOBAY_WEBUI_SESSION_SECRET` | Key (≥ 32 bytes) signing web UI session cookies; empty = random per start. |
+| `webhooks.allow_private_ips` | `false` | `PROTOBAY_WEBHOOKS_ALLOW_PRIVATE_IPS` | Allow webhook deliveries to loopback/private/link-local IPs; keep `false` in production (SSRF protection). |
+| `webhooks.timeout` | `"10s"` | `PROTOBAY_WEBHOOKS_TIMEOUT` | Per-attempt HTTP request timeout for webhook deliveries. |
 | `log.level` | `"info"` | `PROTOBAY_LOG_LEVEL` | One of `debug`, `info`, `warn`, `error`. |
 | `log.format` | `"text"` | `PROTOBAY_LOG_FORMAT` | One of `text`, `json`. |
 
@@ -783,26 +859,32 @@ make postgres-down
 ## Architecture
 
 ```
-cmd/protobay/                    CLI entrypoint: serve | migrate | user | token | org | blob | version
+cmd/protobay/                CLI entrypoint: serve | migrate | user | token | org | webhook | blob | version
+internal/audit/              Structured security & governance audit log events
+internal/auth/               Principals, bearer interceptor, scoped tokens, RBAC, group sync, bootstrap
 internal/blobgc/             Shared blob garbage collector (scan, grace window, delete, periodic loop)
+internal/compiler/           protocompile wrapper producing FileDescriptorSets
 internal/config/             Config struct, YAML loading, PROTOBAY_* env overrides, defaults, Validate()
+internal/connectapi/         ConnectRPC handlers (v1 & v1beta1) and proto <-> registry translation
+internal/deviceflow/         OAuth2 device flow, verify page, passwords, OIDC
 internal/digest/             SHAKE256 manifest and B4/B5 digest computation
+internal/httpapi/            JSON API (/api/v1/): organization membership
+internal/loginthrottle/      In-process failed-login lockout shared by Web UI and device flow
+internal/metrics/            Prometheus /metrics text exposition registry and ConnectRPC interceptor
+internal/oauth2/             Generic OAuth2 authorization-code client (GitHub preset) and identity linking
+internal/oidc/               OpenID Connect discovery, code exchange, userinfo, user provisioning
+internal/registry/           Domain service: upload, resolution, graph, download, labels, orgs
+internal/server/             HTTP server, TLS/h2c, health & metrics endpoints, graceful shutdown
 internal/storage/            Storage interfaces, record types, sentinel errors, pagination helpers
 internal/storage/blobfs/     Content-addressed blob store on the local filesystem
 internal/storage/blobs3/     S3-compatible blob store (+ s3mock, an in-memory S3 for tests)
 internal/storage/sqlite/     SQLite metadata store with embedded migrations
 internal/storage/postgres/   PostgreSQL metadata store with embedded migrations
 internal/storage/storetest/  Shared MetadataStore contract test suite
-internal/auth/               Principals, bearer interceptor, tokens, RBAC rules, admin bootstrap
-internal/registry/           Domain service: upload, resolution, graph, download, labels, orgs
-internal/compiler/           protocompile wrapper producing FileDescriptorSets
-internal/connectapi/         ConnectRPC handlers and proto <-> registry translation
-internal/httpapi/            JSON API (/api/v1/): organization membership
-internal/deviceflow/         OAuth2 device flow, verify page, passwords, OIDC
-internal/oidc/               OpenID Connect discovery, code exchange, userinfo, user provisioning
-internal/oauth2/             Generic OAuth2 authorization-code client (GitHub preset) and identity linking
-internal/webui/              Embedded web UI and API doc generator
-internal/server/             HTTP server, TLS/h2c, health endpoints, graceful shutdown
+internal/upstream/           Cross-registry upstream fetcher, SSRF protection, singleflight cache
+internal/webhooks/           Asynchronous push webhook dispatcher, HMAC-SHA256 signing, SSRF protection
+internal/webui/              Embedded web UI, search, commit diff viewer, self-service settings, API docs
+internal/writethrottle/      Per-user fixed-window write rate limiter
 test/e2e/                    End-to-end tests driving the real buf CLI
 ```
 

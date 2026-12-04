@@ -53,7 +53,7 @@ Alternatively, for non-production clusters where you want the chart to create th
 | `securityContext.readOnlyRootFilesystem` | `true` | Enforces read-only root filesystem and drops all Linux capabilities. |
 | `probes.liveness.path` | `/healthz` | Liveness probe HTTP endpoint. |
 | `probes.readiness.path` | `/readyz` | Readiness probe HTTP endpoint (verifies PostgreSQL and S3 bucket). |
-| `metrics.annotations.enabled` | `false` | Adds optional `prometheus.io/{scrape,path,port}` pod annotations (default path `/metrics`). |
+| `metrics.annotations.enabled` | `false` | Adds optional `prometheus.io/{scrape,path,port}` pod annotations (default path `/metrics`). Pair with `PROTOBAY_SERVER_METRICS_ENABLED=true` in `extraEnv` to turn on `/metrics`. |
 | `service.appProtocol` | `kubernetes.io/h2c` | Advertises cleartext HTTP/2 (`h2c`) to Ingress controllers and gateways. |
 | `config.server.publicHost` | `registry.example.com` | Public hostname dialed by `buf` clients. |
 | `config.storage.metadata.backend` | `postgres` | Metadata store backend (`postgres` or `sqlite`). |
@@ -61,6 +61,7 @@ Alternatively, for non-production clusters where you want the chart to create th
 | `config.storage.blobs.s3.*` | — | S3 bucket, region, optional custom endpoint, path-style toggle, and prefix. |
 | `secrets.existingSecret` | `""` | Existing Secret holding `postgres-dsn`, optional S3 keys, `admin-token`, and `webui-session-secret`. |
 | `ingress.enabled` | `false` | Creates a `networking.k8s.io/v1` Ingress (see `values.yaml` for Traefik / ingress-nginx `h2c` annotations). |
+| `extraEnv` / `extraEnvFrom` | `[]` | Additional environment variables or ConfigMap/Secret `envFrom` entries (e.g., `PROTOBAY_SERVER_METRICS_ENABLED`, OIDC, rate limits, quotas, webhooks). |
 
 ## Multi-Replica Notes
 
