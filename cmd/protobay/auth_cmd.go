@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"os"
 	"strconv"
@@ -568,6 +569,8 @@ func (c cli) runTokenCreate(ctx context.Context, args []string, stdout, stderr i
 		ExpiresIn: expiresIn,
 		Scope:     scope,
 		OwnerID:   ownerID,
+		Actor:     "cli",
+		Logger:    slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "protobay: %v\n", err)
@@ -698,7 +701,10 @@ func (c cli) runTokenRevoke(ctx context.Context, args []string, stdout, stderr i
 			return 1
 		}
 	}
-	if err := meta.DeleteToken(ctx, tok.ID); err != nil {
+	if err := auth.RevokeToken(ctx, meta, tok.ID, auth.RevokeTokenOptions{
+		Actor:  "cli",
+		Logger: slog.New(slog.DiscardHandler),
+	}); err != nil {
 		fmt.Fprintf(stderr, "protobay: revoke token %q: %v\n", tokenID, err)
 		return 1
 	}

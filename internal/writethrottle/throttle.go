@@ -39,6 +39,9 @@ type Config struct {
 	MaxEntries int
 	// Now is the clock used for all decisions; nil means time.Now.
 	Now func() time.Time
+	// OnReject is invoked whenever Allow rejects a request due to rate limiting.
+	// Optional; nil disables the callback.
+	OnReject func()
 }
 
 // entry is the per-user fixed-window counter.
@@ -104,7 +107,6 @@ func RetryAfterSeconds(d time.Duration) int {
 func (t *Throttle) Allow(userID string) (retryAfter time.Duration, ok bool) {
 	now := t.cfg.Now()
 	t.mu.Lock()
-	defer t.mu.Unlock()
 
 	e := t.entries[userID]
 	if e == nil {
@@ -117,6 +119,7 @@ func (t *Throttle) Allow(userID string) (retryAfter time.Duration, ok bool) {
 		e.elem = t.order.PushFront(e)
 		t.entries[userID] = e
 		t.evict(now)
+		t.mu.Unlock()
 		return 0, true
 	}
 
@@ -127,17 +130,23 @@ func (t *Throttle) Allow(userID string) (retryAfter time.Duration, ok bool) {
 		e.windowStart = now
 		e.count = 1
 		t.evict(now)
+		t.mu.Unlock()
 		return 0, true
 	}
 
 	if e.count >= t.cfg.Requests {
 		retryAfter = e.windowStart.Add(t.cfg.Window).Sub(now)
 		t.evict(now)
+		t.mu.Unlock()
+		if t.cfg.OnReject != nil {
+			t.cfg.OnReject()
+		}
 		return retryAfter, false
 	}
 
 	e.count++
 	t.evict(now)
+	t.mu.Unlock()
 	return 0, true
 }
 

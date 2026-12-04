@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/icycodes/protobay/internal/audit"
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/config"
 	"github.com/icycodes/protobay/internal/loginthrottle"
@@ -418,10 +419,23 @@ func (h *Handler) handleToken(w http.ResponseWriter, r *http.Request) {
 	codeHash := HashDeviceCode(req.DeviceCode)
 
 	var (
-		resp    tokenResponse
-		pollErr *oauthError
+		resp          tokenResponse
+		pollErr       *oauthError
+		mintAttempted bool
+		mintedTokenID string
+		mintedUser    string
+		mintedUserID  string
+		mintedClient  string
 	)
 	txErr := h.meta.WithTx(ctx, func(tx storage.MetadataStore) error {
+		resp = tokenResponse{}
+		pollErr = nil
+		mintAttempted = false
+		mintedTokenID = ""
+		mintedUser = ""
+		mintedUserID = ""
+		mintedClient = ""
+
 		d, err := tx.GetDeviceAuthorizationByDeviceCodeHash(ctx, codeHash)
 		if err != nil {
 			if errors.Is(err, storage.ErrNotFound) {
@@ -475,6 +489,14 @@ func (h *Handler) handleToken(w http.ResponseWriter, r *http.Request) {
 				return nil
 			}
 
+			mintAttempted = true
+			mintedUser = user.Username
+			mintedUserID = user.ID
+			mintedClient = d.ClientName
+			if mintedClient == "" {
+				mintedClient = d.ClientID
+			}
+
 			plaintext, tokHash, err := auth.MintToken()
 			if err != nil {
 				return err
@@ -506,6 +528,7 @@ func (h *Handler) handleToken(w http.ResponseWriter, r *http.Request) {
 			if err := tx.UpdateDeviceAuthorization(ctx, d); err != nil {
 				return err
 			}
+			mintedTokenID = tok.ID
 			resp = tokenResponse{
 				AccessToken: plaintext,
 				TokenType:   "Bearer",
@@ -519,6 +542,18 @@ func (h *Handler) handleToken(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	if txErr != nil {
+		if mintAttempted {
+			audit.Log(ctx, h.logger, audit.Event{
+				Actor:   audit.Actor(mintedUser, mintedUserID),
+				Action:  "token.create",
+				Target:  "user:" + mintedUser,
+				Outcome: audit.OutcomeFailure,
+				Attrs: []slog.Attr{
+					slog.String("source", "deviceflow"),
+					slog.String("error", txErr.Error()),
+				},
+			})
+		}
 		h.logger.ErrorContext(ctx, "device token exchange failed", "error", txErr)
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "internal server error")
 		return
@@ -526,6 +561,19 @@ func (h *Handler) handleToken(w http.ResponseWriter, r *http.Request) {
 	if pollErr != nil {
 		writeOAuthError(w, pollErr.status, pollErr.code, pollErr.description)
 		return
+	}
+	if mintedTokenID != "" {
+		audit.Log(ctx, h.logger, audit.Event{
+			Actor:   audit.Actor(mintedUser, mintedUserID),
+			Action:  "token.create",
+			Target:  "token:" + mintedTokenID,
+			Outcome: audit.OutcomeSuccess,
+			Attrs: []slog.Attr{
+				slog.String("user", mintedUser),
+				slog.String("source", "deviceflow"),
+				slog.String("client", mintedClient),
+			},
+		})
 	}
 	writeOAuthJSON(w, http.StatusOK, resp)
 }

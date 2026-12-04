@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -697,5 +698,88 @@ func TestVerifyPostThrottleResetsOnSuccess(t *testing.T) {
 		if resp, body := verifyPost(t, env, second, "alice", "wrong-password"); resp.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("post-reset failure %d = %d, want 401 (throttle not reset)\n%s", i, resp.StatusCode, body)
 		}
+	}
+}
+
+func TestDeviceFlowTokenAuditLogging(t *testing.T) {
+	env := newTestEnv(t, nil)
+	var logBuf bytes.Buffer
+	env.handler.logger = slog.New(slog.NewJSONHandler(&logBuf, nil))
+
+	alice := env.createUserWithPassword(t, "alice", "alice-secret-pw", false)
+
+	regResp, regBody := postJSON(t, env.srv.URL+"/oauth2/device/registration", map[string]string{
+		"client_name": "buf-audit-test",
+	})
+	if regResp.StatusCode != http.StatusOK {
+		t.Fatalf("registration status = %d body = %s", regResp.StatusCode, regBody)
+	}
+	var reg registrationResponse
+	if err := json.Unmarshal(regBody, &reg); err != nil {
+		t.Fatal(err)
+	}
+
+	authResp, authBody := postJSON(t, env.srv.URL+"/oauth2/device/authorization", map[string]string{
+		"client_id": reg.ClientID,
+	})
+	if authResp.StatusCode != http.StatusOK {
+		t.Fatalf("authorization status = %d body = %s", authResp.StatusCode, authBody)
+	}
+	var authz authorizationResponse
+	if err := json.Unmarshal(authBody, &authz); err != nil {
+		t.Fatal(err)
+	}
+
+	// Approve the device authorization directly in metadata store, then exchange for token.
+	normCode := NormalizeUserCode(authz.UserCode)
+	rec, err := env.meta.GetDeviceAuthorizationByUserCode(context.Background(), normCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Status = storage.DeviceAuthorizationApproved
+	rec.UserID = alice.ID
+	if err := env.meta.UpdateDeviceAuthorization(context.Background(), rec); err != nil {
+		t.Fatal(err)
+	}
+
+	tokResp, tokBody := postJSON(t, env.srv.URL+"/oauth2/device/token", map[string]string{
+		"client_id":   reg.ClientID,
+		"device_code": authz.DeviceCode,
+		"grant_type":  grantTypeDeviceCode,
+	})
+	if tokResp.StatusCode != http.StatusOK {
+		t.Fatalf("token status = %d body = %s", tokResp.StatusCode, tokBody)
+	}
+	var tok tokenResponse
+	if err := json.Unmarshal(tokBody, &tok); err != nil {
+		t.Fatal(err)
+	}
+
+	raw := logBuf.String()
+	if strings.Contains(raw, tok.AccessToken) {
+		t.Fatal("deviceflow audit log leaked plaintext access token")
+	}
+
+	found := false
+	for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+		if line == "" {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("unmarshal log line %q: %v", line, err)
+		}
+		target, _ := m["target"].(string)
+		if m["audit"] == true &&
+			m["actor"] == "alice" &&
+			m["action"] == "token.create" &&
+			strings.HasPrefix(target, "token:") &&
+			m["outcome"] == "success" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected deviceflow token.create audit record in:\n%s", raw)
 	}
 }

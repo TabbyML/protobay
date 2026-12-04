@@ -311,7 +311,7 @@ registry reported in `GraphService`.
 
 Every module belongs to an owner: a user or an organization. Owner names share one
 namespace, and these names are reserved: `api`, `oauth2`, `static`, `healthz`, `readyz`,
-`buf`, `admin-api`, `login`, `logout`, `settings`.
+`metrics`, `buf`, `admin-api`, `login`, `logout`, `settings`, `new`.
 
 | Who | Public module | Private module | Push / labels / create module |
 |---|---|---|---|
@@ -614,6 +614,8 @@ A fully commented example lives in [`config.example.yaml`](config.example.yaml).
 | `server.tls.key_file` | `""` | `PROTOBAY_SERVER_TLS_KEY_FILE` | TLS private key path. |
 | `server.shutdown_timeout` | `15s` | `PROTOBAY_SERVER_SHUTDOWN_TIMEOUT` | Graceful shutdown budget. |
 | `server.max_request_bytes` | `67108864` | `PROTOBAY_SERVER_MAX_REQUEST_BYTES` | Maximum request body size in bytes. |
+| `server.metrics_enabled` | `false` | `PROTOBAY_SERVER_METRICS_ENABLED` | Expose Prometheus `/metrics` endpoint. |
+| `server.metrics_addr` | `""` | `PROTOBAY_SERVER_METRICS_ADDR` | Dedicated TCP listen address for `/metrics`; empty mounts `/metrics` on the main server when enabled. |
 | `storage.data_dir` | `"./data"` | `PROTOBAY_STORAGE_DATA_DIR` | Directory for the database and `blobs/`. |
 | `storage.sqlite_path` | `""` | `PROTOBAY_STORAGE_SQLITE_PATH` | Database path; empty means `<data_dir>/protobay.db`. |
 | `storage.gc_interval` | `0s` | `PROTOBAY_STORAGE_GC_INTERVAL` | Periodic blob GC interval in `serve`; `0s` disables scheduled GC (single-writer only). |

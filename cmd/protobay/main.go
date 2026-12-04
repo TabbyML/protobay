@@ -25,6 +25,7 @@ import (
 	"github.com/icycodes/protobay/internal/deviceflow"
 	"github.com/icycodes/protobay/internal/httpapi"
 	"github.com/icycodes/protobay/internal/loginthrottle"
+	"github.com/icycodes/protobay/internal/metrics"
 	"github.com/icycodes/protobay/internal/registry"
 	"github.com/icycodes/protobay/internal/server"
 	"github.com/icycodes/protobay/internal/storage"
@@ -192,7 +193,14 @@ func (c cli) runServe(ctx context.Context, args []string, stderr io.Writer) int 
 	srv.AddReadinessCheck("metadata", meta.Ping)
 	srv.AddReadinessCheck("blobs", blobs.Ping)
 
-	if err := wireServices(ctx, srv, cfg, meta, blobs, logger); err != nil {
+	// T037: optional Prometheus /metrics endpoint.
+	var regMetrics *metrics.Registry
+	if cfg.Server.MetricsEnabled {
+		regMetrics = metrics.New()
+		srv.SetMetricsHandler(regMetrics.Handler())
+	}
+
+	if err := wireServices(ctx, srv, cfg, meta, blobs, regMetrics, logger); err != nil {
 		logger.Error("failed to initialize auth services", "error", err)
 		return 1
 	}
@@ -208,6 +216,11 @@ func (c cli) runServe(ctx context.Context, args []string, stderr io.Writer) int 
 	}()
 	if interval := time.Duration(cfg.Storage.GCInterval); interval > 0 {
 		gcRunner := blobgc.New(meta, blobs)
+		if regMetrics != nil {
+			gcRunner.SetOnRun(func(outcome string, res blobgc.Result) {
+				regMetrics.ObserveBlobGC(outcome, res.DeletedBytes)
+			})
+		}
 		grace := time.Duration(cfg.Storage.GCGrace)
 		gcWG.Add(1)
 		go func() {
@@ -270,7 +283,7 @@ func blobRoot(cfg config.Storage) string {
 // constructs the registry service, and registers ConnectRPC services with the
 // auth interceptor and request size limit plus the /api/v1/ JSON API, and the
 // Web UI at "/" when webui.enabled.
-func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, meta storage.MetadataStore, blobs storage.BlobStore, logger *slog.Logger) error {
+func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, meta storage.MetadataStore, blobs storage.BlobStore, regMetrics *metrics.Registry, logger *slog.Logger) error {
 	if cfg.Auth.AdminToken != "" {
 		if _, err := auth.EnsureAdmin(ctx, meta, cfg.Auth.AdminUsername); err != nil {
 			return err
@@ -285,10 +298,14 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 	// T025: optional per-user fixed-window write rate limiter.
 	var writeThrottle *writethrottle.Throttle
 	if cfg.Registry.WriteRateLimit.Requests > 0 {
-		writeThrottle = writethrottle.New(writethrottle.Config{
+		wtCfg := writethrottle.Config{
 			Requests: cfg.Registry.WriteRateLimit.Requests,
 			Window:   time.Duration(cfg.Registry.WriteRateLimit.Window),
-		})
+		}
+		if regMetrics != nil {
+			wtCfg.OnReject = regMetrics.IncWriteRateLimited
+		}
+		writeThrottle = writethrottle.New(wtCfg)
 	}
 	var extFetcher registry.ExternalFetcher
 	if cfg.Registry.Upstreams.Enabled {
@@ -302,6 +319,7 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 		WriteThrottle:          writeThrottle,
 		RestrictPublicToAdmins: cfg.Registry.RestrictPublicToAdmins,
 		ExternalFetcher:        extFetcher,
+		Logger:                 logger,
 		Quotas: registry.Quotas{
 			MaxModulesPerUser:     cfg.Registry.Quotas.MaxModulesPerUser,
 			MaxStoredBytesPerUser: cfg.Registry.Quotas.MaxStoredBytesPerUser,
@@ -309,7 +327,7 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 	})
 	connectapi.Register(
 		srv,
-		connectapi.Dependencies{Meta: meta, Registry: reg, Logger: logger},
+		connectapi.Dependencies{Meta: meta, Registry: reg, Logger: logger, Metrics: regMetrics},
 		connect.WithInterceptors(authn.Interceptor()),
 		connect.WithReadMaxBytes(int(cfg.Server.MaxRequestBytes)),
 	)

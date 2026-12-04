@@ -5,10 +5,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/icycodes/protobay/internal/audit"
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/storage"
 )
@@ -347,20 +349,45 @@ func (s *Service) UnarchiveLabels(ctx context.Context, refs []ModuleLabelRefInpu
 
 func (s *Service) setLabelsArchived(ctx context.Context, refs []ModuleLabelRefInput, archived bool) error {
 	p := auth.FromContext(ctx)
-	if !p.Authenticated() {
-		return ErrUnauthenticated
+	action := "label.unarchive"
+	if archived {
+		action = "label.archive"
 	}
-	if p.TokenScope == storage.TokenScopeRead {
-		return ErrPermissionDenied
-	}
-	if err := s.checkWriteRate(p); err != nil {
+	logFail := func(err error) error {
+		targets := make([]string, 0, len(refs))
+		for _, ref := range refs {
+			targets = append(targets, ref.String())
+		}
+		audit.Log(ctx, s.logger(), audit.Event{
+			Actor:   auditActor(p),
+			Action:  action,
+			Target:  "label:" + strings.Join(targets, ","),
+			Outcome: auditErrorOutcome(err),
+			Attrs:   []slog.Attr{slog.String("error", err.Error())},
+		})
 		return err
 	}
+	if !p.Authenticated() {
+		return logFail(ErrUnauthenticated)
+	}
+	if p.TokenScope == storage.TokenScopeRead {
+		return logFail(ErrPermissionDenied)
+	}
+	if err := s.checkWriteRate(p); err != nil {
+		return logFail(err)
+	}
 	if len(refs) == 0 {
-		return invalidArgumentf("at least one label ref is required")
+		return logFail(invalidArgumentf("at least one label ref is required"))
+	}
+	type labelAudit struct {
+		target   string
+		labelID  string
+		moduleID string
 	}
 	now := s.timestamp()
-	return s.meta.WithTx(ctx, func(tx storage.MetadataStore) error {
+	audits := make([]labelAudit, 0, len(refs))
+	err := s.meta.WithTx(ctx, func(tx storage.MetadataStore) error {
+		audits = audits[:0]
 		for _, ref := range refs {
 			m, l, err := resolveLabelRef(ctx, tx, ref, true)
 			if err != nil {
@@ -375,7 +402,29 @@ func (s *Service) setLabelsArchived(ctx context.Context, refs []ModuleLabelRefIn
 			if _, err := tx.SetLabelArchived(ctx, l.ID, archived, now); err != nil {
 				return fmt.Errorf("label %s: %w", ref, err)
 			}
+			ownerName := ownerNameOrID(ctx, tx, ref.Owner, m.OwnerID)
+			audits = append(audits, labelAudit{
+				target:   "label:" + ownerName + "/" + m.Name + ":" + l.Name,
+				labelID:  l.ID,
+				moduleID: m.ID,
+			})
 		}
 		return nil
 	})
+	if err != nil {
+		return logFail(err)
+	}
+	for _, a := range audits {
+		audit.Log(ctx, s.logger(), audit.Event{
+			Actor:   auditActor(p),
+			Action:  action,
+			Target:  a.target,
+			Outcome: audit.OutcomeSuccess,
+			Attrs: []slog.Attr{
+				slog.String("label_id", a.labelID),
+				slog.String("module_id", a.moduleID),
+			},
+		})
+	}
+	return nil
 }

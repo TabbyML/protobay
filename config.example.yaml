@@ -34,6 +34,15 @@ server:
   # (env PROTOBAY_SERVER_MAX_REQUEST_BYTES)
   max_request_bytes: 67108864
 
+  # Expose Prometheus metrics at /metrics. Disabled by default.
+  # (env PROTOBAY_SERVER_METRICS_ENABLED)
+  metrics_enabled: false
+
+  # Dedicated TCP listen address for /metrics (e.g. "127.0.0.1:9090"). When
+  # empty and metrics_enabled is true, /metrics is mounted on the main server.
+  # (env PROTOBAY_SERVER_METRICS_ADDR)
+  metrics_addr: ""
+
 storage:
   # Directory holding blobs/ (blobs.backend "fs") and the SQLite database
   # (metadata.backend "sqlite"). Only required when one of those is in use.

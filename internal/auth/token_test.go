@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -156,4 +158,67 @@ func TestCreateUserRejectsReservedNames(t *testing.T) {
 			t.Fatalf("CreateUser(%q) err = %v, want reserved-name error", name, err)
 		}
 	}
+}
+
+func TestTokenCreateAndRevokeAuditLogging(t *testing.T) {
+	ctx := context.Background()
+	store := newMemStore()
+	if _, err := auth.CreateUser(ctx, store, "alice", false); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+
+	plaintext, tok, err := auth.CreateTokenWithOptions(ctx, store, "alice", auth.TokenOptions{
+		Note:   "ci",
+		Scope:  storage.TokenScopeRead,
+		Actor:  "alice",
+		Logger: logger,
+	})
+	if err != nil {
+		t.Fatalf("CreateTokenWithOptions: %v", err)
+	}
+	if err := auth.RevokeToken(ctx, store, tok.ID, auth.RevokeTokenOptions{
+		Actor:  "alice",
+		Logger: logger,
+	}); err != nil {
+		t.Fatalf("RevokeToken: %v", err)
+	}
+	// Failure audit when revoking non-existent token.
+	if err := auth.RevokeToken(ctx, store, "missing-tok", auth.RevokeTokenOptions{
+		Actor:  "alice",
+		Logger: logger,
+	}); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("RevokeToken(missing) = %v, want ErrNotFound", err)
+	}
+
+	raw := buf.String()
+	if strings.Contains(raw, plaintext) {
+		t.Fatal("audit log leaked plaintext token")
+	}
+
+	var recs []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("unmarshal log line %q: %v", line, err)
+		}
+		recs = append(recs, rec)
+	}
+	if len(recs) != 3 {
+		t.Fatalf("got %d audit records, want 3:\n%s", len(recs), raw)
+	}
+
+	check := func(idx int, actor, action, target, outcome string) {
+		t.Helper()
+		r := recs[idx]
+		if r["audit"] != true || r["actor"] != actor || r["action"] != action || r["target"] != target || r["outcome"] != outcome {
+			t.Errorf("record[%d] = %+v, want audit=true actor=%q action=%q target=%q outcome=%q",
+				idx, r, actor, action, target, outcome)
+		}
+	}
+	check(0, "alice", "token.create", "token:"+tok.ID, "success")
+	check(1, "alice", "token.revoke", "token:"+tok.ID, "success")
+	check(2, "alice", "token.revoke", "token:missing-tok", "failure")
 }
