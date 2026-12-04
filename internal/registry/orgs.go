@@ -525,7 +525,7 @@ func AdminListOrgMembers(ctx context.Context, meta storage.MetadataStore, org st
 func adminTimestamp() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }
 
 func validateOrgRole(role storage.OrgRole) error {
-	if role != storage.OrgRoleMember && role != storage.OrgRoleOwner {
+	if role != storage.OrgRoleViewer && role != storage.OrgRoleMember && role != storage.OrgRoleOwner {
 		return invalidArgumentf("invalid organization role %d", role)
 	}
 	return nil

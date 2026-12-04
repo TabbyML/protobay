@@ -130,27 +130,60 @@ func (h *Handler) renderNew(w http.ResponseWriter, r *http.Request, status int, 
 }
 
 // writableOwners returns the signed-in user's own name followed by every
-// organization under which p may create a module, sorted by name.
+// organization under which p may create a module (excludes viewer-only orgs),
+// sorted by name.
 func (h *Handler) writableOwners(ctx context.Context, p auth.Principal) ([]string, error) {
-	var orgs []storage.Owner
-	in := registry.ListOrganizationsInput{Page: storage.Page{Size: 250}}
-	if !p.Admin {
-		in.UserRefs = []registry.OwnerRefInput{{ID: p.UserID}}
-	}
-	for len(orgs) < maxListed {
-		batch, next, err := h.reg.ListOrganizations(ctx, in)
+	return h.orgOwnersForPrincipal(ctx, p, true)
+}
+
+// accessibleOwners returns the signed-in user's own name followed by every
+// organization p belongs to (or all organizations for admins), sorted by name.
+func (h *Handler) accessibleOwners(ctx context.Context, p auth.Principal) ([]string, error) {
+	return h.orgOwnersForPrincipal(ctx, p, false)
+}
+
+func (h *Handler) orgOwnersForPrincipal(ctx context.Context, p auth.Principal, writableOnly bool) ([]string, error) {
+	var orgNames []string
+	if p.Admin {
+		var orgs []storage.Owner
+		in := registry.ListOrganizationsInput{Page: storage.Page{Size: 250}}
+		for len(orgs) < maxListed {
+			batch, next, err := h.reg.ListOrganizations(ctx, in)
+			if err != nil {
+				return nil, err
+			}
+			orgs = append(orgs, batch...)
+			if next == "" {
+				break
+			}
+			in.Page.Token = next
+		}
+		orgNames = make([]string, 0, len(orgs))
+		for _, o := range orgs {
+			orgNames = append(orgNames, o.Name)
+		}
+	} else {
+		memberships, err := h.meta.ListUserOrgMemberships(ctx, p.UserID)
 		if err != nil {
 			return nil, err
 		}
-		orgs = append(orgs, batch...)
-		if next == "" {
-			break
+		orgNames = make([]string, 0, len(memberships))
+		for _, mem := range memberships {
+			if len(orgNames) >= maxListed {
+				break
+			}
+			org, err := h.meta.GetOwnerByID(ctx, mem.OrgID)
+			if err != nil {
+				if errors.Is(err, storage.ErrNotFound) {
+					continue
+				}
+				return nil, err
+			}
+			if writableOnly && auth.CanCreateModuleUnder(p, org, mem.Role) != nil {
+				continue
+			}
+			orgNames = append(orgNames, org.Name)
 		}
-		in.Page.Token = next
-	}
-	orgNames := make([]string, 0, len(orgs))
-	for _, o := range orgs {
-		orgNames = append(orgNames, o.Name)
 	}
 	slices.Sort(orgNames)
 	out := make([]string, 0, 1+len(orgNames))
@@ -736,7 +769,7 @@ func (h *Handler) orgMemberAddSubmit(w http.ResponseWriter, r *http.Request) {
 			Description: org.Description,
 			AddUsername: username,
 			AddRole:     roleRaw,
-			MemberError: "Role must be member or owner.",
+			MemberError: "Role must be viewer, member, or owner.",
 		})
 		return
 	}
@@ -777,7 +810,7 @@ func (h *Handler) orgMemberRoleSubmit(w http.ResponseWriter, r *http.Request) {
 	if !validRole {
 		h.renderOrgSettings(w, r, http.StatusBadRequest, org, orgSettingsData{
 			Description: org.Description,
-			MemberError: "Role must be member or owner.",
+			MemberError: "Role must be viewer, member, or owner.",
 		})
 		return
 	}
@@ -850,6 +883,8 @@ func formatVisibility(v storage.Visibility) string {
 
 func parseOrgRole(raw string) (storage.OrgRole, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "viewer":
+		return storage.OrgRoleViewer, true
 	case "member":
 		return storage.OrgRoleMember, true
 	case "owner":
@@ -860,10 +895,14 @@ func parseOrgRole(raw string) (storage.OrgRole, bool) {
 }
 
 func formatOrgRole(r storage.OrgRole) string {
-	if r == storage.OrgRoleOwner {
+	switch r {
+	case storage.OrgRoleOwner:
 		return "owner"
+	case storage.OrgRoleViewer:
+		return "viewer"
+	default:
+		return "member"
 	}
-	return "member"
 }
 
 // mapManageError turns a registry mutation error into an HTTP status and

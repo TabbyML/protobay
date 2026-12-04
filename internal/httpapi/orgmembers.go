@@ -91,17 +91,23 @@ func toMemberJSON(m registry.OrgMemberInfo) memberJSON {
 	return memberJSON{Username: m.Username, UserID: m.UserID, Role: RoleName(m.Role), CreateTime: m.CreateTime}
 }
 
-// RoleName renders an organization role as "owner" or "member".
+// RoleName renders an organization role as "owner", "member", or "viewer".
 func RoleName(r storage.OrgRole) string {
-	if r == storage.OrgRoleOwner {
+	switch r {
+	case storage.OrgRoleOwner:
 		return "owner"
+	case storage.OrgRoleViewer:
+		return "viewer"
+	default:
+		return "member"
 	}
-	return "member"
 }
 
-// ParseRole parses "owner" or "member" (case-insensitive).
+// ParseRole parses "owner", "member", or "viewer" (case-insensitive).
 func ParseRole(s string) (storage.OrgRole, bool) {
 	switch strings.ToLower(s) {
+	case "viewer":
+		return storage.OrgRoleViewer, true
 	case "member":
 		return storage.OrgRoleMember, true
 	case "owner":
@@ -133,7 +139,7 @@ func (h *Handler) putMember(w http.ResponseWriter, r *http.Request) {
 	}
 	role, ok := ParseRole(body.Role)
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid_argument", `role must be "owner" or "member"`)
+		writeError(w, http.StatusBadRequest, "invalid_argument", `role must be "owner", "member", or "viewer"`)
 		return
 	}
 	m, err := h.reg.PutOrgMember(r.Context(), registry.OwnerRefInput{Name: r.PathValue("org")}, r.PathValue("username"), role)

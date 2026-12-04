@@ -15,7 +15,7 @@ import (
 
 const orgUsage = `Usage:
   protobay org create <name> [--owner <username>] [--description <text>] [--config <path>]
-  protobay org member add <org> <username> [--role member|owner] [--config <path>]
+  protobay org member add <org> <username> [--role viewer|member|owner] [--config <path>]
   protobay org member remove <org> <username> [--config <path>]
   protobay org member list <org> [--config <path>]
 `
@@ -104,7 +104,7 @@ func (c cli) runOrgMemberAdd(ctx context.Context, args []string, stdout, stderr 
 	flags := flag.NewFlagSet("org member add", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	configPath := flags.String("config", "", "path to the YAML config file")
-	roleStr := flags.String("role", "member", "membership role: member or owner")
+	roleStr := flags.String("role", "member", "membership role: viewer, member, or owner")
 	pos, err := parseFlagsInterspersed(flags, args)
 	if err != nil {
 		return 2
@@ -115,7 +115,7 @@ func (c cli) runOrgMemberAdd(ctx context.Context, args []string, stdout, stderr 
 	}
 	role, ok := httpapi.ParseRole(*roleStr)
 	if !ok {
-		fmt.Fprintf(stderr, "protobay: invalid --role %q: must be member or owner\n", *roleStr)
+		fmt.Fprintf(stderr, "protobay: invalid --role %q: must be viewer, member, or owner\n", *roleStr)
 		return 2
 	}
 

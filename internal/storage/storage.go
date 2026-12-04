@@ -395,12 +395,15 @@ type MetadataStore interface {
 // ErrInUse: delete blocked by a dependent row (maps to connect.CodeFailedPrecondition).
 var ErrInUse = errors.New("storage: in use")
 
-// OrgRole is a user's role in an organization. Values are persisted.
+// OrgRole is a user's role in an organization. Values are persisted; do not
+// renumber existing constants.
+// Privilege order: OrgRoleViewer < OrgRoleMember < OrgRoleOwner.
 type OrgRole int
 
 const (
 	OrgRoleMember OrgRole = 1 // read private org modules, push/label/create modules in the org
 	OrgRoleOwner  OrgRole = 2 // member rights + manage org profile, membership, delete org
+	OrgRoleViewer OrgRole = 3 // read private org modules only (no writes or org management)
 )
 
 type OrgMember struct {

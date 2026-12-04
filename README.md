@@ -25,8 +25,9 @@ while remaining a drop-in target for `buf` clients.
 - Pluggable storage: SQLite (`modernc.org/sqlite`, no cgo) or PostgreSQL metadata store;
   content-addressed blobs on the local filesystem or any S3-compatible object store
   (AWS S3, Cloudflare R2, MinIO). Ships as a single static binary.
-- Organizations with `owner`/`member` roles: members read private org modules and push to
-  them. Managed with `protobay org ...`, `buf registry organization ...`, or a small JSON API.
+- Organizations with `owner`/`member`/`viewer` roles: viewers read private org modules;
+  members read and push/manage org modules; owners also manage the org and membership.
+  Managed with `protobay org ...`, `buf registry organization ...`, the Web UI, or a small JSON API.
 - Bearer-token authentication with a bootstrap admin token; `protobay token list|revoke` for
   token lifecycle; optional anonymous read access to public modules.
 - Browser-based `buf registry login <host>` via the OAuth2 device flow, approved on a
@@ -56,7 +57,7 @@ while remaining a drop-in target for `buf` clients.
   target registry by default (custom upstream hosts are accepted by `protobay` over
   `v1beta1.UploadService` when allowlisted). See
   [Cross-Registry Dependencies](#cross-registry-dependencies).
-- Organizations have two fixed roles (`owner`, `member`); no teams or custom roles.
+- Organizations have three fixed roles (`viewer`, `member`, `owner`); no teams or custom roles.
 - Web UI sign-in supports local passwords and API tokens only; OpenID Connect sign-in is
   available for `buf registry login` (device flow) but not yet for the web UI.
 - Web UI sessions are stateless signed cookies: sign-out revokes a session only in the
@@ -130,7 +131,7 @@ protobay token revoke <token-id> [--user <name>] [--config <path>]
 protobay org create <name> [--owner <username>] \
      [--description <text>] [--config <path>]                create an organization
 protobay org member add <org> <username> \
-     [--role member|owner] [--config <path>]                 add or change a member (default member)
+     [--role viewer|member|owner] [--config <path>]          add or change a member (default member)
 protobay org member remove <org> <username> [--config <path>]    remove a member
 protobay org member list <org> [--config <path>]                 USERNAME, ROLE, ADDED
 
@@ -317,6 +318,7 @@ namespace, and these names are reserved: `api`, `oauth2`, `static`, `healthz`, `
 |---|---|---|---|
 | Anonymous | read if `auth.allow_anonymous_read` | — | — |
 | Any user | read | — | own user namespace only |
+| Org `viewer` | read | read org modules | — (read-only) |
 | Org `member` | read | read org modules | org modules |
 | Org `owner` | read | read org modules | org modules, plus manage members and the org |
 | Admin | read | read all | everything |
@@ -331,6 +333,7 @@ Create an organization and manage members with the CLI:
 ```sh
 ./bin/protobay org create platform --owner alice --description "Platform team" --config protobay.yaml
 ./bin/protobay org member add platform bob --config protobay.yaml               # role member
+./bin/protobay org member add platform dave --role viewer --config protobay.yaml
 ./bin/protobay org member add platform carol --role owner --config protobay.yaml
 ./bin/protobay org member list platform --config protobay.yaml
 ./bin/protobay org member remove platform bob --config protobay.yaml
@@ -355,7 +358,7 @@ require an org owner or an admin. A non-admin cannot remove or demote the last o
 curl -H "Authorization: Bearer $TOKEN" https://registry.example.com/api/v1/orgs/platform/members
 # {"members":[{"username":"alice","user_id":"...","role":"owner","create_time":"..."}]}
 
-# Add or change a member (role "member" or "owner")
+# Add or change a member (role "viewer", "member", or "owner")
 curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"role":"member"}' https://registry.example.com/api/v1/orgs/platform/members/bob
 

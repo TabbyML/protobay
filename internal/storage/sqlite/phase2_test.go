@@ -70,8 +70,8 @@ func TestMigrateUpgradesPhase1Database(t *testing.T) {
 		versions = append(versions, v)
 	}
 	rows.Close()
-	if !reflect.DeepEqual(versions, []int{1, 2, 3, 4, 5, 6, 7, 8}) {
-		t.Fatalf("versions = %v, want [1 2 3 4 5 6 7 8]", versions)
+	if !reflect.DeepEqual(versions, []int{1, 2, 3, 4, 5, 6, 7, 8, 9}) {
+		t.Fatalf("versions = %v, want [1 2 3 4 5 6 7 8 9]", versions)
 	}
 	u, err := s.GetUserByUsername(ctx, "alice")
 	if err != nil || !u.Admin {
@@ -83,6 +83,102 @@ func TestMigrateUpgradesPhase1Database(t *testing.T) {
 	tok, err := s.GetTokenByID(ctx, "t1")
 	if err != nil || tok.Scope != storage.TokenScopeWrite || tok.OwnerID != "" {
 		t.Fatalf("legacy token after upgrade = %+v, %v; want scope=write owner_id=''", tok, err)
+	}
+}
+
+func TestMigrateOrgViewerRolePreservesMembersAndFKs(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "protobay.db")
+
+	// Build a schema-v8 database with existing org_members rows.
+	db, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	ms, err := migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range ms {
+		if m.version >= 9 {
+			continue
+		}
+		script, err := migrationFS.ReadFile("migrations/" + m.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, string(script)); err != nil {
+			t.Fatalf("apply %s: %v", m.name, err)
+		}
+		if _, err := db.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, 0)`, m.version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedStmts := []string{
+		`INSERT INTO owners (id, name, kind, description, create_time, update_time) VALUES ('u1', 'alice', 1, '', 100, 100)`,
+		`INSERT INTO users (id, is_admin, deactivated) VALUES ('u1', 0, 0)`,
+		`INSERT INTO owners (id, name, kind, description, create_time, update_time) VALUES ('u2', 'bob', 1, '', 100, 100)`,
+		`INSERT INTO users (id, is_admin, deactivated) VALUES ('u2', 0, 0)`,
+		`INSERT INTO owners (id, name, kind, description, create_time, update_time) VALUES ('o1', 'acme', 2, '', 100, 100)`,
+		`INSERT INTO org_members (org_id, user_id, role, create_time, update_time) VALUES ('o1', 'u1', 2, 100, 100)`,
+		`INSERT INTO org_members (org_id, user_id, role, create_time, update_time) VALUES ('o1', 'u2', 1, 200, 200)`,
+	}
+	for _, q := range seedStmts {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatalf("seed v8: %v", err)
+		}
+	}
+	// Pre-migration v8 rejects viewer role (3).
+	if _, err := db.ExecContext(ctx, `UPDATE org_members SET role = 3 WHERE org_id = 'o1' AND user_id = 'u2'`); err == nil {
+		t.Fatal("v8 unexpectedly allowed role=3")
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Open runs migration 0009_org_viewer_role.sql.
+	s, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("Open v8 db: %v", err)
+	}
+	defer s.Close()
+
+	// Existing rows preserved intact.
+	mAlice, err := s.GetOrgMember(ctx, "o1", "u1")
+	if err != nil || mAlice.Role != storage.OrgRoleOwner {
+		t.Fatalf("alice membership after upgrade = %+v, %v", mAlice, err)
+	}
+	mBob, err := s.GetOrgMember(ctx, "o1", "u2")
+	if err != nil || mBob.Role != storage.OrgRoleMember {
+		t.Fatalf("bob membership after upgrade = %+v, %v", mBob, err)
+	}
+
+	// Viewer role is now accepted; invalid role still rejected by CHECK.
+	carol := mustCreateUser(t, s, "carol")
+	if err := s.PutOrgMember(ctx, storage.OrgMember{
+		OrgID: "o1", UserID: carol.ID, Role: storage.OrgRoleViewer, CreateTime: baseTime, UpdateTime: baseTime,
+	}); err != nil {
+		t.Fatalf("PutOrgMember viewer after upgrade: %v", err)
+	}
+	mCarol, err := s.GetOrgMember(ctx, "o1", carol.ID)
+	if err != nil || mCarol.Role != storage.OrgRoleViewer {
+		t.Fatalf("carol membership = %+v, %v", mCarol, err)
+	}
+	if err := s.PutOrgMember(ctx, storage.OrgMember{
+		OrgID: "o1", UserID: carol.ID, Role: storage.OrgRole(99), CreateTime: baseTime, UpdateTime: baseTime,
+	}); err == nil {
+		t.Fatal("PutOrgMember with invalid role 99 succeeded")
+	}
+
+	// Foreign key ON DELETE CASCADE still works after table recreation.
+	if err := s.DeleteOwner(ctx, "o1"); err != nil {
+		t.Fatalf("DeleteOwner: %v", err)
+	}
+	if n := countRows(t, s, "org_members"); n != 0 {
+		t.Fatalf("org_members after DeleteOwner = %d, want 0 (cascade)", n)
 	}
 }
 

@@ -36,6 +36,7 @@ func TestOrgCLI(t *testing.T) {
 
 	mustRun("user", "create", "alice")
 	mustRun("user", "create", "bob")
+	mustRun("user", "create", "carol")
 
 	out := mustRun("org", "create", "acme", "--owner", "alice", "--description", "ACME Corp")
 	if !strings.HasPrefix(out, "created organization acme (id=") || !strings.Contains(out, "owner=alice") {
@@ -51,11 +52,16 @@ func TestOrgCLI(t *testing.T) {
 	if out := mustRun("org", "member", "add", "acme", "bob", "--role", "owner"); out != "bob is now owner of acme\n" {
 		t.Fatalf("member add --role owner stdout = %q", out)
 	}
+	if out := mustRun("org", "member", "add", "acme", "carol", "--role", "viewer"); out != "carol is now viewer of acme\n" {
+		t.Fatalf("member add --role viewer stdout = %q", out)
+	}
 
 	out = mustRun("org", "member", "list", "acme")
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	if len(lines) != 3 || lines[0] != "USERNAME\tROLE\tADDED" ||
-		!strings.HasPrefix(lines[1], "alice\towner\t") || !strings.HasPrefix(lines[2], "bob\towner\t") {
+	if len(lines) != 4 || lines[0] != "USERNAME\tROLE\tADDED" ||
+		!strings.HasPrefix(lines[1], "alice\towner\t") ||
+		!strings.HasPrefix(lines[2], "bob\towner\t") ||
+		!strings.HasPrefix(lines[3], "carol\tviewer\t") {
 		t.Fatalf("member list stdout = %q", out)
 	}
 

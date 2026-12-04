@@ -41,6 +41,7 @@
                 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
                 <input type="hidden" name="username" value="{{.Username}}">
                 <select name="role" aria-label="Role for {{.Username}}">
+                  <option value="viewer"{{if eq .Role "viewer"}} selected{{end}}>viewer</option>
                   <option value="member"{{if eq .Role "member"}} selected{{end}}>member</option>
                   <option value="owner"{{if eq .Role "owner"}} selected{{end}}>owner</option>
                 </select>
@@ -69,7 +70,8 @@
     <input id="member-username" name="username" type="text" required autocapitalize="none" spellcheck="false" placeholder="e.g. bob" value="{{.AddUsername}}">
     <label for="member-role">Role</label>
     <select id="member-role" name="role">
-      <option value="member"{{if ne .AddRole "owner"}} selected{{end}}>member</option>
+      <option value="viewer"{{if eq .AddRole "viewer"}} selected{{end}}>viewer</option>
+      <option value="member"{{if and (ne .AddRole "owner") (ne .AddRole "viewer")}} selected{{end}}>member</option>
       <option value="owner"{{if eq .AddRole "owner"}} selected{{end}}>owner</option>
     </select>
     <button type="submit" class="button primary">Add member</button>
