@@ -1,0 +1,15 @@
+apiVersion: v2
+name: protobay
+description: Minimal Helm chart for protobay, a self-hosted Buf Schema Registry (BSR) server
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://protobay.dev
+sources:
+  - https://github.com/icycodes/protobay
+keywords:
+  - protobuf
+  - bsr
+  - buf
+  - schema-registry
+  - protobay

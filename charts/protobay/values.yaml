@@ -1,0 +1,194 @@
+# Default values for protobay.
+# All values use generic placeholders (registry.example.com). Never commit real secrets.
+
+# Number of replicas. Running >1 replica requires shared storage (postgres + s3)
+# and a shared webuiSessionSecret (at least 32 bytes).
+replicaCount: 1
+
+image:
+  repository: ghcr.io/icycodes/protobay
+  pullPolicy: IfNotPresent
+  # Overrides the image tag whose default is the chart appVersion.
+  tag: ""
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  # Specifies whether a ServiceAccount should be created.
+  create: true
+  # Automatically mount a ServiceAccount's API credentials.
+  # Set true only if using Workload Identity / IRSA that needs the projected token.
+  automount: false
+  # Annotations to add to the ServiceAccount (e.g., eks.amazonaws.com/role-arn).
+  annotations: {}
+  # The name of the ServiceAccount to use. If empty and create is true, a name is generated.
+  name: ""
+
+podAnnotations: {}
+podLabels: {}
+
+# Pod-level security context (matches distroless nonroot UID/GID 65532).
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+# Container-level security context.
+securityContext:
+  runAsNonRoot: true
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+service:
+  type: ClusterIP
+  port: 8080
+  targetPort: 8080
+  # Signals prior-knowledge HTTP/2 (h2c) to Kubernetes Ingress controllers and gateways.
+  appProtocol: kubernetes.io/h2c
+  annotations: {}
+
+# Optional Prometheus scrape annotations on pods.
+metrics:
+  annotations:
+    enabled: false
+    path: /metrics
+    port: "8080"
+
+ingress:
+  enabled: false
+  className: ""
+  # Configure TLS termination + h2c upstream forwarding for your Ingress controller.
+  #
+  # Traefik (recommended for unified HTTP/2 gRPC + Web UI on one host):
+  #   annotations:
+  #     traefik.ingress.kubernetes.io/service.serversscheme: h2c
+  #   (Traefik also honors service.appProtocol: kubernetes.io/h2c automatically.)
+  #
+  # ingress-nginx:
+  #   Use HTTP for combined ConnectRPC + Web UI traffic, or GRPC on a dedicated
+  #   gRPC-only Ingress (backend-protocol: GRPC requires HTTP/2 clients):
+  #   annotations:
+  #     nginx.ingress.kubernetes.io/backend-protocol: "GRPC"
+  #     nginx.ingress.kubernetes.io/proxy-body-size: "64m"
+  annotations: {}
+  hosts:
+    - host: registry.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+  #  - secretName: protobay-tls
+  #    hosts:
+  #      - registry.example.com
+
+probes:
+  liveness:
+    path: /healthz
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 2
+    failureThreshold: 3
+  readiness:
+    path: /readyz
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+resources: {}
+  # requests:
+  #   cpu: 100m
+  #   memory: 128Mi
+  # limits:
+  #   cpu: 500m
+  #   memory: 512Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Non-secret server configuration rendered into /etc/protobay/config.yaml.
+config:
+  server:
+    addr: ":8080"
+    # Must match the host:port that `buf` clients dial.
+    publicHost: "registry.example.com"
+    h2c: true
+    shutdownTimeout: "15s"
+    maxRequestBytes: 67108864
+
+  storage:
+    metadata:
+      # One of "postgres" (recommended for Kubernetes) or "sqlite".
+      backend: "postgres"
+    blobs:
+      # One of "s3" (recommended for Kubernetes) or "fs".
+      backend: "s3"
+      s3:
+        bucket: "protobay-blobs"
+        region: "us-east-1"
+        # Optional custom endpoint for R2, MinIO, Garage, etc.
+        endpoint: ""
+        # Set true for MinIO or other path-style S3 endpoints.
+        usePathStyle: false
+        # Optional object key prefix (e.g. "registry/").
+        prefix: ""
+    # Scheduled blob GC interval ("0s" disables). With >1 replica, keep "0s" and
+    # run `protobay blob gc` from a single CronJob.
+    gcInterval: "0s"
+    gcGrace: "24h"
+
+  auth:
+    adminUsername: "admin"
+    allowAnonymousRead: true
+    disablePasswordLogin: false
+
+  registry:
+    validateOnUpload: false
+    restrictPublicToAdmins: false
+
+  webui:
+    enabled: true
+    title: "protobay"
+    sessionTTL: "12h"
+
+  log:
+    level: "info"
+    format: "json"
+
+# Sensitive configuration injected as environment variables from a Kubernetes Secret.
+# For production, set existingSecret (managed by External Secrets, Sealed Secrets, etc.)
+# instead of passing literal values in values.yaml.
+secrets:
+  # Name of an existing Secret in the release namespace. When set, the chart will not
+  # create its own Secret resource.
+  existingSecret: ""
+  # Key names inside the Secret (whether chart-managed or existingSecret).
+  keys:
+    postgresDsn: "postgres-dsn"
+    s3AccessKeyId: "s3-access-key-id"
+    s3SecretAccessKey: "s3-secret-access-key"
+    adminToken: "admin-token"
+    webuiSessionSecret: "webui-session-secret"
+  # Used only when existingSecret is empty. Pass via `--set` or a private values file.
+  # Example DSN: postgres://protobay:CHANGE_ME@postgres.default.svc:5432/protobay?sslmode=require
+  postgresDsn: ""
+  # Leave empty to use AWS IAM Roles for Service Accounts (IRSA) / default credential chain.
+  s3AccessKeyId: ""
+  s3SecretAccessKey: ""
+  adminToken: ""
+  # Must be at least 32 bytes when set (e.g. `openssl rand -hex 32`).
+  webuiSessionSecret: ""
+
+# Additional environment variables appended to the protobay container.
+extraEnv: []
+# Additional envFrom entries (e.g., extra ConfigMaps or Secrets).
+extraEnvFrom: []

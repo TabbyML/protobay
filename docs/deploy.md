@@ -17,6 +17,11 @@ Example files shipped with the repository and referenced below:
 | [`examples/deploy/digitalocean/protobay.service`](../examples/deploy/digitalocean/protobay.service) | systemd unit for `protobay serve` |
 | [`examples/deploy/digitalocean/backup.sh`](../examples/deploy/digitalocean/backup.sh) | SQLite `VACUUM INTO` + blob archive |
 
+Looking for container or Kubernetes deployments instead?
+
+- **Docker Compose stack (PostgreSQL + MinIO + Caddy):** [`examples/deploy/docker-compose/`](../examples/deploy/docker-compose/)
+- **Kubernetes minimal Helm chart:** [`charts/protobay/`](../charts/protobay/)
+
 ## 0. Prerequisites
 
 - A DigitalOcean account with an SSH key registered.
