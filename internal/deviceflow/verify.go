@@ -78,6 +78,7 @@ func (p *passwordAuthenticator) Authenticate(ctx context.Context, r *http.Reques
 }
 
 type verifyOAuth2Link struct {
+	ID       string
 	Name     string
 	StartURL string
 }
@@ -202,6 +203,7 @@ func (h *Handler) renderVerify(w http.ResponseWriter, status int, data verifyPag
 				sep = "&"
 			}
 			data.OAuth2Links = append(data.OAuth2Links, verifyOAuth2Link{
+				ID:       p.ID,
 				Name:     name,
 				StartURL: p.StartPath + sep + nextParam,
 			})

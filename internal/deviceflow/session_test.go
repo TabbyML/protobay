@@ -167,14 +167,17 @@ func TestVerifyGetOAuth2LinksWhenSignedOut(t *testing.T) {
 	wantNext := url.QueryEscape("/oauth2/device/verify?user_code=" + authData.UserCode)
 	for _, want := range []string{
 		`href="/login/oauth2/github/start?next=` + wantNext + `"`,
-		`Sign in with GitHub`,
-		`href="/login/oauth2/gitlab/start?next=` + wantNext + `"`,
-		`Sign in with GitLab`,
+		`<svg class="oauth-icon"`,
+		`</svg><span>Sign in with GitHub</span>`,
+		`href="/login/oauth2/gitlab/start?next=` + wantNext + `"><span>Sign in with GitLab</span>`,
 		`name="password"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("signed-out verify page missing %q\n%s", want, body)
 		}
+	}
+	if got := strings.Count(body, `class="oauth-icon"`); got != 1 {
+		t.Errorf("verify page oauth-icon count = %d, want 1 (github only)", got)
 	}
 	if strings.Contains(body, "Approve device login") {
 		t.Errorf("signed-out verify page should not render session approval button\n%s", body)

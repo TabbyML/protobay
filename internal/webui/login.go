@@ -84,6 +84,7 @@ type loginData struct {
 
 // oauth2Button is one "Sign in with <name>" link on the login page.
 type oauth2Button struct {
+	ID       string
 	Name     string
 	StartURL string
 }
@@ -147,6 +148,7 @@ func (h *Handler) renderLogin(w http.ResponseWriter, r *http.Request, status int
 			name = c.ID()
 		}
 		data.OAuth2Providers = append(data.OAuth2Providers, oauth2Button{
+			ID:       c.ID(),
 			Name:     name,
 			StartURL: "/login/oauth2/" + url.PathEscape(c.ID()) + "/start?next=" + url.QueryEscape(data.Next),
 		})

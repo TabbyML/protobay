@@ -208,6 +208,15 @@ body {
   border-color: var(--primary);
 }
 
+.oauth-button {
+  gap: 8px;
+}
+
+.oauth-icon {
+  display: block;
+  flex-shrink: 0;
+}
+
 .sso-actions {
   display: flex;
   flex-direction: column;

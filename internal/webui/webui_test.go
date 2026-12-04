@@ -555,11 +555,17 @@ func TestHomeDirectoryPrivacyAndNavPolish(t *testing.T) {
 	css := env.get(t, "/static/app.css")
 	wantPage(t, css, "/static/app.css", http.StatusOK,
 		`.nav-search-btn {`,
+		`.nav-new svg { display: block; }`,
 		`.button.nav-icon-btn {`,
-		`.theme-toggle .icon-sun { display: none; }`,
-		`.theme-toggle .icon-moon { display: block; }`,
-		`:root[data-theme="dark"] .theme-toggle .icon-sun { display: block; }`,
-		`:root[data-theme="dark"] .theme-toggle .icon-moon { display: none; }`,
+		`.button.theme-toggle svg.icon-sun { display: none; }`,
+		`.button.theme-toggle svg.icon-moon { display: block; }`,
+		`:root:not([data-theme="light"]) .button.theme-toggle svg.icon-sun { display: block; }`,
+		`:root:not([data-theme="light"]) .button.theme-toggle svg.icon-moon { display: none; }`,
+		`:root[data-theme="dark"] .button.theme-toggle svg.icon-sun { display: block; }`,
+		`:root[data-theme="dark"] .button.theme-toggle svg.icon-moon { display: none; }`,
+	)
+	wantAbsent(t, css, "/static/app.css",
+		`.button.nav-icon-btn svg`,
 	)
 
 	// Non-admin signed-in user (alice): sees icon-only plus New link, dropdown menu (New module / org,

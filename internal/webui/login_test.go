@@ -762,7 +762,8 @@ func TestDisablePasswordLogin(t *testing.T) {
 	wantPage(t, getResp, "/login", http.StatusOK,
 		`class="button primary oauth-button"`,
 		`href="/login/oauth2/github/start?next=%2Facme"`,
-		`Sign in with GitHub`,
+		`<svg class="oauth-icon"`,
+		`</svg><span>Sign in with GitHub</span>`,
 	)
 	wantAbsent(t, getResp, "/login",
 		`name="username"`,
@@ -788,18 +789,27 @@ func TestDisablePasswordLogin(t *testing.T) {
 	emptyResp := b.post(t, "/login", url.Values{}, "Sec-Fetch-Site", "same-origin")
 	wantPage(t, emptyResp, "POST /login (empty)", http.StatusForbidden, "password sign-in is disabled")
 
-	// When DisablePasswordLogin is false with an OAuth2 provider, both OAuth button, divider, and form render.
+	// When DisablePasswordLogin is false with GitHub + non-GitHub OAuth2 providers,
+	// both OAuth buttons, divider, and form render, and only GitHub gets the octocat SVG icon.
+	gl := gh
+	gl.ID = "gitlab"
+	gl.Name = "GitLab"
 	bothSrv := httptest.NewServer(env.newHandler(env.reg, Options{
-		OAuth2:               []config.OAuth2Provider{gh},
+		OAuth2:               []config.OAuth2Provider{gh, gl},
 		DisablePasswordLogin: false,
 	}))
 	defer bothSrv.Close()
 	bothResp := newBrowser(t, bothSrv.URL).get(t, "/login")
 	wantPage(t, bothResp, "/login", http.StatusOK,
 		`class="button primary oauth-button"`,
+		`</svg><span>Sign in with GitHub</span>`,
+		`href="/login/oauth2/gitlab/start?next=%2F"><span>Sign in with GitLab</span>`,
 		`class="auth-divider"`,
 		`name="username"`,
 		`name="password"`,
 	)
+	if got := strings.Count(bothResp.body, `class="oauth-icon"`); got != 1 {
+		t.Errorf("oauth-icon count = %d, want 1 (github only)", got)
+	}
 	wantAbsent(t, bothResp, "/login", "protobay user set-password")
 }
