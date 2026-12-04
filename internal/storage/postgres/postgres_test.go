@@ -87,7 +87,7 @@ func TestMigrationsEmbedded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantNames := []string{"0001_init.sql", "0002_org_members.sql", "0003_device_auth.sql", "0004_external_identities.sql", "0005_commit_file_size.sql"}
+	wantNames := []string{"0001_init.sql", "0002_org_members.sql", "0003_device_auth.sql", "0004_external_identities.sql", "0005_commit_file_size.sql", "0006_external_commits.sql"}
 	if len(ms) != len(wantNames) {
 		t.Fatalf("got %d migrations, want %d", len(ms), len(wantNames))
 	}

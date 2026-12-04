@@ -41,6 +41,39 @@ func testScanBlobReferences(t *testing.T, s storage.MetadataStore) {
 	}
 	mustCreateCommit(t, s, c2)
 
+	// Cached external commit files must also be reported as referenced blobs
+	// (deduplicated against local commit files and other external commits).
+	ext1 := storage.ExternalCommit{
+		Registry:   "buf.build",
+		CommitID:   "extblob1",
+		OwnerName:  "googleapis",
+		ModuleName: "googleapis",
+		B5Digest:   digest("ext-b5-1"),
+		CreateTime: baseTime,
+		FetchedAt:  baseTime,
+	}
+	if err := s.PutExternalCommit(ctx, ext1, []storage.ExternalCommitFile{
+		{Path: "ext.proto", Type: storage.FileTypeProto, Digest: digest("ext-only"), Size: 42},
+		{Path: "shared.proto", Type: storage.FileTypeProto, Digest: shared, Size: 10},
+		{Path: "dup-ext.proto", Type: storage.FileTypeProto, Digest: digest("ext-shared"), Size: 12},
+	}, nil); err != nil {
+		t.Fatalf("PutExternalCommit ext1: %v", err)
+	}
+	ext2 := storage.ExternalCommit{
+		Registry:   "bsr.internal",
+		CommitID:   "extblob2",
+		OwnerName:  "acme",
+		ModuleName: "common",
+		B5Digest:   digest("ext-b5-2"),
+		CreateTime: baseTime,
+		FetchedAt:  baseTime,
+	}
+	if err := s.PutExternalCommit(ctx, ext2, []storage.ExternalCommitFile{
+		{Path: "dup-ext.proto", Type: storage.FileTypeProto, Digest: digest("ext-shared"), Size: 12},
+	}, nil); err != nil {
+		t.Fatalf("PutExternalCommit ext2: %v", err)
+	}
+
 	got := map[string]int{}
 	if err := s.ScanBlobReferences(ctx, func(d []byte) error {
 		got[string(d)]++
@@ -48,13 +81,13 @@ func testScanBlobReferences(t *testing.T, s storage.MetadataStore) {
 	}); err != nil {
 		t.Fatalf("ScanBlobReferences: %v", err)
 	}
-	for _, name := range []string{"shared", "lic", "yaml1", "yaml2", "lock2"} {
+	for _, name := range []string{"shared", "lic", "yaml1", "yaml2", "lock2", "ext-only", "ext-shared"} {
 		if got[string(digest(name))] != 1 {
 			t.Fatalf("digest %q seen %d times, want exactly once (got %v)", name, got[string(digest(name))], got)
 		}
 	}
-	if len(got) != 5 {
-		t.Fatalf("scan returned %d distinct digests, want 5 (%v)", len(got), got)
+	if len(got) != 7 {
+		t.Fatalf("scan returned %d distinct digests, want 7 (%v)", len(got), got)
 	}
 
 	// A callback error aborts the scan and is returned unchanged.

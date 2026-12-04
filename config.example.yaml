@@ -248,6 +248,48 @@ registry:
     # (env PROTOBAY_REGISTRY_QUOTAS_MAX_STORED_BYTES_PER_USER)
     max_stored_bytes_per_user: 0
 
+  # Cross-registry upstream fetching and caching (T023). Allows local modules to
+  # depend on commits hosted on configured upstream BSR-compatible registries
+  # (such as buf.build or a sibling protobay instance). Fetched commits and blobs
+  # are cached locally.
+  upstreams:
+    # Enable upstream dependency resolution and caching.
+    # (env PROTOBAY_REGISTRY_UPSTREAMS_ENABLED)
+    enabled: false
+
+    # Allow dialing upstream hosts that resolve to private/loopback IP ranges.
+    # Leave false in production to prevent SSRF.
+    # (env PROTOBAY_REGISTRY_UPSTREAMS_ALLOW_PRIVATE_IPS)
+    allow_private_ips: false
+
+    # Timeout for a single upstream fetch RPC.
+    # (env PROTOBAY_REGISTRY_UPSTREAMS_FETCH_TIMEOUT)
+    fetch_timeout: 30s
+
+    # Maximum total uncompressed file bytes accepted for a single fetched
+    # external commit (32 MiB).
+    # (env PROTOBAY_REGISTRY_UPSTREAMS_MAX_COMMIT_BYTES)
+    max_commit_bytes: 33554432
+
+    # Maximum transitive external dependency traversal depth.
+    # (env PROTOBAY_REGISTRY_UPSTREAMS_MAX_DEP_DEPTH)
+    max_dep_depth: 16
+
+    # Serve only already-cached external commits without making outbound calls.
+    # (env PROTOBAY_REGISTRY_UPSTREAMS_OFFLINE)
+    offline: false
+
+    # Upstream registries allowed for cross-registry fetches. There is no env
+    # override for the list; configure it in YAML.
+    registries: []
+    # Example upstream registry configuration:
+    #   registries:
+    #     - host: "buf.build"
+    #       scheme: "https"                 # "https" (default) or "http"
+    #       token: ""                       # literal bearer token (prefer token_env)
+    #       token_env: "BUF_TOKEN"          # env var holding the bearer token
+    #       insecure_skip_verify: false     # skip TLS certificate verification (dev only)
+
 webui:
   # Serve the read-only Web UI and API doc browser at "/". Anonymous visitors
   # see public modules; users who sign in at /login (password or API token)

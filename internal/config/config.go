@@ -199,6 +199,38 @@ type Registry struct {
 	WriteRateLimit WriteRateLimit `yaml:"write_rate_limit"`
 	// T026: per-account resource quotas for user-owned modules and stored bytes.
 	Quotas Quotas `yaml:"quotas"`
+	// T023: cross-registry upstream fetch and caching.
+	Upstreams UpstreamsConfig `yaml:"upstreams"`
+}
+
+// T023: UpstreamsConfig configures fetching and caching external dependencies
+// from upstream BSR-compatible registries.
+type UpstreamsConfig struct {
+	Enabled         bool               `yaml:"enabled"`
+	AllowPrivateIPs bool               `yaml:"allow_private_ips"`
+	FetchTimeout    Duration           `yaml:"fetch_timeout"`
+	MaxCommitBytes  int64              `yaml:"max_commit_bytes"`
+	MaxDepDepth     int                `yaml:"max_dep_depth"`
+	Offline         bool               `yaml:"offline"`
+	Registries      []UpstreamRegistry `yaml:"registries"`
+}
+
+// T023: UpstreamRegistry configures one upstream BSR-compatible registry host.
+type UpstreamRegistry struct {
+	Host               string `yaml:"host"`
+	Scheme             string `yaml:"scheme"`
+	Token              string `yaml:"token"`
+	TokenEnv           string `yaml:"token_env"`
+	InsecureSkipVerify bool   `yaml:"insecure_skip_verify"`
+}
+
+func (u *UpstreamsConfig) normalize() {
+	for i := range u.Registries {
+		u.Registries[i].Host = strings.ToLower(strings.TrimSpace(u.Registries[i].Host))
+		if u.Registries[i].Scheme == "" {
+			u.Registries[i].Scheme = "https"
+		}
+	}
 }
 
 // T025: WriteRateLimit configures the per-user fixed-window rate limit for
@@ -288,6 +320,16 @@ func Default() Config {
 				MaxModulesPerUser:     0,
 				MaxStoredBytesPerUser: 0,
 			},
+			// T023: empty non-nil Registries so config.example.yaml's `registries: []` compares equal.
+			Upstreams: UpstreamsConfig{
+				Enabled:         false,
+				AllowPrivateIPs: false,
+				FetchTimeout:    Duration(30 * time.Second),
+				MaxCommitBytes:  33554432, // 32 MiB
+				MaxDepDepth:     16,
+				Offline:         false,
+				Registries:      []UpstreamRegistry{},
+			},
 		},
 		Log: Log{
 			Level:  "info",
@@ -324,6 +366,8 @@ func Load(path string) (Config, error) {
 	for i := range cfg.Auth.OAuth2 {
 		cfg.Auth.OAuth2[i].applyPreset()
 	}
+	// T023: normalize upstream hosts and default scheme.
+	cfg.Registry.Upstreams.normalize()
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -438,6 +482,10 @@ func (c Config) Validate() error {
 	if c.Registry.Quotas.MaxStoredBytesPerUser < 0 {
 		return fmt.Errorf("config: registry.quotas.max_stored_bytes_per_user must not be negative, got %d", c.Registry.Quotas.MaxStoredBytesPerUser)
 	}
+	// T023: cross-registry upstreams.
+	if err := validateUpstreams(c.Registry.Upstreams); err != nil {
+		return err
+	}
 	// T016:
 	if c.WebUI.SessionTTL <= 0 {
 		return errors.New("config: webui.session_ttl must be positive")
@@ -522,6 +570,13 @@ func applyEnv(cfg *Config) error {
 		// T026:
 		envInt(&cfg.Registry.Quotas.MaxModulesPerUser, "PROTOBAY_REGISTRY_QUOTAS_MAX_MODULES_PER_USER"),
 		envInt64(&cfg.Registry.Quotas.MaxStoredBytesPerUser, "PROTOBAY_REGISTRY_QUOTAS_MAX_STORED_BYTES_PER_USER"),
+		// T023:
+		envBool(&cfg.Registry.Upstreams.Enabled, "PROTOBAY_REGISTRY_UPSTREAMS_ENABLED"),
+		envBool(&cfg.Registry.Upstreams.AllowPrivateIPs, "PROTOBAY_REGISTRY_UPSTREAMS_ALLOW_PRIVATE_IPS"),
+		envDuration(&cfg.Registry.Upstreams.FetchTimeout, "PROTOBAY_REGISTRY_UPSTREAMS_FETCH_TIMEOUT"),
+		envInt64(&cfg.Registry.Upstreams.MaxCommitBytes, "PROTOBAY_REGISTRY_UPSTREAMS_MAX_COMMIT_BYTES"),
+		envInt(&cfg.Registry.Upstreams.MaxDepDepth, "PROTOBAY_REGISTRY_UPSTREAMS_MAX_DEP_DEPTH"),
+		envBool(&cfg.Registry.Upstreams.Offline, "PROTOBAY_REGISTRY_UPSTREAMS_OFFLINE"),
 	} {
 		if override != nil {
 			return override
@@ -642,6 +697,59 @@ func validateOAuth2Endpoint(raw string) error {
 	default:
 		return fmt.Errorf("%q must use https://", raw)
 	}
+}
+
+// T023: validateUpstreams checks upstream fetch limits and registry host entries.
+func validateUpstreams(u UpstreamsConfig) error {
+	if u.FetchTimeout <= 0 {
+		return errors.New("config: registry.upstreams.fetch_timeout must be positive")
+	}
+	if u.MaxCommitBytes <= 0 {
+		return fmt.Errorf("config: registry.upstreams.max_commit_bytes must be positive, got %d", u.MaxCommitBytes)
+	}
+	if u.MaxDepDepth <= 0 {
+		return fmt.Errorf("config: registry.upstreams.max_dep_depth must be positive, got %d", u.MaxDepDepth)
+	}
+	seen := make(map[string]bool, len(u.Registries))
+	for i, r := range u.Registries {
+		host, err := normalizeUpstreamHost(r.Host)
+		if err != nil {
+			return fmt.Errorf("config: registry.upstreams.registries[%d].host: %w", i, err)
+		}
+		if seen[host] {
+			return fmt.Errorf("config: registry.upstreams.registries host %q is duplicated", host)
+		}
+		seen[host] = true
+		switch r.Scheme {
+		case "", "https", "http":
+		default:
+			return fmt.Errorf("config: registry.upstreams.registries[%d].scheme %q must be one of https, http", i, r.Scheme)
+		}
+	}
+	return nil
+}
+
+// T023: normalizeUpstreamHost trims and lowercases raw and rejects empty values,
+// schemes, paths, queries, fragments, userinfo, whitespace, or invalid host:port.
+func normalizeUpstreamHost(raw string) (string, error) {
+	host := strings.ToLower(strings.TrimSpace(raw))
+	if host == "" {
+		return "", errors.New("must not be empty")
+	}
+	if strings.Contains(host, "://") {
+		return "", fmt.Errorf("%q must not include a scheme", raw)
+	}
+	if strings.ContainsAny(host, `/\?#@`+" \t\r\n") {
+		return "", fmt.Errorf("%q must be a bare host or host:port without path or whitespace", raw)
+	}
+	if strings.HasSuffix(host, ":") {
+		return "", fmt.Errorf("%q must not have an empty port", raw)
+	}
+	u, err := url.Parse("https://" + host)
+	if err != nil || u.Host != host || u.Hostname() == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return "", fmt.Errorf("%q must be a valid host or host:port", raw)
+	}
+	return host, nil
 }
 
 // T013: validateOIDCIssuer enforces https:// for OIDC issuers, permitting
