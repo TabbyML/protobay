@@ -1,4 +1,4 @@
-# protobay
+# <img src="docs/assets/favicon.svg" alt="protobay" width="28" height="28"> protobay
 
 A self-hosted [Buf Schema Registry](https://buf.build/docs/bsr) (BSR) server written in Go,
 compatible with the official [`buf`](https://github.com/bufbuild/buf) CLI.

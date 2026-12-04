@@ -7,6 +7,16 @@
   <title>protobay — a self-hosted Buf Schema Registry</title>
   <meta name="description" content="protobay is a self-hosted Buf Schema Registry (BSR) in a single Go binary, compatible with the official buf CLI. SQLite or PostgreSQL, local filesystem or S3/R2/MinIO, and an embedded web UI with generated API docs and dependency graphs.">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("protobay-theme");
+        if (t === "light" || t === "dark") {
+          document.documentElement.setAttribute("data-theme", t);
+        }
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="style.css">
 
   <meta property="og:type" content="website">
@@ -28,14 +38,42 @@
 
   <header class="site-header">
     <nav class="nav" aria-label="Primary">
-      <a class="brand" href="#top">protobay</a>
+      <a class="brand" href="#top">
+        <img class="brand-icon" src="assets/favicon.svg" alt="" width="24" height="24">
+        <span>protobay</span>
+      </a>
       <div class="nav-links">
-        <a href="#features">Features</a>
-        <a href="#quickstart">Quickstart</a>
-        <a class="nav-gh" href="https://github.com/icycodes/protobay">GitHub <span aria-hidden="true">★</span></a>
+        <a href="https://demo.protobay.dev/" target="_blank" rel="noopener noreferrer">Live Demo</a>
+        <a class="nav-icon-btn nav-gh" href="https://github.com/icycodes/protobay" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub">
+          <svg viewBox="0 0 16 16" width="18" height="18" fill="currentColor" aria-hidden="true">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+        </a>
+        <button type="button" class="nav-icon-btn theme-toggle" id="theme-toggle" aria-label="Switch theme" title="Switch theme">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
       </div>
     </nav>
   </header>
+
+  <nav class="outline" aria-label="On this page">
+    <p class="outline-title">On this page</p>
+    <ol class="outline-list">
+      <li><a href="#top" class="is-active" aria-current="location">Overview</a></li>
+      <li><a href="#features">What you get</a></li>
+      <li><a href="#quickstart">Quickstart</a></li>
+      <li><a href="#screenshots">The web UI</a></li>
+      <li><a href="#buf-cli">Works with buf</a></li>
+      <li><a href="#details">Features in depth</a></li>
+      <li><a href="#compare">How it compares</a></li>
+    </ol>
+  </nav>
 
   <main id="main">
     <section class="hero" id="top">
@@ -147,32 +185,46 @@ buf push --create --create-visibility public</code></pre>
     <section id="screenshots" aria-labelledby="screenshots-h">
       <h2 id="screenshots-h">The web UI</h2>
       <p>
-        The embedded read-only UI ships with the server. Screenshots below are from a running
-        instance.
+        The embedded read-only UI ships with the server. Screenshots below are from the
+        <a href="https://demo.protobay.dev/" target="_blank" rel="noopener noreferrer">live demo</a>
+        — click any image to enlarge.
       </p>
-      <figure class="shot shot-large">
-        <img src="assets/module.png" width="1440" height="945"
-             alt="protobay module overview page for acme/weather showing the README, license, file list, and a buf.yaml dependency snippet.">
-        <figcaption>
-          Module overview: README, license, file list, and a <code>buf.yaml</code> dependency
-          snippet.
-        </figcaption>
-      </figure>
       <div class="shot-grid">
         <figure class="shot">
-          <img src="assets/home.png" width="1440" height="900"
-               alt="protobay home page listing organizations, users, and the most recently created public modules.">
-          <figcaption>Home: organizations, users, and recently created public modules.</figcaption>
+          <button type="button" class="shot-btn" aria-label="Enlarge screenshot: Module overview">
+            <img src="assets/module.png" width="1440" height="900" loading="lazy"
+                 alt="protobay module overview page for acme/weather showing the README, file list, and buf.yaml snippets.">
+          </button>
+          <figcaption>
+            <strong>Module overview:</strong> README, file list, and <code>buf.yaml</code> snippets.
+          </figcaption>
         </figure>
         <figure class="shot">
-          <img src="assets/docs.png" width="1440" height="2170"
-               alt="Generated API documentation page listing services, RPCs, messages, enums, and their comments.">
-          <figcaption>Generated API docs: services, RPCs, messages, enums, and comments.</figcaption>
+          <button type="button" class="shot-btn" aria-label="Enlarge screenshot: Home page">
+            <img src="assets/home.png" width="1440" height="900" loading="lazy"
+                 alt="protobay home page listing organizations, recent public modules, and module search filter.">
+          </button>
+          <figcaption>
+            <strong>Home:</strong> organizations, recent modules, and quick filtering.
+          </figcaption>
         </figure>
         <figure class="shot">
-          <img src="assets/deps.png" width="1440" height="938"
-               alt="Module dependency page showing an SVG dependency graph and a dependency tree.">
-          <figcaption>Dependency graph (SVG) and dependency tree.</figcaption>
+          <button type="button" class="shot-btn" aria-label="Enlarge screenshot: Generated API docs">
+            <img src="assets/docs.png" width="1440" height="900" loading="lazy"
+                 alt="Generated API documentation page listing services, RPCs, messages, enums, and symbol search sidebar.">
+          </button>
+          <figcaption>
+            <strong>Generated API docs:</strong> services, RPCs, messages, enums, and symbol search.
+          </figcaption>
+        </figure>
+        <figure class="shot">
+          <button type="button" class="shot-btn" aria-label="Enlarge screenshot: Dependencies">
+            <img src="assets/deps.png" width="1440" height="900" loading="lazy"
+                 alt="Module dependency page showing an SVG dependency graph and a dependency tree.">
+          </button>
+          <figcaption>
+            <strong>Dependencies:</strong> SVG dependency graph and dependency tree.
+          </figcaption>
         </figure>
       </div>
     </section>
@@ -315,60 +367,13 @@ buf breaking . --against-registry</code></pre>
         protobay is an independent project and is not affiliated with Buf Technologies.
       </p>
     </section>
-
-    <section id="limitations" aria-labelledby="limitations-h">
-      <h2 id="limitations-h">Limitations</h2>
-      <p>Known and deliberate limits — worth reading before you deploy.</p>
-      <ul>
-        <li>
-          <strong>B4 digests are synthesized.</strong> They are self-consistent only and are not
-          byte-compatible with buf.build's B4 values. Modern <code>buf</code> does not upload
-          the workspace <code>buf.yaml</code>/<code>buf.lock</code>, so the server cannot
-          reconstruct buf.build's exact B4 inputs; the digest it generates is meaningful only
-          within this registry.
-        </li>
-        <li>
-          <strong>No cross-registry dependencies.</strong> External modules such as
-          <code>buf.build/googleapis</code> are not supported. The v1 push protocol carries no
-          registry host for a dependency, so an external module cannot be named; only the legacy
-          v1beta1 reference has a <code>registry</code> field, and the v1beta1
-          <code>UploadService</code> is not mounted. Federation is out of scope.
-        </li>
-        <li>
-          <strong>Two fixed roles.</strong> Organizations have <code>owner</code> and
-          <code>member</code> only — no teams or custom roles.
-        </li>
-        <li>
-          <strong>Web UI OIDC is not supported.</strong> The web UI signs in with a local
-          password or an API token. OpenID Connect is available for
-          <code>buf registry login</code> (device flow) but not yet for the web UI.
-        </li>
-        <li>
-          <strong>Best-effort web UI sign-out.</strong> Sessions are stateless signed cookies:
-          sign-out revokes a session only in the serving process, so with several replicas (or
-          after a restart) a copied cookie stays valid until it expires. Deactivating the user
-          ends all sessions.
-        </li>
-        <li>
-          <strong>No built-in login throttling.</strong> The device verify page and the web UI
-          sign-in page have no lockout beyond a fixed delay after a failed attempt. Put the
-          registry behind a rate-limiting proxy if it is exposed to the internet.
-        </li>
-        <li>
-          <strong>No blob garbage collection.</strong> Orphaned blobs are harmless and can be
-          cleaned manually.
-        </li>
-      </ul>
-    </section>
   </main>
 
   <footer class="site-footer">
     <p class="foot-links">
-      <a href="https://github.com/icycodes/protobay">GitHub repo</a>
+      <a href="https://github.com/icycodes/protobay" target="_blank" rel="noopener noreferrer">GitHub</a>
       <span aria-hidden="true">·</span>
-      <a href="https://github.com/icycodes/protobay/issues">Issues</a>
-      <span aria-hidden="true">·</span>
-      <a href="https://github.com/icycodes/protobay#readme">README</a>
+      <a href="https://github.com/icycodes/protobay/issues" target="_blank" rel="noopener noreferrer">Issues</a>
     </p>
     <p>
       Licensed under Apache-2.0. Built with Go. Independent project, not affiliated with Buf
@@ -376,8 +381,23 @@ buf breaking . --against-registry</code></pre>
     </p>
   </footer>
 
+  <dialog class="lightbox" id="lightbox" aria-label="Screenshot preview">
+    <div class="lightbox-inner">
+      <div class="lightbox-bar">
+        <p class="lightbox-caption" id="lightbox-caption"></p>
+        <button type="button" class="lightbox-close" id="lightbox-close" aria-label="Close preview" title="Close (Esc)">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+      <img class="lightbox-img" id="lightbox-img" src="" alt="">
+    </div>
+  </dialog>
+
   <script>
     (function () {
+      /* Copy-to-clipboard buttons */
       function fallback(text, done) {
         var ta = document.createElement("textarea");
         ta.value = text;
@@ -411,6 +431,153 @@ buf breaking . --against-registry</code></pre>
           }
         });
       });
+
+      /* Theme toggle */
+      var root = document.documentElement;
+      var themeBtn = document.getElementById("theme-toggle");
+      var mql = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
+
+      function currentTheme() {
+        var explicit = root.getAttribute("data-theme");
+        if (explicit === "light" || explicit === "dark") return explicit;
+        return mql && mql.matches ? "light" : "dark";
+      }
+
+      function syncThemeLabel() {
+        if (!themeBtn) return;
+        var next = currentTheme() === "dark" ? "light" : "dark";
+        var label = "Switch to " + next + " theme";
+        themeBtn.setAttribute("aria-label", label);
+        themeBtn.setAttribute("title", label);
+      }
+
+      if (themeBtn) {
+        syncThemeLabel();
+        themeBtn.addEventListener("click", function () {
+          var next = currentTheme() === "dark" ? "light" : "dark";
+          root.setAttribute("data-theme", next);
+          try { localStorage.setItem("protobay-theme", next); } catch (e) {}
+          syncThemeLabel();
+        });
+        if (mql && mql.addEventListener) {
+          mql.addEventListener("change", syncThemeLabel);
+        }
+      }
+
+      /* Side outline TOC active-section tracking */
+      var outlineLinks = Array.prototype.slice.call(document.querySelectorAll(".outline-list a[href^='#']"));
+      if (outlineLinks.length > 0) {
+        var linkById = {};
+        var sections = [];
+        outlineLinks.forEach(function (a) {
+          var id = a.getAttribute("href").slice(1);
+          var el = document.getElementById(id);
+          if (el) {
+            linkById[id] = a;
+            sections.push(el);
+          }
+        });
+
+        function setActive(id) {
+          outlineLinks.forEach(function (a) {
+            var active = a === linkById[id];
+            a.classList.toggle("is-active", active);
+            if (active) {
+              a.setAttribute("aria-current", "location");
+            } else {
+              a.removeAttribute("aria-current");
+            }
+          });
+        }
+
+        outlineLinks.forEach(function (a) {
+          a.addEventListener("click", function () {
+            setActive(a.getAttribute("href").slice(1));
+          });
+        });
+
+        if ("IntersectionObserver" in window && sections.length > 0) {
+          var visible = {};
+          var observer = new IntersectionObserver(function (entries) {
+            entries.forEach(function (entry) {
+              if (entry.isIntersecting) {
+                visible[entry.target.id] = true;
+              } else {
+                delete visible[entry.target.id];
+              }
+            });
+            for (var i = 0; i < sections.length; i++) {
+              if (visible[sections[i].id]) {
+                setActive(sections[i].id);
+                return;
+              }
+            }
+          }, { rootMargin: "-80px 0px -65% 0px", threshold: 0 });
+
+          sections.forEach(function (sec) { observer.observe(sec); });
+
+          window.addEventListener("scroll", function () {
+            if (window.scrollY < 40) {
+              setActive(sections[0].id);
+            } else if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 24) {
+              setActive(sections[sections.length - 1].id);
+            }
+          }, { passive: true });
+        }
+      }
+
+      /* Screenshot lightbox modal */
+      var lightbox = document.getElementById("lightbox");
+      var lightboxImg = document.getElementById("lightbox-img");
+      var lightboxCaption = document.getElementById("lightbox-caption");
+      var lightboxClose = document.getElementById("lightbox-close");
+      var lastTrigger = null;
+
+      if (lightbox && lightboxImg) {
+        document.querySelectorAll(".shot-btn").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var img = btn.querySelector("img");
+            if (!img) return;
+            var fig = btn.closest("figure");
+            var cap = fig ? fig.querySelector("figcaption") : null;
+            lastTrigger = btn;
+            lightboxImg.src = img.getAttribute("src") || "";
+            lightboxImg.alt = img.getAttribute("alt") || "";
+            if (lightboxCaption) {
+              lightboxCaption.textContent = cap ? cap.textContent.trim() : "";
+            }
+            if (typeof lightbox.showModal === "function") {
+              lightbox.showModal();
+            } else {
+              lightbox.setAttribute("open", "");
+            }
+          });
+        });
+
+        function closeLightbox() {
+          if (typeof lightbox.close === "function") {
+            lightbox.close();
+          } else {
+            lightbox.removeAttribute("open");
+          }
+        }
+
+        if (lightboxClose) {
+          lightboxClose.addEventListener("click", closeLightbox);
+        }
+
+        lightbox.addEventListener("click", function (e) {
+          if (e.target === lightbox) {
+            closeLightbox();
+          }
+        });
+
+        lightbox.addEventListener("close", function () {
+          if (lastTrigger && typeof lastTrigger.focus === "function") {
+            lastTrigger.focus();
+          }
+        });
+      }
     })();
   </script>
 </body>
