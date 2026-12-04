@@ -103,7 +103,22 @@ sudo install -d -o root -g protobay -m 0750 /etc/protobay
 
 ## 5. Install the protobay binary
 
-### Option A — build from source (recommended)
+### Option A — prebuilt release archive (fastest)
+
+Download the latest `linux_amd64` (or `linux_arm64`) tarball from
+[GitHub Releases](https://github.com/TabbyML/protobay/releases), verify the checksum, and
+install the static binary:
+
+```sh
+# Replace vX.Y.Z with the release tag from GitHub Releases.
+curl -fsSL -o /tmp/protobay.tar.gz \
+  https://github.com/TabbyML/protobay/releases/download/vX.Y.Z/protobay_X.Y.Z_linux_amd64.tar.gz
+tar -C /tmp -xzf /tmp/protobay.tar.gz protobay
+sudo install -m 0755 /tmp/protobay /usr/local/bin/protobay
+protobay version
+```
+
+### Option B — build from source
 
 protobay is a single static Go binary (pure-Go SQLite, no cgo). On the Droplet:
 
@@ -121,23 +136,20 @@ sudo install -m 0755 bin/protobay /usr/local/bin/protobay
 protobay version
 ```
 
-### Option B — from the Docker image
+### Option C — extract from the container image
 
-If you would rather not install the Go toolchain, build the image and copy the same static
-binary out of it:
+If you would rather not install the Go toolchain, pull the published image (or build locally
+with `make docker-build`) and copy the same static binary out of it:
 
 ```sh
-git clone https://github.com/TabbyML/protobay.git
-cd protobay
-make docker-build                 # tags protobay:latest
-docker create --name protobay-extract protobay:latest
+docker create --name protobay-extract ghcr.io/tabbyml/protobay:latest
 docker cp protobay-extract:/protobay /tmp/protobay
 docker rm protobay-extract
 sudo install -m 0755 /tmp/protobay /usr/local/bin/protobay
 protobay version
 ```
 
-Both options yield the identical binary the systemd unit runs from `/usr/local/bin/protobay`.
+All three options yield the identical binary the systemd unit runs from `/usr/local/bin/protobay`.
 
 ## 6. Configure the server
 
@@ -200,8 +212,9 @@ Notes:
   restarts.
 - systemd `EnvironmentFile` syntax is `KEY=value`, one per line, no `export` and no quoting
   unless a value contains spaces.
-- Add OIDC/OAuth2 client secrets here too, for example
-  `PROTOBAY_AUTH_OIDC_CLIENT_SECRET=...`, rather than in the YAML.
+- Add OIDC client secrets here too (`PROTOBAY_AUTH_OIDC_CLIENT_SECRET=...`) rather than in
+  the YAML. (`auth.oauth2` providers have no env override and live in `/etc/protobay/protobay.yaml`,
+  which is `chmod 0640 root:protobay`.)
 - `.gitignore` already ignores `.env`. Never commit this file or its contents.
 
 ## 8. Install the systemd unit
@@ -260,6 +273,10 @@ curl --http2 -sSI https://registry.example.com/ | head -n 1   # -> HTTP/2 200
 `/readyz` checks the SQLite metadata store and the blob store. If it fails, inspect
 `sudo journalctl -u protobay -n 50 --no-pager` and `sudo journalctl -u caddy -n 50 --no-pager`.
 
+To enable Prometheus scraping locally without exposing `/metrics` through Caddy, set
+`server.metrics_enabled: true` and `server.metrics_addr: "127.0.0.1:9090"` in
+`/etc/protobay/protobay.yaml` and restart `protobay`.
+
 ## 11. Seed the `acme` modules and run a `buf push` smoke test
 
 Create the `acme` user and mint a token on the Droplet:
@@ -278,7 +295,7 @@ From your workstation, log in and push a first module. The module name is
 export BSR_TOKEN='protobay_...'          # the token printed above
 echo "$BSR_TOKEN" | buf registry login registry.example.com --token-stdin
 
-mkdir -p ~/protobay-seed/acme/weather
+mkdir -p ~/protobay-seed
 cd ~/protobay-seed
 
 cat > buf.yaml <<'EOF'

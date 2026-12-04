@@ -103,30 +103,32 @@
           <p>
             Works with the official CLI: <code>buf registry login</code> (device flow or
             <code>--token-stdin</code>), <code>buf push</code>, <code>buf dep update</code>,
-            <code>buf export</code>, <code>buf breaking</code>, and
-            <code>buf registry organization create</code>.
+            <code>buf build</code>, <code>buf export</code>, <code>buf breaking</code>, and
+            opt-in cross-registry upstreams (such as <code>buf.build</code>).
           </p>
         </article>
         <article class="card">
-          <h3>One binary, minimal deps</h3>
+          <h3>One binary, flexible deployment</h3>
           <p>
-            A single static Go binary. SQLite by default (<code>modernc.org/sqlite</code>, no
-            cgo), or PostgreSQL for metadata. No runtime services required to start.
+            A single static Go binary with SQLite (<code>modernc.org/sqlite</code>, no cgo) or
+            PostgreSQL and local FS or S3/R2/MinIO blobs. Ships with prebuilt releases, Docker
+            Compose, and a Kubernetes Helm chart.
           </p>
         </article>
         <article class="card">
           <h3>Built-in web UI + API docs</h3>
           <p>
-            Owners, modules, commits, labels, a source browser, dependency graphs, and API docs
-            generated from your <code>.proto</code> files. No JavaScript framework or external
-            assets.
+            Global module &amp; Protobuf symbol search, generated API docs, SVG dependency
+            graphs, unified commit diffs, source browser, and self-service org/module/token
+            settings — dark and light themes, zero JS frameworks.
           </p>
         </article>
         <article class="card">
-          <h3>Real access control</h3>
+          <h3>Real access control &amp; automation</h3>
           <p>
-            Users, organizations with <code>owner</code>/<code>member</code> roles, bearer
-            tokens, browser device login, optional OIDC SSO, and private modules.
+            Organizations with <code>owner</code>/<code>member</code>/<code>viewer</code> roles,
+            scoped read/write API tokens, OIDC &amp; OAuth2 (GitHub/GitLab/Gitea) with group
+            sync, private modules, Prometheus <code>/metrics</code>, and push webhooks.
           </p>
         </article>
       </div>
@@ -135,7 +137,9 @@
     <section id="quickstart" aria-labelledby="quickstart-h">
       <h2 id="quickstart-h">Quickstart</h2>
       <p>
-        Build the binary, prepare a database, create an admin user and token, then start the
+        Download a prebuilt static binary from
+        <a href="https://github.com/TabbyML/protobay/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a>
+        or build from source, prepare a database, create an admin user and token, then start the
         server.
       </p>
       <div class="code">
@@ -160,10 +164,16 @@ cp config.example.yaml protobay.yaml
         (<code>:8080</code>, data in <code>./data</code>). Open
         <code>http://localhost:8080/</code> for the web UI.
       </p>
-      <p>Prefer containers? The image runs as a non-root user and migrates on first start:</p>
+      <p>
+        Prefer containers or Kubernetes? Run the prebuilt image (migrates on first start), or
+        use the turnkey
+        <a href="https://github.com/TabbyML/protobay/tree/main/examples/deploy/docker-compose" target="_blank" rel="noopener noreferrer">Docker Compose stack</a>
+        or
+        <a href="https://github.com/TabbyML/protobay/tree/main/charts/protobay" target="_blank" rel="noopener noreferrer">Helm chart</a>:
+      </p>
       <div class="code">
         <button type="button" class="copy" aria-label="Copy Docker command">Copy</button>
-        <pre><code>make docker-build &amp;&amp; docker run --rm -p 8080:8080 -v protobay-data:/data -e PROTOBAY_ADMIN_TOKEN=secret protobay:latest</code></pre>
+        <pre><code>docker run --rm -p 8080:8080 -v protobay-data:/data -e PROTOBAY_ADMIN_TOKEN=secret ghcr.io/tabbyml/protobay:latest</code></pre>
       </div>
 
       <h3>Point <code>buf</code> at it</h3>
@@ -185,7 +195,7 @@ buf push --create --create-visibility public</code></pre>
     <section id="screenshots" aria-labelledby="screenshots-h">
       <h2 id="screenshots-h">The web UI</h2>
       <p>
-        The embedded read-only UI ships with the server. Screenshots below are from the
+        The embedded web UI ships with the server. Screenshots below are from the
         <a href="https://demo.protobay.dev/" target="_blank" rel="noopener noreferrer">live demo</a>
         — click any image to enlarge.
       </p>
@@ -193,7 +203,7 @@ buf push --create --create-visibility public</code></pre>
         <figure class="shot">
           <button type="button" class="shot-btn" aria-label="Enlarge screenshot: Module overview">
             <img src="assets/module.png" width="1440" height="900" loading="lazy"
-                 alt="protobay module overview page for acme/weather showing the README, file list, and buf.yaml snippets.">
+                 alt="protobay module overview page in dark mode for acme/weather showing the README, file list, and buf.yaml snippets.">
           </button>
           <figcaption>
             <strong>Module overview:</strong> README, file list, and <code>buf.yaml</code> snippets.
@@ -202,16 +212,16 @@ buf push --create --create-visibility public</code></pre>
         <figure class="shot">
           <button type="button" class="shot-btn" aria-label="Enlarge screenshot: Home page">
             <img src="assets/home.png" width="1440" height="900" loading="lazy"
-                 alt="protobay home page listing organizations, recent public modules, and module search filter.">
+                 alt="protobay home page in dark mode with global module and symbol search bar, theme toggle, organizations, and recent modules.">
           </button>
           <figcaption>
-            <strong>Home:</strong> organizations, recent modules, and quick filtering.
+            <strong>Home:</strong> global search, organizations, and recent modules.
           </figcaption>
         </figure>
         <figure class="shot">
           <button type="button" class="shot-btn" aria-label="Enlarge screenshot: Generated API docs">
             <img src="assets/docs.png" width="1440" height="900" loading="lazy"
-                 alt="Generated API documentation page listing services, RPCs, messages, enums, and symbol search sidebar.">
+                 alt="Generated API documentation page in dark mode listing services, RPCs, messages, enums, and symbol search sidebar.">
           </button>
           <figcaption>
             <strong>Generated API docs:</strong> services, RPCs, messages, enums, and symbol search.
@@ -220,7 +230,7 @@ buf push --create --create-visibility public</code></pre>
         <figure class="shot">
           <button type="button" class="shot-btn" aria-label="Enlarge screenshot: Dependencies">
             <img src="assets/deps.png" width="1440" height="900" loading="lazy"
-                 alt="Module dependency page showing an SVG dependency graph and a dependency tree.">
+                 alt="Module dependency page in dark mode showing an SVG dependency graph and a dependency tree.">
           </button>
           <figcaption>
             <strong>Dependencies:</strong> SVG dependency graph and dependency tree.
@@ -289,36 +299,39 @@ buf breaking . --against-registry</code></pre>
         <li>BSR-compatible ConnectRPC surface over Connect, gRPC, and gRPC-Web.</li>
         <li>B5 (SHAKE256) module digests computed byte-for-byte the same way as <code>buf</code>, so clients verify digests locally.</li>
         <li>FileDescriptorSet generation by compiling uploaded modules.</li>
+        <li>Opt-in cross-registry upstream dependencies (e.g. <code>buf.build</code>) with SSRF protection, local B5 verification, and offline caching.</li>
       </ul>
 
       <h3>Storage</h3>
       <ul>
         <li>Metadata in SQLite (default, no cgo) or PostgreSQL.</li>
         <li>Content-addressed blobs on the local filesystem or any S3-compatible store (AWS S3, Cloudflare R2, MinIO).</li>
-        <li>PostgreSQL plus S3 keeps no local state, so replicas are stateless.</li>
+        <li>PostgreSQL plus S3 keeps no local state, so replicas are stateless; includes CLI and scheduled blob garbage collection.</li>
       </ul>
 
       <h3>Auth and access</h3>
       <ul>
-        <li>Bearer-token authentication with a bootstrap admin token.</li>
-        <li>OAuth2 device flow for browser-based <code>buf registry login</code>; optional OpenID Connect SSO.</li>
-        <li>Organizations with <code>owner</code>/<code>member</code> roles and private modules.</li>
+        <li>Scoped bearer tokens (<code>read</code> or <code>write</code>, optional per-owner restriction) plus a bootstrap admin token.</li>
+        <li>OAuth2 device flow for browser-based <code>buf registry login</code>, OIDC SSO, and generic OAuth2 providers (built-in GitHub preset, GitLab, Gitea).</li>
+        <li>Optional OIDC/OAuth2 group-to-organization and admin role sync on sign-in.</li>
+        <li>Organizations with <code>owner</code>/<code>member</code>/<code>viewer</code> roles and private modules (returning <code>NotFound</code> to unauthorized readers).</li>
         <li>Optional anonymous read access to public modules.</li>
       </ul>
 
       <h3>Web UI</h3>
       <ul>
-        <li>Owners, modules, commits, labels, and a source browser.</li>
-        <li>Dependency graph and generated API docs from your <code>.proto</code> files.</li>
-        <li>Browser sign-in with a local password or API token for private modules.</li>
+        <li>Owners, modules, commits, labels, source browser, and unified commit diff / ref comparison viewer.</li>
+        <li>Global module &amp; Protobuf symbol search (<code>/search</code>), SVG dependency graphs, and generated API docs.</li>
+        <li>Self-service module and organization creation (<code>/new</code>), org/module settings, and personal API token management (<code>/settings/tokens</code>).</li>
+        <li>Browser sign-in via password, API token, OIDC, or OAuth2, with light and dark themes.</li>
       </ul>
 
       <h3>Operations</h3>
       <ul>
         <li>TLS directly, or plaintext h2c behind a TLS-terminating reverse proxy.</li>
-        <li><code>/healthz</code> and <code>/readyz</code> endpoints, and graceful shutdown.</li>
-        <li>Docker image; migrations run automatically on startup.</li>
-        <li>Backup and restore: copy the data directory, or snapshot the database and copy blobs separately.</li>
+        <li><code>/healthz</code> and <code>/readyz</code> probes, optional Prometheus <code>/metrics</code> endpoint, structured audit logs, and graceful shutdown.</li>
+        <li>Asynchronous push webhooks (<code>commit.pushed</code>, <code>label.updated</code>) with HMAC-SHA256 signing, retries, and SSRF protection.</li>
+        <li>Per-user write rate limits and storage quotas; turnkey Docker Compose stack, Kubernetes Helm chart, and prebuilt GitHub Releases / <code>ghcr.io/tabbyml/protobay</code> images.</li>
       </ul>
     </section>
 
@@ -357,7 +370,7 @@ buf breaking . --against-registry</code></pre>
             </tr>
             <tr>
               <th scope="row">Web UI</th>
-              <td>Included, embedded (read-only)</td>
+              <td>Included, embedded (docs, search, diffs, settings)</td>
               <td>Hosted</td>
             </tr>
           </tbody>
@@ -372,6 +385,8 @@ buf breaking . --against-registry</code></pre>
   <footer class="site-footer">
     <p class="foot-links">
       <a href="https://github.com/TabbyML/protobay" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <span aria-hidden="true">·</span>
+      <a href="https://github.com/TabbyML/protobay/releases" target="_blank" rel="noopener noreferrer">Releases</a>
       <span aria-hidden="true">·</span>
       <a href="https://github.com/TabbyML/protobay/issues" target="_blank" rel="noopener noreferrer">Issues</a>
     </p>

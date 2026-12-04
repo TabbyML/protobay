@@ -130,8 +130,9 @@ auth:
   # live in a file. (env PROTOBAY_ADMIN_TOKEN)
   admin_token: ""
 
-  # Allow unauthenticated reads of public modules. Also required for the Web
-  # UI, which only shows public content. (env PROTOBAY_AUTH_ALLOW_ANONYMOUS_READ)
+  # Allow unauthenticated reads of public modules and anonymous browsing of
+  # public content in the Web UI. When false, unauthenticated Web UI requests
+  # redirect to /login. (env PROTOBAY_AUTH_ALLOW_ANONYMOUS_READ)
   allow_anonymous_read: true
 
   # Disable username/password sign-in on /login and /oauth2/device/verify
@@ -158,9 +159,9 @@ auth:
     # (env PROTOBAY_AUTH_DEVICE_FLOW_TOKEN_TTL)
     token_ttl: 2160h
 
-  # Optional OpenID Connect sign-in on the device verify page and, since T022,
-  # on the Web UI /login page. Empty issuer disables it. The issuer must be
-  # https:// (http:// only for localhost).
+  # Optional OpenID Connect sign-in on the device verify page and the Web UI
+  # /login page. Empty issuer disables it. The issuer must be https:// (http://
+  # only for localhost).
   oidc:
     # Issuer URL; discovery is read from <issuer>/.well-known/openid-configuration.
     # (env PROTOBAY_AUTH_OIDC_ISSUER)
@@ -205,10 +206,10 @@ auth:
     sync_remove_unlisted: false
 
   # Generic OAuth2 authorization-code providers shown as "Sign in with <name>"
-  # on the Web UI /login page (T030). Unlike OIDC, these providers expose no
-  # discovery document: endpoints, scopes and claims are configured here. The
-  # list is empty by default; add a provider to enable it. There is no env
-  # override for the list; configure it in YAML.
+  # on the Web UI /login page (and reused by /oauth2/device/verify). Unlike
+  # OIDC, these providers expose no discovery document: endpoints, scopes and
+  # claims are configured here. The list is empty by default; add a provider to
+  # enable it. There is no env override for the list; configure it in YAML.
   oauth2: []
   # GitHub is the reference preset: give `id: github` and the preset fills the
   # endpoints, scopes and claims below, so only client_id/client_secret are
@@ -223,7 +224,7 @@ auth:
   #     - id: github
   #       name: GitHub
   #       client_id: ""                       # OAuth app client ID
-  #       client_secret: ""                   # prefer PROTOBAY_AUTH_OAUTH2... (see README)
+  #       client_secret: ""                   # configure via mounted secret YAML (no env override)
   #       authorization_endpoint: https://github.com/login/oauth/authorize
   #       token_endpoint: https://github.com/login/oauth/access_token
   #       userinfo_endpoint: https://api.github.com/user
@@ -286,7 +287,7 @@ registry:
     # (env PROTOBAY_REGISTRY_QUOTAS_MAX_STORED_BYTES_PER_USER)
     max_stored_bytes_per_user: 0
 
-  # Cross-registry upstream fetching and caching (T023). Allows local modules to
+  # Cross-registry upstream fetching and caching. Allows local modules to
   # depend on commits hosted on configured upstream BSR-compatible registries
   # (such as buf.build or a sibling protobay instance). Fetched commits and blobs
   # are cached locally.
@@ -329,9 +330,10 @@ registry:
     #       insecure_skip_verify: false     # skip TLS certificate verification (dev only)
 
 webui:
-  # Serve the read-only Web UI and API doc browser at "/". Anonymous visitors
-  # see public modules; users who sign in at /login (password or API token)
-  # also see the private modules they can read. (env PROTOBAY_WEBUI_ENABLED)
+  # Serve the embedded Web UI (module/API doc browser, search, commit diffs,
+  # and self-service org/module/token settings) at "/". Anonymous visitors see
+  # public modules; users who sign in at /login (password, API token, OIDC, or
+  # OAuth2) also see the private modules they can read. (env PROTOBAY_WEBUI_ENABLED)
   enabled: true
 
   # Site title shown in the header and page titles. (env PROTOBAY_WEBUI_TITLE)

@@ -522,7 +522,7 @@ section {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
-  background: #fff;
+  background: var(--bg-code);
   cursor: zoom-in;
   transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
@@ -625,7 +625,7 @@ dialog.lightbox::backdrop {
   max-width: 100%;
   max-height: calc(92vh - 3.5rem);
   object-fit: contain;
-  background: #fff;
+  background: var(--bg-code);
 }
 
 /* ---------- Table ---------- */
