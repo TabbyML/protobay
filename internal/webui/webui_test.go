@@ -350,12 +350,15 @@ func TestDependencyGraphSVG(t *testing.T) {
 	env := newTestEnv(t)
 	r := env.get(t, "/acme/weather/deps/main")
 	wantPage(t, r, "deps", http.StatusOK)
-	start := strings.Index(r.body, "<svg")
-	end := strings.Index(r.body, "</svg>")
-	if start < 0 || end < start {
-		t.Fatal("no inline svg")
+	start := strings.Index(r.body, `<svg id="dep-graph"`)
+	if start < 0 {
+		t.Fatal("no inline dep-graph svg")
 	}
-	svg := r.body[start:end]
+	endRel := strings.Index(r.body[start:], "</svg>")
+	if endRel < 0 {
+		t.Fatal("unterminated dep-graph svg")
+	}
+	svg := r.body[start : start+endRel]
 	// Root + one node per transitive dep (geo, units).
 	if n := strings.Count(svg, `<g class="node`); n != 3 {
 		t.Errorf("svg nodes = %d, want 3", n)
@@ -516,27 +519,61 @@ func TestStaticAssets(t *testing.T) {
 func TestHomeDirectoryPrivacyAndNavPolish(t *testing.T) {
 	env := newTestEnv(t)
 
-	// Anonymous visitor: sees sign-in banner, accent nav Sign in button, theme toggle,
-	// public modules & orgs, but NEVER the all-users directory.
+	// Anonymous visitor: sees sign-in banner, accent nav Sign in button, icon-only theme toggle,
+	// embedded icon-only search button, public modules & orgs, but NEVER the all-users directory.
 	anon := env.get(t, "/")
 	wantPage(t, anon, "/", http.StatusOK,
 		`id="signin-banner"`,
 		`class="button primary nav-signin" href="/login">Sign in</a>`,
-		`id="theme-toggle"`,
+		`class="nav-search-btn" aria-label="Search" title="Search"`,
+		`class="button nav-icon-btn theme-toggle" id="theme-toggle" aria-label="Toggle color theme" title="Toggle light/dark theme"`,
+		`<svg class="icon-sun"`,
+		`<svg class="icon-moon"`,
 		`href="/acme"`,
 		"acme/weather",
 		"alice/empty",
 	)
-	wantAbsent(t, anon, "/", `id="user-list"`, `href="/bob"`, `href="/admin"`, `<details class="user-menu">`)
+	wantAbsent(t, anon, "/",
+		`id="user-list"`,
+		`href="/bob"`,
+		`href="/admin"`,
+		`<details class="user-menu">`,
+		`class="button nav-search-btn">Search</button>`,
+		`id="theme-toggle" aria-label="Toggle color theme" title="Toggle light/dark theme">Theme</button>`,
+	)
 
-	// Non-admin signed-in user (alice): sees dropdown menu (Profile, Tokens, Sign out),
-	// her own modules, accessible private modules, orgs, and NO all-users directory or sign-in banner.
+	// theme.js keeps the button icon-only (never overwrites textContent) and syncs aria-label + title.
+	themeJS := env.get(t, "/static/theme.js")
+	wantPage(t, themeJS, "/static/theme.js", http.StatusOK,
+		`btn.setAttribute("aria-label", label);`,
+		`btn.setAttribute("title", label);`,
+	)
+	wantAbsent(t, themeJS, "/static/theme.js", "textContent", "☀ Light", "☾ Dark")
+
+	// app.css swaps sun/moon SVG visibility via [data-theme] and prefers-color-scheme,
+	// and styles the embedded search button and nav icon buttons.
+	css := env.get(t, "/static/app.css")
+	wantPage(t, css, "/static/app.css", http.StatusOK,
+		`.nav-search-btn {`,
+		`.button.nav-icon-btn {`,
+		`.theme-toggle .icon-sun { display: none; }`,
+		`.theme-toggle .icon-moon { display: block; }`,
+		`:root[data-theme="dark"] .theme-toggle .icon-sun { display: block; }`,
+		`:root[data-theme="dark"] .theme-toggle .icon-moon { display: none; }`,
+	)
+
+	// Non-admin signed-in user (alice): sees icon-only plus New link, dropdown menu (New module / org,
+	// Profile, Tokens, Sign out), her own modules, accessible private modules, orgs, and NO all-users
+	// directory or sign-in banner.
 	alice := newBrowser(t, env.server.URL)
 	alice.signIn(t, "/", "username", "alice", "password", alicePassword)
 	aliceHome := alice.get(t, "/")
 	wantPage(t, aliceHome, "/", http.StatusOK,
+		`<a class="button nav-icon-btn nav-new" href="/new" aria-label="New module or organization" title="New module or organization">`,
+		`<path d="M12 5v14M5 12h14"/>`,
 		`<details class="user-menu">`,
 		`id="viewer-name">alice<`,
+		`<a class="user-menu-item" role="menuitem" href="/new">New module / org</a>`,
 		`href="/alice">Profile</a>`,
 		`href="/settings/tokens">Tokens</a>`,
 		`action="/logout"`,
@@ -546,7 +583,13 @@ func TestHomeDirectoryPrivacyAndNavPolish(t *testing.T) {
 		"acme/secret",
 		`href="/acme"`,
 	)
-	wantAbsent(t, aliceHome, "/", `id="signin-banner"`, `id="user-list"`, `href="/bob"`, `href="/admin"`)
+	wantAbsent(t, aliceHome, "/",
+		`id="signin-banner"`,
+		`id="user-list"`,
+		`href="/bob"`,
+		`href="/admin"`,
+		`class="button nav-new" href="/new">New</a>`,
+	)
 
 	// Org member list on /{org} remains visible to non-admins and anonymous visitors.
 	wantPage(t, env.get(t, "/acme"), "/acme", http.StatusOK, `id="member-list"`, `href="/alice"`, `href="/bob"`)

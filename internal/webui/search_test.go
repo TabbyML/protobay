@@ -17,13 +17,17 @@ import (
 func TestSearchNavFormAndEmptyPrompt(t *testing.T) {
 	env := newTestEnv(t)
 
-	// Top nav bar search form appears across pages.
+	// Top nav bar search form appears across pages with embedded magnifying-glass icon button.
 	for _, p := range []string{"/", "/acme", "/acme/weather", "/search"} {
 		r := env.get(t, p)
 		wantPage(t, r, p, http.StatusOK,
 			`action="/search" method="get"`,
 			`name="q"`,
+			`<button type="submit" class="nav-search-btn" aria-label="Search" title="Search">`,
+			`<circle cx="11" cy="11" r="8"/>`,
+			`<path d="m21 21-4.35-4.35"/>`,
 		)
+		wantAbsent(t, r, p, `class="button nav-search-btn">Search</button>`)
 	}
 
 	// Empty and whitespace-only queries render the empty search prompt.

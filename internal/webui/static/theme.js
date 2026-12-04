@@ -4,11 +4,10 @@
 
   var STORAGE_KEY = "protobay-theme";
   var root = document.documentElement;
+  var mql = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 
   function systemTheme() {
-    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
-      ? "dark"
-      : "light";
+    return mql && mql.matches ? "dark" : "light";
   }
 
   function readSavedTheme() {
@@ -36,8 +35,9 @@
     if (!btn) return;
     var active = currentTheme();
     var next = active === "dark" ? "light" : "dark";
-    btn.textContent = active === "dark" ? "☀ Light" : "☾ Dark";
-    btn.setAttribute("aria-label", "Switch to " + next + " theme");
+    var label = "Switch to " + next + " theme";
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("title", label);
     btn.setAttribute("aria-pressed", active === "dark" ? "true" : "false");
   }
 
@@ -56,6 +56,11 @@
       saveTheme(next);
       updateButton(btn);
     });
+    if (mql && mql.addEventListener) {
+      mql.addEventListener("change", function () {
+        updateButton(btn);
+      });
+    }
   }
 
   if (document.readyState === "loading") {
