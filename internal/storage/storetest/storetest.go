@@ -70,6 +70,8 @@ func Run(t *testing.T, newStore NewStoreFunc) {
 		{"ExternalIdentities", testExternalIdentities},
 		// Webhooks.
 		{"Webhooks", testWebhooks},
+		// Web sessions.
+		{"WebSessions", testWebSessions},
 		// Transactions and lifecycle.
 		{"WithTxCommitAndNestedReuse", testWithTxCommitAndNestedReuse},
 		{"WithTxRollback", testWithTxRollback},

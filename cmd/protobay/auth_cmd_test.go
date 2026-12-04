@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -350,7 +351,26 @@ func TestUserSetPasswordAndTokenListRevokeCLI(t *testing.T) {
 		t.Fatalf("set-password unknown user exit=%d, want 1", code)
 	}
 
-	// user set-password succeeds, persists verifiable hash, does not leak password or hash.
+	// Seed an active web session for alice to verify `user set-password` revokes it.
+	preMeta, err := sqlite.Open(context.Background(), dbPath)
+	if err != nil {
+		t.Fatalf("sqlite.Open (pre): %v", err)
+	}
+	aliceBefore, err := preMeta.GetUserByUsername(context.Background(), "alice")
+	if err != nil {
+		t.Fatalf("GetUserByUsername (pre): %v", err)
+	}
+	if err := preMeta.CreateWebSession(context.Background(), storage.WebSession{
+		ID:        "cli-alice-session",
+		UserID:    aliceBefore.ID,
+		CreatedAt: time.Now().UTC(),
+		ExpiresAt: time.Now().UTC().Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("CreateWebSession: %v", err)
+	}
+	_ = preMeta.Close()
+
+	// user set-password succeeds, persists verifiable hash, revokes web sessions, and does not leak password or hash.
 	const alicePass = "alice-cli-password-99"
 	cSet := defaultCLI()
 	cSet.stdin = strings.NewReader(alicePass + "\n")
@@ -363,7 +383,7 @@ func TestUserSetPasswordAndTokenListRevokeCLI(t *testing.T) {
 		t.Fatalf("set-password output leaked password or hash: %q", out.String())
 	}
 
-	// Verify stored password hash directly in sqlite.
+	// Verify stored password hash and session revocation directly in sqlite.
 	meta, err := sqlite.Open(context.Background(), dbPath)
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
@@ -378,6 +398,9 @@ func TestUserSetPasswordAndTokenListRevokeCLI(t *testing.T) {
 	}
 	if !deviceflow.VerifyPassword(pwHash, alicePass) {
 		t.Fatal("stored password hash did not verify against set-password input")
+	}
+	if _, err := meta.GetWebSession(context.Background(), "cli-alice-session"); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("alice web session still present after user set-password: %v", err)
 	}
 	_ = meta.Close()
 

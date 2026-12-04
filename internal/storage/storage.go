@@ -280,9 +280,9 @@ type MetadataStore interface {
 	ListInactiveUsers(ctx context.Context, cutoff time.Time) ([]InactiveUser, error)
 	UpdateUser(ctx context.Context, u User) error // Admin, Deactivated, UpdateTime
 	// DeleteUser transactionally deletes the user, their owned modules/commits/labels,
-	// tokens, org memberships, external identities, device authorizations, and owner row.
-	// Returns ErrNotFound if missing or not a user; ErrInUse if another owner's commit
-	// depends on one of the user's commits.
+	// tokens, web sessions, org memberships, external identities, device authorizations,
+	// and owner row. Returns ErrNotFound if missing or not a user; ErrInUse if another
+	// owner's commit depends on one of the user's commits.
 	DeleteUser(ctx context.Context, userID string) error
 
 	// Tokens
@@ -348,7 +348,9 @@ type MetadataStore interface {
 	ListUserOrgMemberships(ctx context.Context, userID string) ([]OrgMember, error) // order: create_time, org_id
 	DeleteOrgMember(ctx context.Context, orgID, userID string) error                // ErrNotFound
 
-	// Phase 2 (T010, consumed by T013): local credentials
+	// Phase 2 (T010, consumed by T013, T043): local credentials.
+	// SetUserPasswordHash updates (or clears when hash == "") the user's password hash
+	// and revokes all existing web sessions for that user in the same transaction.
 	SetUserPasswordHash(ctx context.Context, userID, hash string, at time.Time) error // "" clears; ErrNotFound
 	GetUserPasswordHash(ctx context.Context, userID string) (string, error)           // "" if unset; ErrNotFound
 
@@ -407,6 +409,19 @@ type MetadataStore interface {
 	// webhooks matching moduleID when moduleID is non-empty) and subscribe to
 	// event, ordered by created_at, id.
 	ListMatchingWebhooks(ctx context.Context, ownerID, moduleID, event string) ([]Webhook, error)
+
+	// T043: server-side Web UI sessions.
+	// CreateWebSession inserts a new session row; duplicate ID returns ErrAlreadyExists,
+	// unknown UserID returns ErrNotFound.
+	CreateWebSession(ctx context.Context, sess WebSession) error
+	// GetWebSession returns the session row by ID, or ErrNotFound if absent.
+	GetWebSession(ctx context.Context, id string) (WebSession, error)
+	// DeleteWebSession removes a single session by ID. Deleting a missing ID is a no-op.
+	DeleteWebSession(ctx context.Context, id string) error
+	// DeleteUserWebSessions removes every session belonging to userID.
+	DeleteUserWebSessions(ctx context.Context, userID string) error
+	// DeleteExpiredWebSessions removes sessions whose ExpiresAt is strictly before before.
+	DeleteExpiredWebSessions(ctx context.Context, before time.Time) (deleted int64, err error)
 
 	// WithTx runs fn in one write transaction (BEGIN IMMEDIATE). Nested calls reuse the tx.
 	WithTx(ctx context.Context, fn func(tx MetadataStore) error) error
@@ -507,4 +522,24 @@ func WebhookHasEvent(events, event string) bool {
 		}
 	}
 	return false
+}
+
+// T043: WebSession is a server-side Web UI browser session persisted in
+// web_sessions so sign-out, user deletion, and password changes revoke
+// sessions immediately across all replicas.
+type WebSession struct {
+	ID        string // random 32-byte base64url or hex session ID
+	UserID    string
+	ExpiresAt time.Time
+	CreatedAt time.Time
+}
+
+// T043: AdvisoryLocker is an optional interface implemented by MetadataStore
+// backends (such as PostgreSQL) that support database-wide non-blocking
+// advisory locks for multi-replica coordination (e.g. scheduled blob GC).
+// When the lock is acquired, fn runs while the lock is held on a dedicated
+// session connection and unlocked before returning. When another replica holds
+// the lock, fn is not called and (false, nil) is returned.
+type AdvisoryLocker interface {
+	WithAdvisoryLock(ctx context.Context, key int64, fn func(context.Context) error) (acquired bool, err error)
 }

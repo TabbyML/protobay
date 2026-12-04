@@ -39,7 +39,10 @@ const (
 	sqlStateForeignKeyViolation = "23503"
 )
 
-var _ storage.MetadataStore = (*Store)(nil)
+var (
+	_ storage.MetadataStore  = (*Store)(nil)
+	_ storage.AdvisoryLocker = (*Store)(nil)
+)
 
 // querier is the subset of *pgxpool.Pool and pgx.Tx used by the store methods.
 type querier interface {
@@ -216,6 +219,40 @@ func (s *Store) withTx(ctx context.Context, fn func(tx *Store) error) error {
 		return fmt.Errorf("postgres: commit: %w", mapWriteErr(err))
 	}
 	return nil
+}
+
+// WithAdvisoryLock attempts a non-blocking session advisory lock for key on a
+// dedicated pinned connection from the pool. When acquired, fn runs while the
+// lock is held and pg_advisory_unlock(key) is guaranteed to run on the same
+// connection before it is returned to the pool. If another session already
+// holds key, fn is not called and (false, nil) is returned.
+func (s *Store) WithAdvisoryLock(ctx context.Context, key int64, fn func(context.Context) error) (acquired bool, err error) {
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return false, fmt.Errorf("postgres: acquire advisory lock connection: %w", err)
+	}
+	defer conn.Release()
+
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&acquired); err != nil {
+		return false, fmt.Errorf("postgres: try advisory lock %d: %w", key, err)
+	}
+	if !acquired {
+		return false, nil
+	}
+	defer func() {
+		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		var unlocked bool
+		if unlockErr := conn.QueryRow(unlockCtx, `SELECT pg_advisory_unlock($1)`, key).Scan(&unlocked); unlockErr != nil || !unlocked {
+			// Closing the session releases the lock; never return a locked connection to the pool.
+			_ = conn.Conn().Close(unlockCtx)
+			if err == nil && unlockErr != nil {
+				err = fmt.Errorf("postgres: release advisory lock %d: %w", key, unlockErr)
+			}
+		}
+	}()
+
+	return true, fn(ctx)
 }
 
 // Ping verifies the database is reachable.

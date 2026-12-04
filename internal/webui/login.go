@@ -219,7 +219,7 @@ func (h *Handler) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		h.throttle.Reset(key)
 	}
 
-	value, s, err := h.sessions.issue(userID)
+	value, s, err := h.issueSession(ctx, userID)
 	if err != nil {
 		h.logger.Error("webui issue session", "error", err)
 		h.renderError(w, r, http.StatusInternalServerError)
@@ -325,7 +325,11 @@ func (h *Handler) logoutSubmit(w http.ResponseWriter, r *http.Request) {
 		h.renderError(w, r, http.StatusForbidden)
 		return
 	}
-	h.sessions.revoke(v.session)
+	if err := h.sessions.revokeSession(r.Context(), v.session); err != nil {
+		h.logger.ErrorContext(r.Context(), "webui revoke session", "user_id", v.session.UserID, "error", err)
+		h.renderError(w, r, http.StatusInternalServerError)
+		return
+	}
 	h.clearCookie(w, r, sessionCookieName)
 	h.logger.Info("webui sign-out", "user_id", v.session.UserID)
 	h.redirect(w, r, "/")
@@ -491,7 +495,7 @@ func (h *Handler) oidcCallback(w http.ResponseWriter, r *http.Request) {
 // clearing the named sign-in state cookie. It is shared by the OIDC and OAuth2
 // callbacks so both establish the same session as the password/token forms.
 func (h *Handler) finishSignIn(w http.ResponseWriter, r *http.Request, method, userID, next, stateCookie string) {
-	value, s, err := h.sessions.issue(userID)
+	value, s, err := h.issueSession(r.Context(), userID)
 	if err != nil {
 		h.logger.Error("webui issue session", "error", err)
 		h.renderError(w, r, http.StatusInternalServerError)

@@ -438,3 +438,200 @@ func waitUntil(t *testing.T, timeout time.Duration, cond func() bool) {
 	}
 	t.Fatal("timed out waiting for condition")
 }
+
+// mockLockerRefs wraps fakeRefs and implements AdvisoryLocker for unit tests.
+type mockLockerRefs struct {
+	*fakeRefs
+
+	mu          sync.Mutex
+	acquire     bool
+	lockErr     error
+	calls       int
+	keys        []int64
+	activeLocks int
+	unlocked    int
+}
+
+func (m *mockLockerRefs) WithAdvisoryLock(ctx context.Context, key int64, fn func(context.Context) error) (bool, error) {
+	m.mu.Lock()
+	m.calls++
+	m.keys = append(m.keys, key)
+	acquire := m.acquire
+	lockErr := m.lockErr
+	if lockErr == nil && acquire {
+		m.activeLocks++
+	}
+	m.mu.Unlock()
+
+	if lockErr != nil {
+		return false, lockErr
+	}
+	if !acquire {
+		return false, nil
+	}
+	defer func() {
+		m.mu.Lock()
+		m.activeLocks--
+		m.unlocked++
+		m.mu.Unlock()
+	}()
+	return true, fn(ctx)
+}
+
+func (m *mockLockerRefs) stats() (calls int, keys []int64, activeLocks, unlocked int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.calls, append([]int64(nil), m.keys...), m.activeLocks, m.unlocked
+}
+
+func TestRunLoopAdvisoryLock(t *testing.T) {
+	t.Run("skips cleanly when another replica holds lock", func(t *testing.T) {
+		now := time.Now().UTC()
+		var listCalls int
+		blobs := newFakeBlobs(
+			storage.BlobInfo{Key: "orphan-1", Size: 100, ModTime: now.Add(-48 * time.Hour)},
+		)
+		blobs.onList = func() { listCalls++ }
+
+		locker := &mockLockerRefs{fakeRefs: &fakeRefs{}, acquire: false}
+		r := New(locker, blobs)
+
+		var onRunCalled bool
+		r.SetOnRun(func(string, Result) { onRunCalled = true })
+
+		var logBuf syncBuffer
+		logger := slog.New(slog.NewTextHandler(&logBuf, nil))
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			r.RunLoop(ctx, 10*time.Millisecond, time.Hour, logger)
+			close(done)
+		}()
+
+		waitUntil(t, 2*time.Second, func() bool {
+			calls, _, _, _ := locker.stats()
+			return calls >= 2
+		})
+
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("RunLoop did not exit after cancel")
+		}
+
+		calls, keys, activeLocks, unlocked := locker.stats()
+		if calls < 2 {
+			t.Fatalf("lock calls = %d, want >= 2", calls)
+		}
+		for _, k := range keys {
+			if k != blobGCLockKey {
+				t.Fatalf("advisory lock key = %#x, want %#x", k, blobGCLockKey)
+			}
+		}
+		if activeLocks != 0 || unlocked != 0 {
+			t.Fatalf("activeLocks=%d unlocked=%d, want 0/0", activeLocks, unlocked)
+		}
+		if listCalls != 0 {
+			t.Fatalf("blobs.List called %d times while lock held by another replica, want 0", listCalls)
+		}
+		if !blobs.has("orphan-1") {
+			t.Fatal("orphan-1 was deleted despite lock not acquired")
+		}
+		if st := r.LastStatus(); st.Runs != 0 || st.Err != nil {
+			t.Fatalf("LastStatus = %+v, want zero runs and nil err when skipped", st)
+		}
+		if onRunCalled {
+			t.Fatal("onRun called when GC sweep was skipped")
+		}
+		if logs := logBuf.String(); !strings.Contains(logs, "blob GC skipped: another replica holds lock") {
+			t.Fatalf("logs missing skip message:\n%s", logs)
+		}
+	})
+
+	t.Run("runs GC and releases lock when acquired", func(t *testing.T) {
+		now := time.Now().UTC()
+		blobs := newFakeBlobs(
+			storage.BlobInfo{Key: "orphan-1", Size: 120, ModTime: now.Add(-48 * time.Hour)},
+		)
+		locker := &mockLockerRefs{fakeRefs: &fakeRefs{}, acquire: true}
+		r := New(locker, blobs)
+
+		var logBuf syncBuffer
+		logger := slog.New(slog.NewTextHandler(&logBuf, nil))
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			r.RunLoop(ctx, 10*time.Millisecond, time.Hour, logger)
+			close(done)
+		}()
+
+		waitUntil(t, 2*time.Second, func() bool {
+			return r.LastStatus().Runs >= 1 && !blobs.has("orphan-1")
+		})
+
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("RunLoop did not exit after cancel")
+		}
+
+		calls, keys, activeLocks, unlocked := locker.stats()
+		if calls < 1 || unlocked != calls || activeLocks != 0 {
+			t.Fatalf("lock stats calls=%d unlocked=%d active=%d", calls, unlocked, activeLocks)
+		}
+		for _, k := range keys {
+			if k != blobGCLockKey {
+				t.Fatalf("advisory lock key = %#x, want %#x", k, blobGCLockKey)
+			}
+		}
+		st := r.LastStatus()
+		if st.Status != "ok" || st.Err != nil {
+			t.Fatalf("LastStatus = %+v, want status=ok nil err", st)
+		}
+		if logs := logBuf.String(); !strings.Contains(logs, "blob gc completed") {
+			t.Fatalf("logs missing completion message:\n%s", logs)
+		}
+	})
+
+	t.Run("records error when lock acquisition fails", func(t *testing.T) {
+		now := time.Now().UTC()
+		blobs := newFakeBlobs(
+			storage.BlobInfo{Key: "orphan-1", Size: 120, ModTime: now.Add(-48 * time.Hour)},
+		)
+		locker := &mockLockerRefs{fakeRefs: &fakeRefs{}, lockErr: errors.New("lock connection lost")}
+		r := New(locker, blobs)
+
+		var logBuf syncBuffer
+		logger := slog.New(slog.NewTextHandler(&logBuf, nil))
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			r.RunLoop(ctx, 10*time.Millisecond, time.Hour, logger)
+			close(done)
+		}()
+
+		waitUntil(t, 2*time.Second, func() bool {
+			return r.LastStatus().Runs >= 1
+		})
+
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("RunLoop did not exit after cancel")
+		}
+
+		if !blobs.has("orphan-1") {
+			t.Fatal("orphan-1 was deleted despite lock error")
+		}
+		st := r.LastStatus()
+		if st.Status != "error" || st.Err == nil || !strings.Contains(st.Err.Error(), "lock connection lost") {
+			t.Fatalf("LastStatus = %+v, want error containing 'lock connection lost'", st)
+		}
+	})
+}

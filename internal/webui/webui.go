@@ -118,7 +118,7 @@ func New(reg *registry.Service, meta storage.MetadataStore, opts Options) *Handl
 		mux:    http.NewServeMux(),
 		docs:   newLRUCache[*docEntry](docCacheSize),
 
-		sessions:        newSessionManager(opts.SessionSecret, opts.SessionTTL),
+		sessions:        newSessionManagerWithStore(opts.SessionSecret, opts.SessionTTL, meta),
 		signInFailDelay: defaultSignInFailDelay,
 		throttle:        opts.Throttle,
 	}

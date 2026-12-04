@@ -140,6 +140,10 @@ func (c cli) runUserSetPassword(ctx context.Context, args []string, stdout, stde
 		fmt.Fprintf(stderr, "protobay: set password for %q: %v\n", user.Username, err)
 		return 1
 	}
+	if err := meta.DeleteUserWebSessions(ctx, user.ID); err != nil {
+		fmt.Fprintf(stderr, "protobay: revoke sessions for %q: %v\n", user.Username, err)
+		return 1
+	}
 	fmt.Fprintf(stdout, "updated password for user %s\n", user.Username)
 	return 0
 }
