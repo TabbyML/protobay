@@ -341,7 +341,8 @@ func (s *Store) ListOwners(ctx context.Context, q storage.ListOwnersQuery) ([]st
 	return out, next, nil
 }
 
-// SetUserPasswordHash stores hash ("" clears it) and bumps the user's UpdateTime.
+// SetUserPasswordHash stores hash ("" clears it), bumps the user's UpdateTime,
+// and revokes all existing web sessions for the user in the same transaction.
 func (s *Store) SetUserPasswordHash(ctx context.Context, userID, hash string, at time.Time) error {
 	return s.withTx(ctx, func(tx *Store) error {
 		res, err := tx.q.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, hash, userID)
@@ -354,6 +355,10 @@ func (s *Store) SetUserPasswordHash(ctx context.Context, userID, hash string, at
 		if _, err := tx.q.ExecContext(ctx,
 			`UPDATE owners SET update_time = ? WHERE id = ?`, micros(at), userID); err != nil {
 			return fmt.Errorf("sqlite: set password hash owner: %w", err)
+		}
+		if _, err := tx.q.ExecContext(ctx,
+			`DELETE FROM web_sessions WHERE user_id = ?`, userID); err != nil {
+			return fmt.Errorf("sqlite: revoke web sessions on password change: %w", err)
 		}
 		return nil
 	})

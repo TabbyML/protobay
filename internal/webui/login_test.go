@@ -5,6 +5,7 @@ import (
 	"crypto/pbkdf2"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -812,4 +814,242 @@ func TestDisablePasswordLogin(t *testing.T) {
 		t.Errorf("oauth-icon count = %d, want 1 (github only)", got)
 	}
 	wantAbsent(t, bothResp, "/login", "protobay user set-password")
+}
+
+// TestMultiReplicaServerSideSessionRevocation verifies that sessions are backed
+// by web_sessions so logging out on one replica immediately revokes the cookie
+// on all other replicas even if replayed, and forged/unknown session IDs signed
+// with the same secret are rejected.
+func TestMultiReplicaServerSideSessionRevocation(t *testing.T) {
+	env := newTestEnv(t)
+	secret := []byte(strings.Repeat("s", 32))
+
+	hA := env.newHandler(env.reg, Options{SessionSecret: secret})
+	hB := env.newHandler(env.reg, Options{SessionSecret: secret})
+	srvA := httptest.NewServer(hA)
+	defer srvA.Close()
+	srvB := httptest.NewServer(hB)
+	defer srvB.Close()
+
+	// Sign in on replica A.
+	aliceA := newBrowser(t, srvA.URL)
+	aliceA.signIn(t, "/", "username", "alice", "password", alicePassword)
+	cookieVal := aliceA.cookie(t, sessionCookieName)
+	if cookieVal == "" {
+		t.Fatal("missing session cookie after sign-in")
+	}
+
+	// Cookie is valid on both replica A and replica B.
+	if r := newBrowser(t, srvA.URL).get(t, "/acme/secret", "Cookie", sessionCookieName+"="+cookieVal); r.status != http.StatusOK {
+		t.Fatalf("replica A GET /acme/secret = %d, want 200", r.status)
+	}
+	if r := newBrowser(t, srvB.URL).get(t, "/acme/secret", "Cookie", sessionCookieName+"="+cookieVal); r.status != http.StatusOK {
+		t.Fatalf("replica B GET /acme/secret = %d, want 200", r.status)
+	}
+	authReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	authReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: cookieVal})
+	if u, ok := hB.AuthenticateSession(authReq); !ok || u.Username != "alice" {
+		t.Fatalf("replica B AuthenticateSession = (%+v, %v), want alice", u, ok)
+	}
+
+	// Log out on replica A.
+	csrf := csrfToken(t, aliceA.get(t, "/"))
+	r := aliceA.post(t, "/logout", url.Values{"csrf_token": {csrf}}, "Sec-Fetch-Site", "same-origin")
+	if r.status != http.StatusSeeOther {
+		t.Fatalf("replica A POST /logout = %d, want 303", r.status)
+	}
+
+	// Replaying the cookie on BOTH replica A and replica B is immediately rejected.
+	for name, base := range map[string]string{"replica A": srvA.URL, "replica B": srvB.URL} {
+		replay := newBrowser(t, base).get(t, "/acme/secret", "Cookie", sessionCookieName+"="+cookieVal)
+		if replay.status != http.StatusNotFound {
+			t.Fatalf("%s accepted replayed signed-out cookie: status=%d", name, replay.status)
+		}
+		if !strings.Contains(setCookieHeader(replay, sessionCookieName), "Max-Age=0") {
+			t.Errorf("%s did not clear revoked cookie: %q", name, replay.header.Values("Set-Cookie"))
+		}
+	}
+	if _, ok := hA.AuthenticateSession(authReq); ok {
+		t.Fatal("replica A AuthenticateSession accepted revoked cookie")
+	}
+	if _, ok := hB.AuthenticateSession(authReq); ok {
+		t.Fatal("replica B AuthenticateSession accepted revoked cookie")
+	}
+
+	// Even a cookie validly HMAC-signed with the shared secret is rejected if its
+	// session ID does not exist in web_sessions.
+	alice, err := env.meta.GetUserByUsername(context.Background(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unpersisted, _, err := newSessionManager(secret, time.Hour).issue(alice.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := newBrowser(t, srvB.URL).get(t, "/acme/secret", "Cookie", sessionCookieName+"="+unpersisted); r.status != http.StatusNotFound {
+		t.Fatalf("unpersisted signed cookie accepted: status=%d", r.status)
+	}
+}
+
+// TestPasswordChangeAndUserDeleteRevokeSessions verifies that changing a user's
+// password or deleting the user revokes all existing Web UI sessions across replicas.
+func TestPasswordChangeAndUserDeleteRevokeSessions(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	secret := []byte(strings.Repeat("p", 32))
+
+	hA := env.newHandler(env.reg, Options{SessionSecret: secret})
+	hB := env.newHandler(env.reg, Options{SessionSecret: secret})
+	srvA := httptest.NewServer(hA)
+	defer srvA.Close()
+	srvB := httptest.NewServer(hB)
+	defer srvB.Close()
+
+	// Alice signs in on replica A and gets a working session on both replicas.
+	aliceA := newBrowser(t, srvA.URL)
+	aliceA.signIn(t, "/", "username", "alice", "password", alicePassword)
+	oldCookie := aliceA.cookie(t, sessionCookieName)
+	if r := newBrowser(t, srvB.URL).get(t, "/acme/secret", "Cookie", sessionCookieName+"="+oldCookie); r.status != http.StatusOK {
+		t.Fatalf("pre-password-change GET /acme/secret = %d, want 200", r.status)
+	}
+
+	// Change alice's password.
+	alice, err := env.meta.GetUserByUsername(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const newPassword = "new secret passphrase 42"
+	if err := env.meta.SetUserPasswordHash(ctx, alice.ID, testPasswordHash(t, newPassword), time.Now().UTC()); err != nil {
+		t.Fatalf("SetUserPasswordHash: %v", err)
+	}
+
+	// Old session cookie is immediately invalidated on both replicas.
+	for name, base := range map[string]string{"replica A": srvA.URL, "replica B": srvB.URL} {
+		if r := newBrowser(t, base).get(t, "/acme/secret", "Cookie", sessionCookieName+"="+oldCookie); r.status != http.StatusNotFound {
+			t.Fatalf("%s accepted session after password change: status=%d", name, r.status)
+		}
+	}
+	authReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	authReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: oldCookie})
+	if _, ok := hB.AuthenticateSession(authReq); ok {
+		t.Fatal("AuthenticateSession accepted session after password change")
+	}
+
+	// Signing in with the new password issues a fresh valid session.
+	aliceNew := newBrowser(t, srvA.URL)
+	aliceNew.signIn(t, "/", "username", "alice", "password", newPassword)
+	if r := aliceNew.get(t, "/acme/secret"); r.status != http.StatusOK {
+		t.Fatalf("new session after password change = %d, want 200", r.status)
+	}
+
+	// Deleting a user cascades web_sessions and invalidates their cookie immediately.
+	tempUser, err := auth.CreateUser(ctx, env.meta, "tempuser", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.meta.SetUserPasswordHash(ctx, tempUser.ID, testPasswordHash(t, "temp-pass-123"), time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	tempBrowser := newBrowser(t, srvA.URL)
+	tempBrowser.signIn(t, "/", "username", "tempuser", "password", "temp-pass-123")
+	tempCookie := tempBrowser.cookie(t, sessionCookieName)
+	tempSess, ok := hA.sessions.parse(tempCookie)
+	if !ok {
+		t.Fatal("failed to parse tempuser cookie")
+	}
+	if _, err := env.meta.GetWebSession(ctx, tempSess.Nonce); err != nil {
+		t.Fatalf("expected web_sessions row for tempuser: %v", err)
+	}
+	if err := env.meta.DeleteUser(ctx, tempUser.ID); err != nil {
+		t.Fatalf("DeleteUser(tempuser): %v", err)
+	}
+	if _, err := env.meta.GetWebSession(ctx, tempSess.Nonce); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("expected tempuser web_sessions row deleted on cascade, got %v", err)
+	}
+	tempReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	tempReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: tempCookie})
+	if _, ok := hB.AuthenticateSession(tempReq); ok {
+		t.Fatal("AuthenticateSession accepted session after user delete")
+	}
+}
+
+type sessionLookupSpyStore struct {
+	storage.MetadataStore
+	getCalls atomic.Int64
+}
+
+func (s *sessionLookupSpyStore) GetWebSession(ctx context.Context, id string) (storage.WebSession, error) {
+	s.getCalls.Add(1)
+	return s.MetadataStore.GetWebSession(ctx, id)
+}
+
+// TestForgedCookieRejectedWithoutDBLookup confirms HMAC validation runs before
+// querying web_sessions so forged or expired cookies never hit the database.
+func TestForgedCookieRejectedWithoutDBLookup(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	spy := &sessionLookupSpyStore{MetadataStore: env.meta}
+	secret := []byte(strings.Repeat("q", 32))
+	mgr := newSessionManagerWithStore(secret, time.Hour, spy)
+
+	alice, err := env.meta.GetUserByUsername(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged, _, err := newSessionManager([]byte(strings.Repeat("z", 32)), time.Hour).issue(alice.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"", "garbage", forged, forged + "x"} {
+		if _, ok, err := mgr.verify(ctx, bad); err != nil || ok {
+			t.Fatalf("verify(%q) = (%v, %v), want (false, nil)", bad, ok, err)
+		}
+	}
+	if got := spy.getCalls.Load(); got != 0 {
+		t.Fatalf("GetWebSession called %d times for forged cookies, want 0", got)
+	}
+
+	valid, _, err := mgr.create(ctx, alice.ID)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, ok, err := mgr.verify(ctx, valid); err != nil || !ok {
+		t.Fatalf("verify(valid) = (%v, %v), want (true, nil)", ok, err)
+	}
+	if got := spy.getCalls.Load(); got != 1 {
+		t.Fatalf("GetWebSession called %d times after valid cookie, want 1", got)
+	}
+}
+
+// TestOpportunisticExpiredSessionPruning verifies that expired web_sessions rows
+// are pruned opportunistically on sign-in while live sessions remain intact.
+func TestOpportunisticExpiredSessionPruning(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	alice, err := env.meta.GetUserByUsername(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	expiredID := "expired-session-to-prune"
+	if err := env.meta.CreateWebSession(ctx, storage.WebSession{
+		ID:        expiredID,
+		UserID:    alice.ID,
+		CreatedAt: time.Now().UTC().Add(-2 * time.Hour),
+		ExpiresAt: time.Now().UTC().Add(-time.Minute),
+	}); err != nil {
+		t.Fatalf("CreateWebSession(expired): %v", err)
+	}
+
+	// Sign-in triggers opportunistic pruning of expired rows.
+	b := newBrowser(t, env.server.URL)
+	b.signIn(t, "/", "username", "alice", "password", alicePassword)
+
+	if _, err := env.meta.GetWebSession(ctx, expiredID); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("expired session still present after sign-in prune: %v", err)
+	}
+	// Newly issued session is still valid.
+	if r := b.get(t, "/acme/secret"); r.status != http.StatusOK {
+		t.Fatalf("fresh session after prune = %d, want 200", r.status)
+	}
 }

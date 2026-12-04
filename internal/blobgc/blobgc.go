@@ -19,6 +19,15 @@ import (
 // in the metadata store.
 const DefaultGrace = 24 * time.Hour
 
+// blobGCLockKey is the fixed deterministic advisory lock key (ASCII "pbaybgc1")
+// used to serialize scheduled blob GC sweeps across replicas when the metadata
+// store implements AdvisoryLocker (e.g. PostgreSQL).
+const blobGCLockKey int64 = 0x7062_6179_6267_6331
+
+// AdvisoryLocker is an optional interface implemented by metadata stores
+// (such as PostgreSQL) that support database-wide non-blocking advisory locks.
+type AdvisoryLocker = storage.AdvisoryLocker
+
 // RefScanner enumerates every blob digest referenced by metadata.
 // storage.MetadataStore satisfies this interface.
 type RefScanner interface {
@@ -218,7 +227,24 @@ func (r *Runner) RunLoop(ctx context.Context, interval, grace time.Duration, log
 }
 
 func (r *Runner) runTick(ctx context.Context, grace time.Duration, logger *slog.Logger) {
-	res, err := r.RunOnce(ctx, grace)
+	var (
+		res Result
+		err error
+	)
+	if locker, ok := r.meta.(AdvisoryLocker); ok {
+		acquired, lockErr := locker.WithAdvisoryLock(ctx, blobGCLockKey, func(lockCtx context.Context) error {
+			var runErr error
+			res, runErr = r.RunOnce(lockCtx, grace)
+			return runErr
+		})
+		if lockErr == nil && !acquired {
+			logger.Info("blob GC skipped: another replica holds lock")
+			return
+		}
+		err = lockErr
+	} else {
+		res, err = r.RunOnce(ctx, grace)
+	}
 	ranAt := r.now()
 
 	var status string

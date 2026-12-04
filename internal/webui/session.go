@@ -33,6 +33,9 @@ const (
 
 	// defaultSessionTTL applies when Options.SessionTTL is zero.
 	defaultSessionTTL = 12 * time.Hour
+	// defaultSessionPruneInterval bounds how often expired web_sessions rows
+	// are opportunistically pruned on sign-in.
+	defaultSessionPruneInterval = 5 * time.Minute
 	// sessionKeyBytes is the size of the random key generated when no secret is configured.
 	sessionKeyBytes = 32
 	// sessionNonceBytes is the random part of a session (256 bits, unguessable).
@@ -54,8 +57,10 @@ const (
 	purposeOAuth2State        = "oauth2-state"
 )
 
-// session is a verified browser session. It is stateless: the cookie carries
-// the user ID, a random nonce and the issue/expiry times, signed with HMAC-SHA256.
+// session is a verified browser session. The cookie carries the user ID,
+// a random 32-byte base64url session ID (Nonce), and issue/expiry times,
+// signed with HMAC-SHA256. When a MetadataStore is configured, Nonce is also
+// persisted in web_sessions for server-side revocation across replicas.
 type session struct {
 	UserID    string
 	Nonce     string
@@ -63,21 +68,33 @@ type session struct {
 	ExpiresAt time.Time
 }
 
-// sessionManager signs and verifies session cookies and CSRF tokens and keeps
-// the nonces of signed-out sessions until they expire, so a copied cookie
-// cannot be replayed after sign-out (in this process).
+// sessionManager signs and verifies session cookies and CSRF tokens. When meta
+// is non-nil, sessions are persisted in web_sessions so sign-out, user
+// deletion, and password changes revoke cookies immediately across all
+// replicas; forged or expired cookies are still rejected by HMAC verification
+// before touching the database. When meta is nil, an in-memory revocation map
+// serves as a single-process fallback.
 type sessionManager struct {
-	key []byte
-	ttl time.Duration
-	now func() time.Time
+	key           []byte
+	ttl           time.Duration
+	now           func() time.Time
+	meta          storage.MetadataStore
+	pruneInterval time.Duration
 
-	mu      sync.Mutex
-	revoked map[string]time.Time // nonce => session expiry
+	mu        sync.Mutex
+	revoked   map[string]time.Time // nonce => session expiry (fallback when meta == nil)
+	lastPrune time.Time
 }
 
-// newSessionManager returns a manager keyed by secret, or by a random key when
-// secret is empty.
+// newSessionManager returns a store-less manager keyed by secret, or by a
+// random key when secret is empty.
 func newSessionManager(secret []byte, ttl time.Duration) *sessionManager {
+	return newSessionManagerWithStore(secret, ttl, nil)
+}
+
+// newSessionManagerWithStore returns a sessionManager backed by meta when
+// non-nil, keyed by secret (or a random key when secret is empty).
+func newSessionManagerWithStore(secret []byte, ttl time.Duration, meta storage.MetadataStore) *sessionManager {
 	key := secret
 	if len(key) == 0 {
 		key = make([]byte, sessionKeyBytes)
@@ -88,7 +105,14 @@ func newSessionManager(secret []byte, ttl time.Duration) *sessionManager {
 	if ttl <= 0 {
 		ttl = defaultSessionTTL
 	}
-	return &sessionManager{key: key, ttl: ttl, now: time.Now, revoked: map[string]time.Time{}}
+	return &sessionManager{
+		key:           key,
+		ttl:           ttl,
+		now:           time.Now,
+		meta:          meta,
+		pruneInterval: defaultSessionPruneInterval,
+		revoked:       map[string]time.Time{},
+	}
 }
 
 // mac returns the base64url HMAC-SHA256 of payload under purpose.
@@ -155,7 +179,79 @@ func (m *sessionManager) parse(value string) (session, bool) {
 	return s, true
 }
 
-// revoke rejects s from now on and forgets revocations that have expired.
+// create issues a new session cookie and, when a MetadataStore is configured,
+// persists its session ID in web_sessions.
+func (m *sessionManager) create(ctx context.Context, userID string) (string, session, error) {
+	value, s, err := m.issue(userID)
+	if err != nil {
+		return "", session{}, err
+	}
+	if m.meta != nil {
+		if err := m.meta.CreateWebSession(ctx, storage.WebSession{
+			ID:        s.Nonce,
+			UserID:    s.UserID,
+			ExpiresAt: s.ExpiresAt,
+			CreatedAt: s.IssuedAt,
+		}); err != nil {
+			return "", session{}, fmt.Errorf("create web session: %w", err)
+		}
+	}
+	return value, s, nil
+}
+
+// maybePrune deletes expired web_sessions rows at most once per pruneInterval.
+func (m *sessionManager) maybePrune(ctx context.Context) error {
+	if m.meta == nil {
+		return nil
+	}
+	now := m.now().UTC()
+	m.mu.Lock()
+	if !m.lastPrune.IsZero() && now.Sub(m.lastPrune) < m.pruneInterval {
+		m.mu.Unlock()
+		return nil
+	}
+	m.lastPrune = now
+	m.mu.Unlock()
+	_, err := m.meta.DeleteExpiredWebSessions(ctx, now)
+	return err
+}
+
+// verify checks a session cookie's HMAC signature, format, and expiry first
+// (rejecting forged or expired cookies without hitting the database), then
+// confirms the session ID still exists and is unexpired in web_sessions when
+// a MetadataStore is configured.
+func (m *sessionManager) verify(ctx context.Context, value string) (session, bool, error) {
+	s, ok := m.parse(value)
+	if !ok {
+		return session{}, false, nil
+	}
+	if m.meta == nil {
+		return s, true, nil
+	}
+	ws, err := m.meta.GetWebSession(ctx, s.Nonce)
+	if errors.Is(err, storage.ErrNotFound) {
+		return session{}, false, nil
+	}
+	if err != nil {
+		return session{}, false, err
+	}
+	if ws.UserID != s.UserID || !m.now().Before(ws.ExpiresAt) {
+		return session{}, false, nil
+	}
+	return s, true, nil
+}
+
+// revokeSession deletes s from web_sessions when backed by a MetadataStore,
+// or records it in the in-memory revocation map otherwise.
+func (m *sessionManager) revokeSession(ctx context.Context, s session) error {
+	if m.meta != nil {
+		return m.meta.DeleteWebSession(ctx, s.Nonce)
+	}
+	m.revoke(s)
+	return nil
+}
+
+// revoke rejects s from now on in memory and forgets revocations that have expired.
 func (m *sessionManager) revoke(s session) {
 	now := m.now()
 	m.mu.Lock()
@@ -227,6 +323,19 @@ func viewerFrom(ctx context.Context) viewer {
 	return v
 }
 
+// issueSession creates a signed session cookie (persisted in web_sessions when
+// meta is configured) and opportunistically prunes expired session rows.
+func (h *Handler) issueSession(ctx context.Context, userID string) (string, session, error) {
+	value, s, err := h.sessions.create(ctx, userID)
+	if err != nil {
+		return "", session{}, err
+	}
+	if pruneErr := h.sessions.maybePrune(ctx); pruneErr != nil {
+		h.logger.WarnContext(ctx, "webui prune expired sessions failed", "error", pruneErr)
+	}
+	return value, s, nil
+}
+
 // sessionPrincipal resolves the request's session cookie. A missing, invalid,
 // expired or signed-out cookie, or one whose user was deleted or deactivated,
 // yields the anonymous principal; clear reports whether a cookie should be
@@ -237,7 +346,10 @@ func (h *Handler) sessionPrincipal(r *http.Request) (p auth.Principal, v viewer,
 	if err != nil || c.Value == "" {
 		return auth.Principal{}, viewer{}, false, nil
 	}
-	s, ok := h.sessions.parse(c.Value)
+	s, ok, err := h.sessions.verify(r.Context(), c.Value)
+	if err != nil {
+		return auth.Principal{}, viewer{}, false, fmt.Errorf("verify session: %w", err)
+	}
 	if !ok {
 		return auth.Principal{}, viewer{}, true, nil
 	}
@@ -265,7 +377,11 @@ func (h *Handler) AuthenticateSession(r *http.Request) (storage.User, bool) {
 	if err != nil || c.Value == "" {
 		return storage.User{}, false
 	}
-	s, ok := h.sessions.parse(c.Value)
+	s, ok, err := h.sessions.verify(r.Context(), c.Value)
+	if err != nil {
+		h.logger.ErrorContext(r.Context(), "webui authenticate session verify failed", "error", err)
+		return storage.User{}, false
+	}
 	if !ok {
 		return storage.User{}, false
 	}

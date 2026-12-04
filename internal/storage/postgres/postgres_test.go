@@ -87,7 +87,7 @@ func TestMigrationsEmbedded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantNames := []string{"0001_init.sql", "0002_org_members.sql", "0003_device_auth.sql", "0004_external_identities.sql", "0005_commit_file_size.sql", "0006_external_commits.sql", "0007_external_commit_ids.sql", "0008_token_scopes.sql", "0009_org_viewer_role.sql", "0010_webhooks.sql"}
+	wantNames := []string{"0001_init.sql", "0002_org_members.sql", "0003_device_auth.sql", "0004_external_identities.sql", "0005_commit_file_size.sql", "0006_external_commits.sql", "0007_external_commit_ids.sql", "0008_token_scopes.sql", "0009_org_viewer_role.sql", "0010_webhooks.sql", "0011_sessions.sql"}
 	if len(ms) != len(wantNames) {
 		t.Fatalf("got %d migrations, want %d", len(ms), len(wantNames))
 	}
@@ -195,5 +195,62 @@ func TestConcurrentOpen(t *testing.T) {
 	}
 	if err := stores[1].Ping(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestWithAdvisoryLock verifies non-blocking session advisory lock acquisition,
+// contention exclusion, and release on the same pinned connection (integration;
+// needs PROTOBAY_TEST_POSTGRES_DSN).
+func TestWithAdvisoryLock(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	const lockKey int64 = 0x7062_6179_7465_7374
+
+	held := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 1)
+
+	go func() {
+		acquired, err := s.WithAdvisoryLock(ctx, lockKey, func(context.Context) error {
+			close(held)
+			<-release
+			return nil
+		})
+		if err != nil {
+			done <- err
+			return
+		}
+		if !acquired {
+			done <- errors.New("first caller did not acquire lock")
+			return
+		}
+		done <- nil
+	}()
+
+	<-held
+
+	// While first caller holds lock, a second call returns acquired=false, err=nil without invoking fn.
+	ran := false
+	acquired, err := s.WithAdvisoryLock(ctx, lockKey, func(context.Context) error {
+		ran = true
+		return nil
+	})
+	if err != nil || acquired || ran {
+		close(release)
+		t.Fatalf("contended WithAdvisoryLock = (acquired=%v, err=%v, ran=%v), want (false, nil, false)", acquired, err, ran)
+	}
+
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("first WithAdvisoryLock: %v", err)
+	}
+
+	// After release, another call acquires the lock cleanly.
+	acquired, err = s.WithAdvisoryLock(ctx, lockKey, func(context.Context) error {
+		ran = true
+		return nil
+	})
+	if err != nil || !acquired || !ran {
+		t.Fatalf("post-release WithAdvisoryLock = (acquired=%v, err=%v, ran=%v), want (true, nil, true)", acquired, err, ran)
 	}
 }
