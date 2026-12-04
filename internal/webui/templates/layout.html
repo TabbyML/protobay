@@ -20,12 +20,29 @@
     <span class="host">{{host}}</span>
     <form class="nav-search" action="/search" method="get" role="search">
       <input type="search" name="q" value="{{.SearchQuery}}" class="nav-search-input" placeholder="Search modules &amp; symbols…" aria-label="Search modules and symbols">
-      <button type="submit" class="button nav-search-btn">Search</button>
+      <button type="submit" class="nav-search-btn" aria-label="Search" title="Search">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="8"/>
+          <path d="m21 21-4.35-4.35"/>
+        </svg>
+      </button>
     </form>
     <nav class="account" aria-label="Account">
-      <button type="button" class="button theme-toggle" id="theme-toggle" aria-label="Toggle color theme" title="Toggle light/dark theme">Theme</button>
+      <button type="button" class="button nav-icon-btn theme-toggle" id="theme-toggle" aria-label="Toggle color theme" title="Toggle light/dark theme">
+        <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"/>
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+        </svg>
+        <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+        </svg>
+      </button>
       {{if .Viewer.Username}}
-      <a class="button nav-new" href="/new">New</a>
+      <a class="button nav-icon-btn nav-new" href="/new" aria-label="New module or organization" title="New module or organization">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 5v14M5 12h14"/>
+        </svg>
+      </a>
       <details class="user-menu">
         <summary class="button user-menu-trigger"><strong id="viewer-name">{{.Viewer.Username}}</strong></summary>
         <div class="user-menu-panel" role="menu">

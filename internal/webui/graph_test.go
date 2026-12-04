@@ -154,12 +154,15 @@ func TestDepsPageExternalDependencies(t *testing.T) {
 	)
 
 	// Verify SVG has 3 nodes (root + 2 external) and 2 edges (app -> api -> base).
-	start := strings.Index(r.body, "<svg")
-	end := strings.Index(r.body, "</svg>")
-	if start < 0 || end < start {
-		t.Fatal("missing inline svg")
+	start := strings.Index(r.body, `<svg id="dep-graph"`)
+	if start < 0 {
+		t.Fatal("missing inline dep-graph svg")
 	}
-	svg := r.body[start:end]
+	endRel := strings.Index(r.body[start:], "</svg>")
+	if endRel < 0 {
+		t.Fatal("unterminated dep-graph svg")
+	}
+	svg := r.body[start : start+endRel]
 	if n := strings.Count(svg, `<g class="node`); n != 3 {
 		t.Errorf("svg nodes = %d, want 3:\n%s", n, svg)
 	}

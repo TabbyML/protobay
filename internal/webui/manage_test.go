@@ -68,20 +68,29 @@ func TestManageNavAndSettingsLinks(t *testing.T) {
 	wantAbsent(t, anon.get(t, "/acme/weather"), "/acme/weather", `href="/acme/weather/settings"`)
 	wantAbsent(t, anon.get(t, "/acme"), "/acme", `href="/acme/settings"`)
 
-	// Alice (owner of acme and alice/empty): sees New, module Settings on both, org Settings on acme.
+	// Alice (owner of acme and alice/empty): sees icon-only New button + dropdown menu item,
+	// module Settings on both, org Settings on acme.
 	alice := newBrowser(t, env.server.URL)
 	alice.signIn(t, "/", "username", "alice", "password", alicePassword)
-	wantPage(t, alice.get(t, "/"), "/", http.StatusOK, `href="/new"`)
+	aliceHome := alice.get(t, "/")
+	wantPage(t, aliceHome, "/", http.StatusOK,
+		`<a class="button nav-icon-btn nav-new" href="/new" aria-label="New module or organization" title="New module or organization">`,
+		`<a class="user-menu-item" role="menuitem" href="/new">New module / org</a>`,
+	)
+	wantAbsent(t, aliceHome, "/", `>New</a>`)
 	wantPage(t, alice.get(t, "/acme/weather"), "/acme/weather", http.StatusOK, `href="/acme/weather/settings"`)
 	wantPage(t, alice.get(t, "/alice/empty"), "/alice/empty", http.StatusOK, `href="/alice/empty/settings"`)
 	wantPage(t, alice.get(t, "/acme"), "/acme", http.StatusOK, `href="/acme/settings"`)
 	wantAbsent(t, alice.get(t, "/alice"), "/alice", `href="/alice/settings"`)
 
-	// Bob (org member of acme, not owner): sees New, module Settings on acme/weather,
+	// Bob (org member of acme, not owner): sees icon-only New button, module Settings on acme/weather,
 	// does NOT see module Settings on alice/empty, does NOT see org Settings on acme.
 	bob := newBrowser(t, env.server.URL)
 	bob.signIn(t, "/", "token", bobTok)
-	wantPage(t, bob.get(t, "/"), "/", http.StatusOK, `href="/new"`)
+	wantPage(t, bob.get(t, "/"), "/", http.StatusOK,
+		`<a class="button nav-icon-btn nav-new" href="/new" aria-label="New module or organization" title="New module or organization">`,
+		`<a class="user-menu-item" role="menuitem" href="/new">New module / org</a>`,
+	)
 	wantPage(t, bob.get(t, "/acme/weather"), "/acme/weather", http.StatusOK, `href="/acme/weather/settings"`)
 	wantAbsent(t, bob.get(t, "/alice/empty"), "/alice/empty", `href="/alice/empty/settings"`)
 	wantAbsent(t, bob.get(t, "/acme"), "/acme", `href="/acme/settings"`)
