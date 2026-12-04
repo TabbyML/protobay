@@ -196,6 +196,127 @@ func testLabelGetArchiveAndList(t *testing.T, s storage.MetadataStore) {
 	}
 }
 
+func testListLabelsOrder(t *testing.T, s storage.MetadataStore) {
+	ctx := context.Background()
+	u := mustCreateUser(t, s, "alice")
+	m := mustCreateModule(t, s, u.ID, "mod")
+	c1 := mustCreateCommit(t, s, newCommit(m, u.ID, "1", baseTime))
+	c2 := mustCreateCommit(t, s, newCommit(m, u.ID, "2", baseTime.Add(time.Second)))
+
+	// Create alpha(t+0s), beta(t+1s), gamma(t+2s), then move alpha at t+3s so
+	// all four orderings produce distinct permutations:
+	//   create_time ASC:  alpha, beta, gamma
+	//   create_time DESC: gamma, beta, alpha
+	//   update_time ASC:  beta, gamma, alpha
+	//   update_time DESC: alpha, gamma, beta
+	if _, err := s.UpsertLabel(ctx, m.ID, "alpha", c1.ID, u.ID, baseTime); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertLabel(ctx, m.ID, "beta", c1.ID, u.ID, baseTime.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertLabel(ctx, m.ID, "gamma", c1.ID, u.ID, baseTime.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertLabel(ctx, m.ID, "alpha", c2.ID, u.ID, baseTime.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		orderBy storage.LabelOrderBy
+		desc    bool
+		want    string
+	}{
+		{"create_time_asc", storage.LabelOrderByCreateTime, false, "alpha,beta,gamma,"},
+		{"create_time_desc", storage.LabelOrderByCreateTime, true, "gamma,beta,alpha,"},
+		{"update_time_asc", storage.LabelOrderByUpdateTime, false, "beta,gamma,alpha,"},
+		{"update_time_desc", storage.LabelOrderByUpdateTime, true, "alpha,gamma,beta,"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, next, err := s.ListLabels(ctx, storage.ListLabelsQuery{
+				ModuleID: m.ID,
+				OrderBy:  tc.orderBy,
+				Desc:     tc.desc,
+			})
+			if err != nil || next != "" || labelNames(got) != tc.want {
+				t.Fatalf("ListLabels(%s) = %s, %q, %v; want %s", tc.name, labelNames(got), next, err, tc.want)
+			}
+		})
+	}
+
+	// Pagination under update_time DESC.
+	p1, next, err := s.ListLabels(ctx, storage.ListLabelsQuery{
+		ModuleID: m.ID,
+		OrderBy:  storage.LabelOrderByUpdateTime,
+		Desc:     true,
+		Page:     storage.Page{Size: 2},
+	})
+	if err != nil || labelNames(p1) != "alpha,gamma," || next == "" {
+		t.Fatalf("update_time desc page1 = %s, %q, %v", labelNames(p1), next, err)
+	}
+	p2, next, err := s.ListLabels(ctx, storage.ListLabelsQuery{
+		ModuleID: m.ID,
+		OrderBy:  storage.LabelOrderByUpdateTime,
+		Desc:     true,
+		Page:     storage.Page{Size: 2, Token: next},
+	})
+	if err != nil || labelNames(p2) != "beta," || next != "" {
+		t.Fatalf("update_time desc page2 = %s, %q, %v", labelNames(p2), next, err)
+	}
+
+	// Deterministic id tiebreaker when update_time ties.
+	tieMod := mustCreateModule(t, s, u.ID, "tie")
+	tc1 := mustCreateCommit(t, s, newCommit(tieMod, u.ID, "1", baseTime))
+	tc2 := mustCreateCommit(t, s, newCommit(tieMod, u.ID, "2", baseTime.Add(time.Second)))
+	l1, err := s.UpsertLabel(ctx, tieMod.ID, "t1", tc1.ID, u.ID, baseTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l2, err := s.UpsertLabel(ctx, tieMod.ID, "t2", tc1.ID, u.ID, baseTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertLabel(ctx, tieMod.ID, "t3", tc1.ID, u.ID, baseTime); err != nil {
+		t.Fatal(err)
+	}
+	tieAt := baseTime.Add(5 * time.Second)
+	if _, err := s.UpsertLabel(ctx, tieMod.ID, "t1", tc2.ID, u.ID, tieAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertLabel(ctx, tieMod.ID, "t2", tc2.ID, u.ID, tieAt); err != nil {
+		t.Fatal(err)
+	}
+	lowName, highName := l1.Name, l2.Name
+	if l1.ID > l2.ID {
+		lowName, highName = l2.Name, l1.Name
+	}
+	ascTie, _, err := s.ListLabels(ctx, storage.ListLabelsQuery{
+		ModuleID: tieMod.ID,
+		OrderBy:  storage.LabelOrderByUpdateTime,
+		Desc:     false,
+	})
+	if err != nil || labelNames(ascTie) != "t3,"+lowName+","+highName+"," {
+		t.Fatalf("update_time asc tie = %s, %v; want t3,%s,%s,", labelNames(ascTie), err, lowName, highName)
+	}
+	descTie, _, err := s.ListLabels(ctx, storage.ListLabelsQuery{
+		ModuleID: tieMod.ID,
+		OrderBy:  storage.LabelOrderByUpdateTime,
+		Desc:     true,
+	})
+	if err != nil || labelNames(descTie) != highName+","+lowName+",t3," {
+		t.Fatalf("update_time desc tie = %s, %v; want %s,%s,t3,", labelNames(descTie), err, highName, lowName)
+	}
+
+	// Unsupported OrderBy returns an error.
+	if _, _, err := s.ListLabels(ctx, storage.ListLabelsQuery{
+		ModuleID: m.ID,
+		OrderBy:  storage.LabelOrderBy(99),
+	}); err == nil {
+		t.Fatal("ListLabels accepted unsupported OrderBy")
+	}
+}
+
 func testListLabelHistoryPagination(t *testing.T, s storage.MetadataStore) {
 	ctx := context.Background()
 	u := mustCreateUser(t, s, "alice")

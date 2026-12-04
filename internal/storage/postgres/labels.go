@@ -40,12 +40,21 @@ func (s *Store) GetLabelByName(ctx context.Context, moduleID, name string) (stor
 		`SELECT `+labelColumns+` FROM labels WHERE module_id = $1 AND name = $2`, moduleID, name))
 }
 
-// ListLabels pages a module's labels ordered by create_time (ties broken by id).
-// Archived labels are excluded unless IncludeArchived is set.
+// ListLabels pages a module's labels ordered by q.OrderBy (default create_time;
+// ties broken by id). Archived labels are excluded unless IncludeArchived is set.
 func (s *Store) ListLabels(ctx context.Context, q storage.ListLabelsQuery) ([]storage.Label, string, error) {
 	limit, offset, err := storage.PageBounds(q.Page)
 	if err != nil {
 		return nil, "", err
+	}
+	var orderCol string
+	switch q.OrderBy {
+	case storage.LabelOrderByCreateTime:
+		orderCol = "create_time"
+	case storage.LabelOrderByUpdateTime:
+		orderCol = "update_time"
+	default:
+		return nil, "", fmt.Errorf("postgres: list labels: unsupported order_by %d", q.OrderBy)
 	}
 	dir := orderDir(q.Desc)
 	var a args
@@ -56,7 +65,7 @@ func (s *Store) ListLabels(ctx context.Context, q storage.ListLabelsQuery) ([]st
 	if !q.IncludeArchived {
 		query += ` AND archive_time IS NULL`
 	}
-	query += ` ORDER BY create_time ` + dir + `, id ` + dir +
+	query += ` ORDER BY ` + orderCol + ` ` + dir + `, id ` + dir +
 		` LIMIT ` + a.add(limit+1) + ` OFFSET ` + a.add(offset)
 	rows, err := s.q.Query(ctx, query, a...)
 	if err != nil {

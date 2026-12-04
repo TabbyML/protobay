@@ -59,6 +59,7 @@ func Run(t *testing.T, newStore NewStoreFunc) {
 		// Labels.
 		{"UpsertLabelHistory", testUpsertLabelHistory},
 		{"LabelGetArchiveAndList", testLabelGetArchiveAndList},
+		{"ListLabelsOrder", testListLabelsOrder},
 		{"ListLabelHistoryPagination", testListLabelHistoryPagination},
 		{"ConcurrentLabelUpserts", testConcurrentLabelUpserts},
 		// Organizations.

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/module/v1/modulev1connect"
 	modulev1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/module/v1"
@@ -389,7 +390,7 @@ func TestLabelServiceLifecycle(t *testing.T) {
 	}
 	_, err = labels.ListLabels(ctx, withToken(&modulev1.ListLabelsRequest{ResourceRef: mod, CommitCheckStatuses: []modulev1.CommitCheckStatus{modulev1.CommitCheckStatus_COMMIT_CHECK_STATUS_REJECTED}}, ""))
 	wantCode(t, err, connect.CodeInvalidArgument)
-	_, err = labels.ListLabels(ctx, withToken(&modulev1.ListLabelsRequest{ResourceRef: mod, Order: modulev1.ListLabelsRequest_ORDER_UPDATE_TIME_DESC}, ""))
+	_, err = labels.ListLabels(ctx, withToken(&modulev1.ListLabelsRequest{ResourceRef: mod, Order: 9}, ""))
 	wantCode(t, err, connect.CodeInvalidArgument)
 
 	// Archive / unarchive.
@@ -432,4 +433,77 @@ func TestLabelServiceLifecycle(t *testing.T) {
 	wantCode(t, err, connect.CodeUnauthenticated)
 	_, err = labels.GetLabels(ctx, withToken(&modulev1.GetLabelsRequest{LabelRefs: []*modulev1.LabelRef{labelNameRef("alice", "base", "nope")}}, ""))
 	wantCode(t, err, connect.CodeNotFound)
+}
+
+func TestLabelServiceListOrder(t *testing.T) {
+	ctx := context.Background()
+	f := newReadFixture(t)
+	labels := modulev1connect.NewLabelServiceClient(f.client, f.url)
+	uploads := modulev1connect.NewUploadServiceClient(f.client, f.url)
+
+	v2Resp, err := uploads.Upload(ctx, withToken(&modulev1.UploadRequest{
+		Contents: []*modulev1.UploadRequest_Content{{
+			ModuleRef: moduleNameRef("alice", "base"),
+			Files:     []*modulev1.File{{Path: "base/v1/base.proto", Content: []byte(baseProto + "message Extra {}\n")}},
+		}},
+	}, f.alice))
+	if err != nil {
+		t.Fatalf("upload v2: %v", err)
+	}
+	v2ID := v2Resp.Msg.GetCommits()[0].GetId()
+	modID := f.base.GetModuleId()
+	aliceUser, err := f.meta.GetUserByUsername(ctx, "alice")
+	if err != nil {
+		t.Fatalf("GetUserByUsername: %v", err)
+	}
+
+	// "main" already exists with create_time <= now.
+	// Create "beta" at +10s, "gamma" at +20s, then move "main" back to f.base at +30s:
+	//   create_time ASC:  main, beta, gamma
+	//   create_time DESC: gamma, beta, main
+	//   update_time ASC:  beta, gamma, main
+	//   update_time DESC: main, gamma, beta
+	t0 := time.Now().UTC().Truncate(time.Microsecond)
+	if _, err := f.meta.UpsertLabel(ctx, modID, "beta", f.base.GetId(), aliceUser.ID, t0.Add(10*time.Second)); err != nil {
+		t.Fatalf("upsert beta: %v", err)
+	}
+	if _, err := f.meta.UpsertLabel(ctx, modID, "gamma", v2ID, aliceUser.ID, t0.Add(20*time.Second)); err != nil {
+		t.Fatalf("upsert gamma: %v", err)
+	}
+	if _, err := f.meta.UpsertLabel(ctx, modID, "main", f.base.GetId(), aliceUser.ID, t0.Add(30*time.Second)); err != nil {
+		t.Fatalf("move main: %v", err)
+	}
+
+	mod := resourceNameRef("alice", "base", "", false)
+	for _, tc := range []struct {
+		name  string
+		order modulev1.ListLabelsRequest_Order
+		want  []string
+	}{
+		{"unspecified", modulev1.ListLabelsRequest_ORDER_UNSPECIFIED, []string{"gamma", "beta", "main"}},
+		{"create_time_desc", modulev1.ListLabelsRequest_ORDER_CREATE_TIME_DESC, []string{"gamma", "beta", "main"}},
+		{"create_time_asc", modulev1.ListLabelsRequest_ORDER_CREATE_TIME_ASC, []string{"main", "beta", "gamma"}},
+		{"update_time_desc", modulev1.ListLabelsRequest_ORDER_UPDATE_TIME_DESC, []string{"main", "gamma", "beta"}},
+		{"update_time_asc", modulev1.ListLabelsRequest_ORDER_UPDATE_TIME_ASC, []string{"beta", "gamma", "main"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := labels.ListLabels(ctx, withToken(&modulev1.ListLabelsRequest{
+				ResourceRef: mod,
+				Order:       tc.order,
+			}, ""))
+			if err != nil {
+				t.Fatalf("ListLabels(%s): %v", tc.name, err)
+			}
+			var got []string
+			for _, l := range resp.Msg.GetLabels() {
+				got = append(got, l.GetName())
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("ListLabels(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+		})
+	}
+
+	_, err = labels.ListLabels(ctx, withToken(&modulev1.ListLabelsRequest{ResourceRef: mod, Order: 9}, ""))
+	wantCode(t, err, connect.CodeInvalidArgument)
 }

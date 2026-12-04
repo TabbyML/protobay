@@ -3,6 +3,7 @@ package registry
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/TabbyML/protobay/internal/storage"
 )
@@ -188,4 +189,72 @@ func TestLabelReadsPrivateAuthz(t *testing.T) {
 	if _, err := f.svc.GetLabels(ctxFor(f.alice), []ModuleLabelRefInput{ref}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestListLabelsOrdering(t *testing.T) {
+	f := newFixture(t)
+	now := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
+	f.svc.now = func() time.Time { return now }
+
+	f.createModule(t, f.alice, "alice", "weather", storage.VisibilityPublic)
+	ctx := ctxFor(f.alice)
+
+	// Upload v1 at t0 (creates label "main" with create_time=t0, update_time=t0).
+	c1 := f.upload(t, f.alice, UploadInput{
+		Contents: []UploadContent{content("alice", "weather", protoFile("w/v1/w.proto", "w.v1"))},
+	})[0]
+	// Upload v2 at t1 without moving "main" (creates label "v1" with create_time=t1, update_time=t1).
+	now = now.Add(time.Second)
+	c2Content := content("alice", "weather", protoFile("w/v2/w.proto", "w.v2"))
+	c2Content.Labels = []LabelRefInput{{Name: "v1"}}
+	c2 := f.upload(t, f.alice, UploadInput{
+		Contents: []UploadContent{c2Content},
+	})[0]
+	// Create label "v2" at t2 (create_time=t2, update_time=t2).
+	now = now.Add(time.Second)
+	if _, err := f.svc.CreateOrUpdateLabels(ctx, []CreateOrUpdateLabelInput{
+		{Label: ModuleLabelRefInput{Owner: "alice", Module: "weather", Label: "v2"}, CommitID: c1.ID},
+	}); err != nil {
+		t.Fatalf("create v2: %v", err)
+	}
+	// Move "main" to c2 at t3 (create_time=t0, update_time=t3).
+	now = now.Add(time.Second)
+	if _, err := f.svc.CreateOrUpdateLabels(ctx, []CreateOrUpdateLabelInput{
+		{Label: ModuleLabelRefInput{Owner: "alice", Module: "weather", Label: "main"}, CommitID: c2.ID},
+	}); err != nil {
+		t.Fatalf("move main: %v", err)
+	}
+
+	mod := ResourceRefInput{Owner: "alice", Module: "weather"}
+	for _, tc := range []struct {
+		name    string
+		orderBy storage.LabelOrderBy
+		desc    bool
+		want    []string
+	}{
+		{"create_time_desc", storage.LabelOrderByCreateTime, true, []string{"v2", "v1", "main"}},
+		{"create_time_asc", storage.LabelOrderByCreateTime, false, []string{"main", "v1", "v2"}},
+		{"update_time_desc", storage.LabelOrderByUpdateTime, true, []string{"main", "v2", "v1"}},
+		{"update_time_asc", storage.LabelOrderByUpdateTime, false, []string{"v1", "v2", "main"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			labels, next, err := f.svc.ListLabels(anonCtx(), ListLabelsInput{
+				Resource: mod,
+				OrderBy:  tc.orderBy,
+				Desc:     tc.desc,
+			})
+			if err != nil || next != "" {
+				t.Fatalf("ListLabels(%s): %v, next=%q", tc.name, err, next)
+			}
+			if got := labelNames(labels); !slices.Equal(got, tc.want) {
+				t.Fatalf("ListLabels(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+		})
+	}
+
+	_, _, err := f.svc.ListLabels(anonCtx(), ListLabelsInput{
+		Resource: mod,
+		OrderBy:  storage.LabelOrderBy(99),
+	})
+	assertErrIs(t, err, ErrInvalidArgument)
 }

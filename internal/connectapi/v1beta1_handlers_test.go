@@ -4,8 +4,11 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
+	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/module/v1/modulev1connect"
 	"buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/module/v1beta1/modulev1beta1connect"
+	modulev1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/module/v1"
 	modulev1beta1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/module/v1beta1"
 	ownerv1 "buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/owner/v1"
 	"connectrpc.com/connect"
@@ -234,4 +237,71 @@ func TestV1Beta1ModuleService(t *testing.T) {
 	}
 	_, err = modules.GetModules(ctx, withToken(&modulev1beta1.GetModulesRequest{ModuleRefs: []*modulev1beta1.ModuleRef{v1beta1ModuleNameRef("alice", "weather")}}, s.alice))
 	wantCode(t, err, connect.CodeNotFound)
+}
+
+func TestV1Beta1LabelServiceListOrder(t *testing.T) {
+	ctx := context.Background()
+	f := newReadFixture(t)
+	labels := modulev1beta1connect.NewLabelServiceClient(f.client, f.url)
+	uploads := modulev1connect.NewUploadServiceClient(f.client, f.url)
+
+	v2Resp, err := uploads.Upload(ctx, withToken(&modulev1.UploadRequest{
+		Contents: []*modulev1.UploadRequest_Content{{
+			ModuleRef: moduleNameRef("alice", "base"),
+			Files:     []*modulev1.File{{Path: "base/v1/base.proto", Content: []byte(baseProto + "message Extra {}\n")}},
+		}},
+	}, f.alice))
+	if err != nil {
+		t.Fatalf("upload v2: %v", err)
+	}
+	v2ID := v2Resp.Msg.GetCommits()[0].GetId()
+	modID := f.base.GetModuleId()
+	aliceUser, err := f.meta.GetUserByUsername(ctx, "alice")
+	if err != nil {
+		t.Fatalf("GetUserByUsername: %v", err)
+	}
+
+	t0 := time.Now().UTC().Truncate(time.Microsecond)
+	if _, err := f.meta.UpsertLabel(ctx, modID, "beta", f.base.GetId(), aliceUser.ID, t0.Add(10*time.Second)); err != nil {
+		t.Fatalf("upsert beta: %v", err)
+	}
+	if _, err := f.meta.UpsertLabel(ctx, modID, "gamma", v2ID, aliceUser.ID, t0.Add(20*time.Second)); err != nil {
+		t.Fatalf("upsert gamma: %v", err)
+	}
+	if _, err := f.meta.UpsertLabel(ctx, modID, "main", f.base.GetId(), aliceUser.ID, t0.Add(30*time.Second)); err != nil {
+		t.Fatalf("move main: %v", err)
+	}
+
+	mod := v1beta1ResourceNameRef("alice", "base", "", false)
+	for _, tc := range []struct {
+		name  string
+		order modulev1beta1.ListLabelsRequest_Order
+		want  []string
+	}{
+		{"unspecified", modulev1beta1.ListLabelsRequest_ORDER_UNSPECIFIED, []string{"gamma", "beta", "main"}},
+		{"create_time_desc", modulev1beta1.ListLabelsRequest_ORDER_CREATE_TIME_DESC, []string{"gamma", "beta", "main"}},
+		{"create_time_asc", modulev1beta1.ListLabelsRequest_ORDER_CREATE_TIME_ASC, []string{"main", "beta", "gamma"}},
+		{"update_time_desc", modulev1beta1.ListLabelsRequest_ORDER_UPDATE_TIME_DESC, []string{"main", "gamma", "beta"}},
+		{"update_time_asc", modulev1beta1.ListLabelsRequest_ORDER_UPDATE_TIME_ASC, []string{"beta", "gamma", "main"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := labels.ListLabels(ctx, withToken(&modulev1beta1.ListLabelsRequest{
+				ResourceRef: mod,
+				Order:       tc.order,
+			}, ""))
+			if err != nil {
+				t.Fatalf("ListLabels(%s): %v", tc.name, err)
+			}
+			var got []string
+			for _, l := range resp.Msg.GetLabels() {
+				got = append(got, l.GetName())
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("ListLabels(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+		})
+	}
+
+	_, err = labels.ListLabels(ctx, withToken(&modulev1beta1.ListLabelsRequest{ResourceRef: mod, Order: 9}, ""))
+	wantCode(t, err, connect.CodeInvalidArgument)
 }
