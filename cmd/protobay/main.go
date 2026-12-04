@@ -32,6 +32,7 @@ import (
 	"github.com/icycodes/protobay/internal/storage/blobs3"
 	"github.com/icycodes/protobay/internal/storage/postgres"
 	"github.com/icycodes/protobay/internal/storage/sqlite"
+	"github.com/icycodes/protobay/internal/upstream"
 	"github.com/icycodes/protobay/internal/webui"
 	"github.com/icycodes/protobay/internal/writethrottle"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -289,6 +290,10 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 			Window:   time.Duration(cfg.Registry.WriteRateLimit.Window),
 		})
 	}
+	var extFetcher registry.ExternalFetcher
+	if cfg.Registry.Upstreams.Enabled {
+		extFetcher = upstream.New(cfg.Registry.Upstreams, meta, blobs, logger)
+	}
 	reg := registry.New(meta, blobs, registry.Options{
 		PublicHost:             cfg.Server.PublicHost,
 		AllowAnonymousRead:     cfg.Auth.AllowAnonymousRead,
@@ -296,6 +301,7 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 		Compiler:               compiler.New(),
 		WriteThrottle:          writeThrottle,
 		RestrictPublicToAdmins: cfg.Registry.RestrictPublicToAdmins,
+		ExternalFetcher:        extFetcher,
 		Quotas: registry.Quotas{
 			MaxModulesPerUser:     cfg.Registry.Quotas.MaxModulesPerUser,
 			MaxStoredBytesPerUser: cfg.Registry.Quotas.MaxStoredBytesPerUser,

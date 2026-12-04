@@ -12,6 +12,7 @@ import (
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/registry"
 	"github.com/icycodes/protobay/internal/storage"
+	"github.com/icycodes/protobay/internal/upstream"
 	"github.com/icycodes/protobay/internal/writethrottle"
 )
 
@@ -48,9 +49,21 @@ func toConnectError(ctx context.Context, logger *slog.Logger, err error) error {
 		return connect.NewError(connect.CodeNotFound, err)
 	case errors.Is(err, storage.ErrAlreadyExists):
 		return connect.NewError(connect.CodeAlreadyExists, err)
-	case errors.Is(err, storage.ErrInUse), errors.Is(err, registry.ErrFailedPrecondition):
+	case errors.Is(err, storage.ErrInUse), errors.Is(err, registry.ErrFailedPrecondition),
+		errors.Is(err, upstream.ErrUpstreamsDisabled),
+		errors.Is(err, upstream.ErrOfflineCacheMiss),
+		errors.Is(err, upstream.ErrDigestMismatch):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
-	case errors.Is(err, registry.ErrInvalidArgument):
+	case errors.Is(err, upstream.ErrSSRFBlocked):
+		return connect.NewError(connect.CodeFailedPrecondition, upstream.ErrSSRFBlocked)
+	case errors.Is(err, upstream.ErrRegistryNotAllowed):
+		return connect.NewError(connect.CodePermissionDenied, err)
+	case errors.Is(err, upstream.ErrMaxCommitBytes):
+		return connect.NewError(connect.CodeResourceExhausted, err)
+	case errors.Is(err, registry.ErrInvalidArgument),
+		errors.Is(err, upstream.ErrMaxDepDepth),
+		errors.Is(err, upstream.ErrDepCycle),
+		errors.Is(err, upstream.ErrInvalidCommit):
 		return connect.NewError(connect.CodeInvalidArgument, err)
 	case errors.Is(err, auth.ErrPermissionDenied):
 		return connect.NewError(connect.CodePermissionDenied, err)

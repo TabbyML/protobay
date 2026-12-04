@@ -12,12 +12,20 @@ import (
 	"github.com/icycodes/protobay/internal/auth"
 	"github.com/icycodes/protobay/internal/digest"
 	"github.com/icycodes/protobay/internal/storage"
+	"github.com/icycodes/protobay/internal/upstream"
 )
 
 // LabelRefInput identifies a label scoped to the uploaded module, by ID or by name.
 type LabelRefInput struct {
 	ID   string
 	Name string
+}
+
+// DepRefInput identifies a dependency commit on either the local registry
+// (Registry == "" or matching PublicHost) or an external upstream registry (T023).
+type DepRefInput struct {
+	CommitID string
+	Registry string
 }
 
 // UploadContent is the content of one module in an Upload request.
@@ -28,11 +36,12 @@ type UploadContent struct {
 	SourceControlURL string
 }
 
-// UploadInput is an Upload request: the module contents plus the commit IDs of
-// all (transitive) remote dependencies.
+// UploadInput is an Upload request: the module contents plus the commit IDs or
+// cross-registry dep refs of all (transitive) remote dependencies.
 type UploadInput struct {
 	Contents     []UploadContent
 	DepCommitIDs []string
+	DepRefs      []DepRefInput
 }
 
 // errConcurrentUpload is returned when another request created a commit with the
@@ -62,6 +71,41 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) ([]storage.Commit,
 	}
 }
 
+type externalCommitKey struct {
+	registry string
+	commitID string
+}
+
+func (k externalCommitKey) String() string {
+	return k.registry + "/" + k.commitID
+}
+
+func compareExternalCommitKey(a, b externalCommitKey) int {
+	if c := cmp.Compare(a.registry, b.registry); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.commitID, b.commitID)
+}
+
+func normalizeRegistry(host string) string {
+	return strings.ToLower(strings.TrimSpace(host))
+}
+
+// uploadExternalCommit is a verified, cached commit from an upstream registry.
+type uploadExternalCommit struct {
+	key    externalCommitKey
+	commit storage.ExternalCommit
+	files  []storage.ExternalCommitFile
+	deps   []storage.ExternalDep
+}
+
+func (c *uploadExternalCommit) label() string {
+	if c.commit.OwnerName != "" && c.commit.ModuleName != "" {
+		return c.commit.Registry + "/" + c.commit.OwnerName + "/" + c.commit.ModuleName
+	}
+	return c.key.String()
+}
+
 // uploadCommit is a commit participating in an upload: either one of the
 // request's contents or an existing dependency commit.
 type uploadCommit struct {
@@ -74,6 +118,8 @@ type uploadCommit struct {
 	b4     []byte
 	// stored is the persisted commit for existing dependency commits (nil for contents).
 	stored *storage.Commit
+	// extDeps are the persisted external dependencies of stored (if any).
+	extDeps []storage.ExternalDep
 	// content is set for request contents.
 	content *uploadContentNode
 }
@@ -83,15 +129,20 @@ type uploadContentNode struct {
 	input  UploadContent
 	module storage.Module
 	files  []digest.File // sorted by path
-	// directModuleIDs are the modules (other contents or dep commits) imported directly.
+	// directModuleIDs are the local modules (other contents or local dep commits) imported directly.
 	directModuleIDs map[string]struct{}
-	// closure is the full transitive dependency set keyed by commit ID.
+	// directExtDeps are the external commits imported directly.
+	directExtDeps map[externalCommitKey]struct{}
+	// closure is the full transitive local dependency set keyed by commit ID.
 	closure map[string]*uploadCommit
-	// direct is the set of commit IDs in closure that are direct deps.
+	// direct is the set of local commit IDs in closure that are direct deps.
 	direct map[string]struct{}
+	// extClosure is the full transitive external dependency set keyed by (registry, commit ID).
+	extClosure map[externalCommitKey]*uploadExternalCommit
 	// resolved is set once the node's commit is planned.
 	resolved *uploadCommit
 	commit   storage.Commit
+	extDeps  []storage.ExternalDep
 	isNew    bool
 	yaml     []byte
 	lock     []byte
@@ -104,10 +155,16 @@ type uploadPlanner struct {
 	nodes     []*uploadContentNode
 	// contentByModule maps module ID => content node.
 	contentByModule map[string]*uploadContentNode
-	// depByModule maps module ID => explicitly requested dep commit.
+	// depByModule maps local module ID => explicitly requested local dep commit.
 	depByModule map[string]*uploadCommit
-	// commits caches loaded dep commits by commit ID.
+	// commits caches loaded local dep commits by commit ID.
 	commits map[string]*uploadCommit
+	// requestedExtDeps holds explicitly requested external deps from DepRefs.
+	requestedExtDeps map[externalCommitKey]*uploadExternalCommit
+	// extCommits caches loaded external commits (both direct and transitive).
+	extCommits map[externalCommitKey]*uploadExternalCommit
+	// extDepByModule maps "registry/owner/module" => commit key for conflict detection.
+	extDepByModule map[string]externalCommitKey
 	// owners caches owners by owner ID.
 	owners map[string]storage.Owner
 }
@@ -121,17 +178,20 @@ func (s *Service) upload(ctx context.Context, in UploadInput) ([]storage.Commit,
 		return nil, invalidArgumentf("at least one content is required")
 	}
 	pl := &uploadPlanner{
-		s:               s,
-		principal:       p,
-		contentByModule: make(map[string]*uploadContentNode),
-		depByModule:     make(map[string]*uploadCommit),
-		commits:         make(map[string]*uploadCommit),
-		owners:          make(map[string]storage.Owner),
+		s:                s,
+		principal:        p,
+		contentByModule:  make(map[string]*uploadContentNode),
+		depByModule:      make(map[string]*uploadCommit),
+		commits:          make(map[string]*uploadCommit),
+		requestedExtDeps: make(map[externalCommitKey]*uploadExternalCommit),
+		extCommits:       make(map[externalCommitKey]*uploadExternalCommit),
+		extDepByModule:   make(map[string]externalCommitKey),
+		owners:           make(map[string]storage.Owner),
 	}
 	if err := pl.loadContents(ctx, in.Contents); err != nil {
 		return nil, err
 	}
-	if err := pl.loadDeps(ctx, in.DepCommitIDs); err != nil {
+	if err := pl.loadDeps(ctx, in.DepCommitIDs, in.DepRefs); err != nil {
 		return nil, err
 	}
 	if err := pl.detectDirectDeps(); err != nil {
@@ -193,6 +253,7 @@ func (pl *uploadPlanner) loadContents(ctx context.Context, contents []UploadCont
 			module:          m,
 			files:           files,
 			directModuleIDs: make(map[string]struct{}),
+			directExtDeps:   make(map[externalCommitKey]struct{}),
 		}
 		n.resolved = &uploadCommit{
 			moduleID: m.ID,
@@ -231,35 +292,124 @@ func validateUploadFiles(ref ModuleRefInput, files []digest.File) ([]digest.File
 	return sorted, nil
 }
 
-// loadDeps loads the requested dependency commits (§7.2 step 3).
-func (pl *uploadPlanner) loadDeps(ctx context.Context, ids []string) error {
+// loadDeps loads the requested local and external dependency commits (§7.2 step 3, T023).
+func (pl *uploadPlanner) loadDeps(ctx context.Context, ids []string, refs []DepRefInput) error {
 	for _, raw := range ids {
-		id, err := NormalizeCommitID(raw)
-		if err != nil {
+		if err := pl.loadLocalDep(ctx, raw); err != nil {
 			return err
 		}
-		dep, err := pl.loadCommit(ctx, id)
-		if err != nil {
-			return err
-		}
-		if err := pl.s.CheckModuleRead(ctx, dep.module); err != nil {
-			return fmt.Errorf("dep commit %s: %w", id, err)
-		}
-		if _, ok := pl.contentByModule[dep.moduleID]; ok {
-			return invalidArgumentf("dep commit %s belongs to module %s/%s which is also being uploaded", id, dep.name.Owner, dep.name.Module)
-		}
-		if existing, ok := pl.depByModule[dep.moduleID]; ok {
-			if existing.commitID != id {
-				return invalidArgumentf("dep commits %s and %s belong to the same module %s/%s", existing.commitID, id, dep.name.Owner, dep.name.Module)
+	}
+	localHost := normalizeRegistry(pl.s.opts.PublicHost)
+	for _, ref := range refs {
+		reg := normalizeRegistry(ref.Registry)
+		if reg == "" || strings.EqualFold(reg, localHost) {
+			if err := pl.loadLocalDep(ctx, ref.CommitID); err != nil {
+				return err
 			}
 			continue
 		}
-		pl.depByModule[dep.moduleID] = dep
+		if err := pl.loadExternalDep(ctx, reg, ref.CommitID); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-// loadCommit loads (and caches) an existing commit with its module name.
+func (pl *uploadPlanner) loadLocalDep(ctx context.Context, raw string) error {
+	id, err := NormalizeCommitID(raw)
+	if err != nil {
+		return err
+	}
+	dep, err := pl.loadCommit(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := pl.s.CheckModuleRead(ctx, dep.module); err != nil {
+		return fmt.Errorf("dep commit %s: %w", id, err)
+	}
+	if _, ok := pl.contentByModule[dep.moduleID]; ok {
+		return invalidArgumentf("dep commit %s belongs to module %s/%s which is also being uploaded", id, dep.name.Owner, dep.name.Module)
+	}
+	if existing, ok := pl.depByModule[dep.moduleID]; ok {
+		if existing.commitID != id {
+			return invalidArgumentf("dep commits %s and %s belong to the same module %s/%s", existing.commitID, id, dep.name.Owner, dep.name.Module)
+		}
+		return nil
+	}
+	pl.depByModule[dep.moduleID] = dep
+	return nil
+}
+
+func (pl *uploadPlanner) loadExternalDep(ctx context.Context, registry, rawCommitID string) error {
+	id, err := NormalizeCommitID(rawCommitID)
+	if err != nil {
+		return err
+	}
+	key := externalCommitKey{registry: registry, commitID: id}
+	if _, ok := pl.requestedExtDeps[key]; ok {
+		return nil
+	}
+	if pl.s.opts.ExternalFetcher == nil {
+		return fmt.Errorf("%w: cross-registry dependency on %q requires registry.upstreams.enabled", upstream.ErrUpstreamsDisabled, registry)
+	}
+	ec, files, deps, err := pl.s.opts.ExternalFetcher.FetchCommit(ctx, registry, id)
+	if err != nil {
+		return fmt.Errorf("external dep %s: %w", key, err)
+	}
+	uec := &uploadExternalCommit{
+		key:    key,
+		commit: ec,
+		files:  files,
+		deps:   deps,
+	}
+	if ec.OwnerName != "" && ec.ModuleName != "" {
+		modKey := ec.Registry + "/" + ec.OwnerName + "/" + ec.ModuleName
+		if existing, ok := pl.extDepByModule[modKey]; ok && existing != key {
+			return invalidArgumentf("external dep commits %s and %s belong to the same module %s", existing.commitID, key.commitID, modKey)
+		}
+		pl.extDepByModule[modKey] = key
+	}
+	pl.extCommits[key] = uec
+	pl.requestedExtDeps[key] = uec
+	for _, td := range deps {
+		if _, err := pl.loadExternalCommitFromCache(ctx, td.Registry, td.CommitID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// loadExternalCommitFromCache loads (and caches) an already-cached external
+// commit and its transitive external deps from MetadataStore (0 network calls).
+func (pl *uploadPlanner) loadExternalCommitFromCache(ctx context.Context, registry, commitID string) (*uploadExternalCommit, error) {
+	key := externalCommitKey{
+		registry: normalizeRegistry(registry),
+		commitID: strings.ToLower(strings.TrimSpace(commitID)),
+	}
+	if ec, ok := pl.extCommits[key]; ok {
+		return ec, nil
+	}
+	c, files, deps, err := pl.s.meta.GetExternalCommit(ctx, key.registry, key.commitID)
+	if err != nil {
+		return nil, fmt.Errorf("external dep commit %s: %w", key, err)
+	}
+	uec := &uploadExternalCommit{
+		key:    key,
+		commit: c,
+		files:  files,
+		deps:   deps,
+	}
+	pl.extCommits[key] = uec
+	for _, td := range deps {
+		if _, err := pl.loadExternalCommitFromCache(ctx, td.Registry, td.CommitID); err != nil {
+			return nil, err
+		}
+	}
+	return uec, nil
+}
+
+// loadCommit loads (and caches) an existing local commit with its module name
+// and any persisted external dependencies.
 func (pl *uploadPlanner) loadCommit(ctx context.Context, id string) (*uploadCommit, error) {
 	if c, ok := pl.commits[id]; ok {
 		return c, nil
@@ -276,6 +426,10 @@ func (pl *uploadPlanner) loadCommit(ctx context.Context, id string) (*uploadComm
 	if err != nil {
 		return nil, err
 	}
+	extDeps, err := pl.s.meta.ListCommitExternalDeps(ctx, c.ID)
+	if err != nil {
+		return nil, fmt.Errorf("dep commit %s external deps: %w", id, err)
+	}
 	uc := &uploadCommit{
 		commitID: c.ID,
 		moduleID: c.ModuleID,
@@ -284,6 +438,7 @@ func (pl *uploadPlanner) loadCommit(ctx context.Context, id string) (*uploadComm
 		b5:       c.B5Digest,
 		b4:       c.B4Digest,
 		stored:   &c,
+		extDeps:  extDeps,
 	}
 	pl.commits[id] = uc
 	return uc, nil
@@ -310,38 +465,52 @@ func (pl *uploadPlanner) ownerName(ctx context.Context, ownerID string) (string,
 }
 
 // detectDirectDeps builds the path index and resolves each content's imports
-// to direct module dependencies (§7.2 steps 4–5).
+// to direct local or external dependencies (§7.2 steps 4–5, T023).
 func (pl *uploadPlanner) detectDirectDeps() error {
-	pathOwner := make(map[string]string) // path => module ID
-	moduleLabel := func(moduleID string) string {
-		if n, ok := pl.contentByModule[moduleID]; ok {
-			return n.resolved.name.Owner + "/" + n.resolved.name.Module
+	type depProvider struct {
+		localModuleID string
+		external      externalCommitKey
+	}
+	pathOwner := make(map[string]depProvider)
+	providerLabel := func(p depProvider) string {
+		if p.localModuleID != "" {
+			if n, ok := pl.contentByModule[p.localModuleID]; ok {
+				return n.resolved.name.Owner + "/" + n.resolved.name.Module
+			}
+			d := pl.depByModule[p.localModuleID]
+			return d.name.Owner + "/" + d.name.Module
 		}
-		d := pl.depByModule[moduleID]
-		return d.name.Owner + "/" + d.name.Module
+		return pl.requestedExtDeps[p.external].label()
 	}
 	// Only .proto files form the import namespace; every module may carry its
 	// own LICENSE and README.md, so those paths never conflict.
-	addPath := func(path, moduleID string) error {
+	addPath := func(path string, p depProvider) error {
 		if !strings.HasSuffix(path, ".proto") {
 			return nil
 		}
-		if other, ok := pathOwner[path]; ok && other != moduleID {
-			return invalidArgumentf("file %q is provided by both %s and %s", path, moduleLabel(other), moduleLabel(moduleID))
+		if other, ok := pathOwner[path]; ok && other != p {
+			return invalidArgumentf("file %q is provided by both %s and %s", path, providerLabel(other), providerLabel(p))
 		}
-		pathOwner[path] = moduleID
+		pathOwner[path] = p
 		return nil
 	}
 	for _, n := range pl.nodes {
 		for _, f := range n.files {
-			if err := addPath(f.Path, n.module.ID); err != nil {
+			if err := addPath(f.Path, depProvider{localModuleID: n.module.ID}); err != nil {
 				return err
 			}
 		}
 	}
 	for _, moduleID := range sortedKeys(pl.depByModule) {
 		for _, f := range pl.depByModule[moduleID].stored.Files {
-			if err := addPath(f.Path, moduleID); err != nil {
+			if err := addPath(f.Path, depProvider{localModuleID: moduleID}); err != nil {
+				return err
+			}
+		}
+	}
+	for _, ek := range sortedExtKeys(pl.requestedExtDeps) {
+		for _, f := range pl.requestedExtDeps[ek].files {
+			if err := addPath(f.Path, depProvider{external: ek}); err != nil {
 				return err
 			}
 		}
@@ -359,9 +528,11 @@ func (pl *uploadPlanner) detectDirectDeps() error {
 			for _, imp := range imports {
 				provider, ok := pathOwner[imp]
 				switch {
-				case ok && provider == n.module.ID:
+				case ok && provider.localModuleID == n.module.ID:
+				case ok && provider.localModuleID != "":
+					n.directModuleIDs[provider.localModuleID] = struct{}{}
 				case ok:
-					n.directModuleIDs[provider] = struct{}{}
+					n.directExtDeps[provider.external] = struct{}{}
 				case strings.HasPrefix(imp, "google/protobuf/") && strings.HasSuffix(imp, ".proto"):
 					// Well-known type provided by the compiler.
 				default:
@@ -417,9 +588,12 @@ func (pl *uploadPlanner) planCommit(ctx context.Context, n *uploadContentNode) e
 	if err := pl.computeClosure(ctx, n); err != nil {
 		return err
 	}
-	depB5 := make([][]byte, 0, len(n.closure))
+	depB5 := make([][]byte, 0, len(n.closure)+len(n.extClosure))
 	for _, id := range sortedKeys(n.closure) {
 		depB5 = append(depB5, n.closure[id].b5)
+	}
+	for _, ek := range sortedExtKeys(n.extClosure) {
+		depB5 = append(depB5, n.extClosure[ek].commit.B5Digest)
 	}
 	b5, err := digest.B5(n.files, depB5)
 	if err != nil {
@@ -450,7 +624,7 @@ func (pl *uploadPlanner) planCommit(ctx context.Context, n *uploadContentNode) e
 
 	r.commitID = storage.NewID()
 	var directNames []v1ModuleName
-	lockDeps := make([]v1LockDep, 0, len(n.closure))
+	lockDeps := make([]v1LockDep, 0, len(n.closure)+len(n.extClosure))
 	deps := make([]storage.CommitDep, 0, len(n.closure))
 	for _, id := range sortedKeys(n.closure) {
 		dep := n.closure[id]
@@ -461,6 +635,31 @@ func (pl *uploadPlanner) planCommit(ctx context.Context, n *uploadContentNode) e
 		lockDeps = append(lockDeps, v1LockDep{Name: dep.name, CommitID: dep.commitID, B4: dep.b4})
 		deps = append(deps, storage.CommitDep{CommitID: id, Direct: direct})
 	}
+	extDeps := make([]storage.ExternalDep, 0, len(n.extClosure))
+	for _, ek := range sortedExtKeys(n.extClosure) {
+		ec := n.extClosure[ek]
+		_, direct := n.directExtDeps[ek]
+		extName := v1ModuleName{
+			Registry: ec.commit.Registry,
+			Owner:    ec.commit.OwnerName,
+			Module:   ec.commit.ModuleName,
+		}
+		if direct && ec.commit.OwnerName != "" && ec.commit.ModuleName != "" {
+			directNames = append(directNames, extName)
+		}
+		lockDeps = append(lockDeps, v1LockDep{
+			Registry: ec.commit.Registry,
+			Name:     extName,
+			CommitID: ec.commit.CommitID,
+			B5:       ec.commit.B5Digest,
+		})
+		extDeps = append(extDeps, storage.ExternalDep{
+			Registry: ec.commit.Registry,
+			CommitID: ec.commit.CommitID,
+			Direct:   direct,
+		})
+	}
+	n.extDeps = extDeps
 	n.yaml = synthesizeV1BufYAML(pl.s.opts.PublicHost, r.name, directNames)
 	n.lock = synthesizeV1BufLock(pl.s.opts.PublicHost, lockDeps)
 	yamlFile := &digest.File{Path: "buf.yaml", Content: n.yaml}
@@ -504,16 +703,43 @@ func (pl *uploadPlanner) planCommit(ctx context.Context, n *uploadContentNode) e
 	return nil
 }
 
-// computeClosure fills n.closure and n.direct from n's direct module deps.
+// computeClosure fills n.closure, n.direct, and n.extClosure from n's direct deps.
 func (pl *uploadPlanner) computeClosure(ctx context.Context, n *uploadContentNode) error {
 	n.closure = make(map[string]*uploadCommit)
 	n.direct = make(map[string]struct{})
+	n.extClosure = make(map[externalCommitKey]*uploadExternalCommit)
+
+	var addExt func(reg, commitID string) error
+	addExt = func(reg, commitID string) error {
+		ek := externalCommitKey{
+			registry: normalizeRegistry(reg),
+			commitID: strings.ToLower(strings.TrimSpace(commitID)),
+		}
+		if _, ok := n.extClosure[ek]; ok {
+			return nil
+		}
+		ec, err := pl.loadExternalCommitFromCache(ctx, ek.registry, ek.commitID)
+		if err != nil {
+			return err
+		}
+		n.extClosure[ek] = ec
+		for _, td := range ec.deps {
+			if err := addExt(td.Registry, td.CommitID); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
 	for _, moduleID := range sortedKeys(n.directModuleIDs) {
 		if dep, ok := pl.contentByModule[moduleID]; ok {
 			n.closure[dep.resolved.commitID] = dep.resolved
 			n.direct[dep.resolved.commitID] = struct{}{}
 			for id, c := range dep.closure {
 				n.closure[id] = c
+			}
+			for ek, ec := range dep.extClosure {
+				n.extClosure[ek] = ec
 			}
 			continue
 		}
@@ -527,7 +753,18 @@ func (pl *uploadPlanner) computeClosure(ctx context.Context, n *uploadContentNod
 			}
 			n.closure[c.commitID] = c
 		}
+		for _, ed := range dep.extDeps {
+			if err := addExt(ed.Registry, ed.CommitID); err != nil {
+				return err
+			}
+		}
 	}
+	for _, ek := range sortedExtKeys(n.directExtDeps) {
+		if err := addExt(ek.registry, ek.commitID); err != nil {
+			return err
+		}
+	}
+
 	modules := make(map[string]string, len(n.closure)) // module ID => commit ID
 	for _, id := range sortedKeys(n.closure) {
 		c := n.closure[id]
@@ -539,10 +776,23 @@ func (pl *uploadPlanner) computeClosure(ctx context.Context, n *uploadContentNod
 		}
 		modules[c.moduleID] = id
 	}
+	extModules := make(map[string]string, len(n.extClosure)) // "registry/owner/module" => commit ID
+	for _, ek := range sortedExtKeys(n.extClosure) {
+		ec := n.extClosure[ek]
+		if ec.commit.OwnerName == "" || ec.commit.ModuleName == "" {
+			continue
+		}
+		modKey := ec.commit.Registry + "/" + ec.commit.OwnerName + "/" + ec.commit.ModuleName
+		if other, ok := extModules[modKey]; ok {
+			return invalidArgumentf("module %s depends on two commits (%s, %s) of external module %s", n.input.Module, other, ek.commitID, modKey)
+		}
+		extModules[modKey] = ek.commitID
+	}
 	return nil
 }
 
-// closureFiles returns the files of every commit in n's dependency closure (for Compiler.Validate).
+// closureFiles returns the files of every local and external commit in n's
+// dependency closure (for Compiler.Validate).
 func (pl *uploadPlanner) closureFiles(ctx context.Context, n *uploadContentNode) ([]digest.File, error) {
 	var out []digest.File
 	for _, id := range sortedKeys(n.closure) {
@@ -555,6 +805,19 @@ func (pl *uploadPlanner) closureFiles(ctx context.Context, n *uploadContentNode)
 			content, err := pl.s.blobs.Get(ctx, hex.EncodeToString(f.Digest))
 			if err != nil {
 				return nil, fmt.Errorf("dep commit %s file %s: %w", id, f.Path, err)
+			}
+			out = append(out, digest.File{Path: f.Path, Content: content})
+		}
+	}
+	for _, ek := range sortedExtKeys(n.extClosure) {
+		ec := n.extClosure[ek]
+		for _, f := range ec.files {
+			if f.Type != storage.FileTypeProto {
+				continue
+			}
+			content, err := pl.s.blobs.Get(ctx, hex.EncodeToString(f.Digest))
+			if err != nil {
+				return nil, fmt.Errorf("external dep commit %s file %s: %w", ek, f.Path, err)
 			}
 			out = append(out, digest.File{Path: f.Path, Content: content})
 		}
@@ -630,6 +893,11 @@ func (pl *uploadPlanner) write(ctx context.Context, order []*uploadContentNode) 
 					}
 					return fmt.Errorf("create commit for %s: %w", n.input.Module, err)
 				}
+				if len(n.extDeps) > 0 {
+					if err := tx.PutCommitExternalDeps(ctx, n.commit.ID, n.extDeps); err != nil {
+						return fmt.Errorf("create external deps for %s: %w", n.input.Module, err)
+					}
+				}
 			}
 			labelNames, err := uploadLabelNames(ctx, tx, n)
 			if err != nil {
@@ -695,5 +963,14 @@ func sortedKeys[V any](m map[string]V) []string {
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
+	return keys
+}
+
+func sortedExtKeys[V any](m map[externalCommitKey]V) []externalCommitKey {
+	keys := make([]externalCommitKey, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, compareExternalCommitKey)
 	return keys
 }

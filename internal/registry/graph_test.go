@@ -79,7 +79,10 @@ func TestGetGraphDiamondDeduplicated(t *testing.T) {
 		t.Fatalf("edges = %+v", g.Edges)
 	}
 	for _, e := range []GraphEdge{
-		{top.ID, sides[0].ID}, {top.ID, sides[1].ID}, {sides[0].ID, base.ID}, {sides[1].ID, base.ID},
+		{FromCommitID: top.ID, ToCommitID: sides[0].ID},
+		{FromCommitID: top.ID, ToCommitID: sides[1].ID},
+		{FromCommitID: sides[0].ID, ToCommitID: base.ID},
+		{FromCommitID: sides[1].ID, ToCommitID: base.ID},
 	} {
 		if !slices.Contains(g.Edges, e) {
 			t.Fatalf("edges %+v missing %+v", g.Edges, e)
