@@ -12,7 +12,9 @@ import (
 
 	"github.com/TabbyML/protobay/internal/audit"
 	"github.com/TabbyML/protobay/internal/auth"
+	"github.com/TabbyML/protobay/internal/digest"
 	"github.com/TabbyML/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/webhooks"
 )
 
 // ModuleLabelRefInput identifies a label by ID or by owner/module/label name
@@ -318,8 +320,10 @@ func (s *Service) CreateOrUpdateLabels(ctx context.Context, inputs []CreateOrUpd
 	userID := p.UserID
 	now := s.timestamp()
 	out := make([]storage.Label, 0, len(inputs))
+	var events []webhooks.Event
 	err := s.meta.WithTx(ctx, func(tx storage.MetadataStore) error {
 		out = out[:0]
+		events = events[:0]
 		for _, in := range inputs {
 			m, l, err := resolveLabelRef(ctx, tx, in.Label, true)
 			if err != nil {
@@ -348,11 +352,32 @@ func (s *Service) CreateOrUpdateLabels(ctx context.Context, inputs []CreateOrUpd
 				return fmt.Errorf("label %s: %w", in.Label, err)
 			}
 			out = append(out, updated)
+			if s.opts.Webhooks != nil {
+				ownerName := ownerNameOrID(ctx, tx, in.Label.Owner, m.OwnerID)
+				events = append(events, webhooks.Event{
+					Event:     webhooks.EventLabelUpdated,
+					Timestamp: now,
+					Registry:  s.opts.PublicHost,
+					OwnerID:   m.OwnerID,
+					ModuleID:  m.ID,
+					Owner:     ownerName,
+					Module:    m.Name,
+					CommitID:  c.ID,
+					B5Digest:  digest.String(digest.TypeB5, c.B5Digest),
+					Label:     updated.Name,
+					Actor:     auditActor(p),
+				})
+			}
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	if s.opts.Webhooks != nil {
+		for _, ev := range events {
+			s.opts.Webhooks.Emit(ev)
+		}
 	}
 	return out, nil
 }

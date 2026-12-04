@@ -346,6 +346,17 @@ webui:
   # (env PROTOBAY_WEBUI_SESSION_SECRET)
   session_secret: ""
 
+webhooks:
+  # Allow delivering webhooks to hosts that resolve to loopback/private/link-local
+  # IP ranges. Leave false in production to prevent SSRF; set true only for
+  # internal CI runners or local testing.
+  # (env PROTOBAY_WEBHOOKS_ALLOW_PRIVATE_IPS)
+  allow_private_ips: false
+
+  # Per-attempt HTTP request timeout for webhook delivery.
+  # (env PROTOBAY_WEBHOOKS_TIMEOUT)
+  timeout: 10s
+
 log:
   # One of debug, info, warn, error. (env PROTOBAY_LOG_LEVEL)
   level: "info"

@@ -13,6 +13,7 @@ import (
 	"github.com/TabbyML/protobay/internal/digest"
 	"github.com/TabbyML/protobay/internal/storage"
 	"github.com/TabbyML/protobay/internal/upstream"
+	"github.com/TabbyML/protobay/internal/webhooks"
 )
 
 // LabelRefInput identifies a label scoped to the uploaded module, by ID or by name.
@@ -144,11 +145,12 @@ type uploadContentNode struct {
 	extClosure map[externalCommitKey]*uploadExternalCommit
 	// resolved is set once the node's commit is planned.
 	resolved *uploadCommit
-	commit   storage.Commit
-	extDeps  []storage.ExternalDep
-	isNew    bool
-	yaml     []byte
-	lock     []byte
+	commit     storage.Commit
+	extDeps    []storage.ExternalDep
+	isNew      bool
+	labelNames []string
+	yaml       []byte
+	lock       []byte
 }
 
 // uploadPlanner holds the per-request state and lookup caches.
@@ -214,6 +216,27 @@ func (s *Service) upload(ctx context.Context, in UploadInput) ([]storage.Commit,
 	}
 	if err := pl.write(ctx, order); err != nil {
 		return nil, err
+	}
+	if s.opts.Webhooks != nil {
+		actor := auditActor(pl.principal)
+		for _, n := range pl.nodes {
+			if !n.isNew {
+				continue
+			}
+			s.opts.Webhooks.Emit(webhooks.Event{
+				Event:     webhooks.EventCommitPushed,
+				Timestamp: n.commit.CreateTime,
+				Registry:  s.opts.PublicHost,
+				OwnerID:   n.module.OwnerID,
+				ModuleID:  n.module.ID,
+				Owner:     n.resolved.name.Owner,
+				Module:    n.module.Name,
+				CommitID:  n.commit.ID,
+				B5Digest:  digest.String(digest.TypeB5, n.commit.B5Digest),
+				Label:     strings.Join(n.labelNames, ","),
+				Actor:     actor,
+			})
+		}
 	}
 	out := make([]storage.Commit, len(pl.nodes))
 	for i, n := range pl.nodes {
@@ -906,6 +929,7 @@ func (pl *uploadPlanner) write(ctx context.Context, order []*uploadContentNode) 
 			if err != nil {
 				return err
 			}
+			n.labelNames = labelNames
 			for _, name := range labelNames {
 				if _, err := tx.UpsertLabel(ctx, n.module.ID, name, n.commit.ID, pl.principal.UserID, now); err != nil {
 					return fmt.Errorf("label %q of %s: %w", name, n.input.Module, err)
