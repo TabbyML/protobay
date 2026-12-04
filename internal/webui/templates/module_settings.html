@@ -1,0 +1,49 @@
+{{define "content"}}
+{{template "module_header" .Header}}
+
+<section class="settings-section" id="module-settings">
+  <h2>Module settings</h2>
+  {{if .Saved}}<p class="notice" role="status">Settings saved.</p>{{end}}
+  {{if .Error}}<p class="alert" role="alert">{{.Error}}</p>{{end}}
+
+  <form method="post" action="/{{seg .Header.Owner}}/{{seg .Header.Name}}/settings" class="auth-form">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+    <label for="mod-description">Description</label>
+    <textarea id="mod-description" name="description" maxlength="1000">{{.Description}}</textarea>
+
+    <label for="mod-url">URL <span class="muted">(optional, http or https)</span></label>
+    <input id="mod-url" name="url" type="url" maxlength="2000" placeholder="https://example.com/repo" value="{{.URL}}">
+
+    <label for="mod-visibility">Visibility</label>
+    <select id="mod-visibility" name="visibility">
+      <option value="private"{{if ne .Visibility "public"}} selected{{end}}>Private</option>
+      {{if and .PublicRestricted (ne .Visibility "public")}}
+      <option value="public" disabled>Public (administrators only)</option>
+      {{else}}
+      <option value="public"{{if eq .Visibility "public"}} selected{{end}}>Public</option>
+      {{end}}
+    </select>
+    {{if .PublicRestricted}}
+    <p class="field-hint" id="public-restricted-note">Publishing a module as public requires site administrator privileges.</p>
+    {{end}}
+
+    <label for="mod-default-label">Default label</label>
+    <input id="mod-default-label" name="default_label" type="text" required maxlength="128" autocapitalize="none" spellcheck="false" value="{{.DefaultLabel}}">
+
+    <button type="submit" class="button primary">Save changes</button>
+  </form>
+
+  <section class="danger-zone" id="delete-module">
+    <h2>Danger zone</h2>
+    <p class="muted">Deleting <strong>{{.Header.Owner}}/{{.Header.Name}}</strong> removes the module, its commits, and its labels permanently. Modules depended on by other modules cannot be deleted.</p>
+    {{if .DeleteError}}<p class="alert" role="alert">{{.DeleteError}}</p>{{end}}
+    <form method="post" action="/{{seg .Header.Owner}}/{{seg .Header.Name}}/settings/delete" class="auth-form">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <label for="confirm-name">Type <code>{{.Header.Name}}</code> to confirm</label>
+      <input id="confirm-name" name="confirm_name" type="text" required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="{{.Header.Name}}">
+      <button type="submit" class="button danger">Delete module</button>
+    </form>
+  </section>
+</section>
+{{end}}

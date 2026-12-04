@@ -163,7 +163,7 @@ func TestCanCreateModuleUnder(t *testing.T) {
 
 func TestIsReservedOwnerName(t *testing.T) {
 	for _, name := range []string{"api", "API", "oauth2", "static", "healthz", "readyz", "buf", "admin-api",
-		"login", "logout", "settings"} {
+		"login", "logout", "settings", "new", "NEW"} {
 		if !auth.IsReservedOwnerName(name) {
 			t.Errorf("IsReservedOwnerName(%q) = false, want true", name)
 		}

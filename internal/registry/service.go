@@ -66,6 +66,12 @@ func New(meta storage.MetadataStore, blobs storage.BlobStore, opts Options) *Ser
 	}
 }
 
+// RestrictPublicToAdmins reports whether creating public modules or switching
+// a module's visibility to public is restricted to site administrators.
+func (s *Service) RestrictPublicToAdmins() bool {
+	return s.opts.RestrictPublicToAdmins
+}
+
 var (
 	ErrInvalidArgument    = errors.New("registry: invalid argument")
 	ErrPermissionDenied   = auth.ErrPermissionDenied // same value, defined in internal/auth (T004)

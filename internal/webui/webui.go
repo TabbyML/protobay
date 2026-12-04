@@ -204,7 +204,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hdr.Set("Referrer-Policy", "same-origin")
 	loginPath := r.URL.Path == "/login" || r.URL.Path == "/logout"
 	tokenPath := r.URL.Path == "/settings/tokens" || r.URL.Path == "/settings/tokens/revoke"
-	postAllowed := loginPath || tokenPath
+	managePostPath := isManagePostPath(r.URL.Path)
+	manageAuthSelf := isManageGetPath(r.URL.Path) || (r.Method == http.MethodPost && managePostPath)
+	postAllowed := loginPath || tokenPath || managePostPath
 	oidcPath := strings.HasPrefix(r.URL.Path, "/login/oidc/")
 	if r.Method != http.MethodGet && r.Method != http.MethodHead && (r.Method != http.MethodPost || !postAllowed) {
 		if postAllowed {
@@ -216,7 +218,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/static/") {
-		h.mux.ServeHTTP(w, r)
+		h.serveStatic(w, r)
 		return
 	}
 	// /login/oauth2/<provider>/<action> is dispatched here, not on the mux:
@@ -240,7 +242,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		hdr.Set("Cache-Control", "no-store")
 	}
 	r = r.WithContext(withViewer(auth.WithPrincipal(r.Context(), p), v))
-	if !loginPath && !oidcPath && !tokenPath {
+	if !loginPath && !oidcPath && !tokenPath && !manageAuthSelf {
 		if err := h.checkBrowsable(r); err != nil {
 			if errors.Is(err, registry.ErrUnauthenticated) {
 				h.redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()))
@@ -298,12 +300,21 @@ func (h *Handler) renderError(w http.ResponseWriter, r *http.Request, status int
 		p.Message = "The page you requested does not exist or you do not have access to it."
 	case http.StatusMethodNotAllowed:
 		p.Heading = "Method not allowed"
-		p.Message = "The Web UI is read-only."
+		p.Message = "This HTTP method is not allowed for this page."
 	default:
 		p.Heading = "Something went wrong"
 		p.Message = "An internal error occurred. It has been logged."
 	}
 	h.render(w, r, status, "error", p.Heading, p)
+}
+
+func (h *Handler) renderPermissionDenied(w http.ResponseWriter, r *http.Request) {
+	p := errorPage{
+		Status:  http.StatusForbidden,
+		Heading: "Access denied",
+		Message: "You do not have permission to perform this action.",
+	}
+	h.render(w, r, http.StatusForbidden, "error", p.Heading, p)
 }
 
 // layoutData is the root value passed to every page template.
@@ -339,7 +350,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, pag
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if page == "login" || page == "tokens" {
+	if page == "login" || page == "tokens" || page == "new" || page == "module_settings" || page == "org_settings" {
 		w.Header().Set("Cache-Control", "no-store")
 	} else if w.Header().Get("Cache-Control") == "" {
 		w.Header().Set("Cache-Control", "no-cache")

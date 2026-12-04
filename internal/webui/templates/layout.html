@@ -21,10 +21,12 @@
     <nav class="account" aria-label="Account">
       <button type="button" class="button theme-toggle" id="theme-toggle" aria-label="Toggle color theme" title="Toggle light/dark theme">Theme</button>
       {{if .Viewer.Username}}
+      <a class="button nav-new" href="/new">New</a>
       <details class="user-menu">
         <summary class="button user-menu-trigger"><strong id="viewer-name">{{.Viewer.Username}}</strong></summary>
         <div class="user-menu-panel" role="menu">
           <div class="user-menu-header">Signed in as <strong>{{.Viewer.Username}}</strong></div>
+          <a class="user-menu-item" role="menuitem" href="/new">New module / org</a>
           <a class="user-menu-item" role="menuitem" href="/{{seg .Viewer.Username}}">Profile</a>
           <a class="user-menu-item" role="menuitem" href="/settings/tokens">Tokens</a>
           <form method="post" action="/logout" class="user-menu-form">

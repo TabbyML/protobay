@@ -225,12 +225,28 @@ pre.doc {
 }
 .auth-form { display: grid; gap: 6px; margin: 16px 0 0; }
 .auth-form label { font-weight: 600; font-size: 14px; margin-top: 8px; }
-.auth-form input, .auth-form select {
+.auth-form input, .auth-form select, .auth-form textarea {
   padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px;
   background: var(--bg); color: var(--fg); font: inherit;
 }
-.auth-form .button { margin-top: 14px; }
+.auth-form textarea { resize: vertical; min-height: 76px; }
+.auth-form .button { margin-top: 14px; justify-self: start; }
 .token-form { max-width: 420px; }
 .token-created { border-color: var(--accent); margin: 16px 0; }
 .token-created h2 { margin-top: 0; }
 .alert { border: 1px solid var(--danger); color: var(--danger); border-radius: 6px; padding: 8px 12px; }
+.notice { border: 1px solid var(--accent); color: var(--accent); background: var(--bg-alt); border-radius: 6px; padding: 8px 12px; }
+.field-hint { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+.nav-new { font-weight: 600; padding: 5px 12px; white-space: nowrap; }
+.owner-settings-link { margin-left: auto; }
+.manage-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin-top: 16px; }
+@media (max-width: 860px) { .manage-grid { grid-template-columns: minmax(0, 1fr); } }
+.manage-card { border: 1px solid var(--border); border-radius: 10px; padding: 20px; background: var(--bg-alt); }
+.manage-card h2 { margin-top: 0; }
+.settings-section { max-width: 640px; margin-top: 16px; }
+.danger-zone { margin-top: 32px; border: 1px solid var(--danger); border-radius: 10px; padding: 20px; background: var(--bg); }
+.danger-zone h2 { margin-top: 0; color: var(--danger); }
+.member-role-form { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.member-role-form select { padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; }
+.member-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.member-add-form { max-width: 420px; }
