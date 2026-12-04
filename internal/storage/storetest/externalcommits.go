@@ -22,6 +22,8 @@ func testExternalCommits(t *testing.T, s storage.MetadataStore) {
 	ext1 := storage.ExternalCommit{
 		Registry:   "buf.build",
 		CommitID:   "extcommit001",
+		OwnerID:    "extownerid001",
+		ModuleID:   "extmoduleid001",
 		OwnerName:  "googleapis",
 		ModuleName: "googleapis",
 		B5Digest:   digest("ext-b5-1"),

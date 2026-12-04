@@ -37,12 +37,16 @@ func (h *GraphHandler) GetGraph(
 		return nil, toConnectError(ctx, h.logger, err)
 	}
 	out := &modulev1.Graph{
-		Commits: commitsToProto(g.Commits),
+		Commits: make([]*modulev1.Commit, 0, len(g.Commits)+len(g.ExternalCommits)),
 		Edges:   make([]*modulev1.Graph_Edge, len(g.Edges)),
+	}
+	for _, c := range g.Commits {
+		out.Commits = append(out.Commits, commitToProto(c))
 	}
 	if len(g.ExternalCommits) > 0 {
 		out.RegistryCommitIds = make([]*modulev1.Graph_RegistryCommitID, len(g.ExternalCommits))
 		for i, ext := range g.ExternalCommits {
+			out.Commits = append(out.Commits, externalCommitToProto(ext))
 			out.RegistryCommitIds[i] = &modulev1.Graph_RegistryCommitID{
 				CommitId: ext.CommitID,
 				Registry: ext.Registry,

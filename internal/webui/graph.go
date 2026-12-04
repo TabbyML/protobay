@@ -3,6 +3,7 @@ package webui
 import (
 	"cmp"
 	"slices"
+	"strings"
 
 	"github.com/icycodes/protobay/internal/registry"
 	"github.com/icycodes/protobay/internal/storage"
@@ -10,18 +11,49 @@ import (
 
 // Dependency graph SVG geometry (pixels).
 const (
-	graphNodeWidth  = 220
-	graphNodeHeight = 44
-	graphGapX       = 28
-	graphGapY       = 56
-	graphMargin     = 16
+	graphNodeWidth    = 220
+	graphNodeMaxWidth = 360
+	graphNodeHeight   = 44
+	graphGapX         = 28
+	graphGapY         = 56
+	graphMargin       = 16
 )
+
+// graphNodeKey uniquely identifies a commit in a dependency graph across the
+// local registry (Registry == "") and any external upstream registries.
+type graphNodeKey struct {
+	Registry string
+	CommitID string
+}
+
+func makeGraphNodeKey(reg, commitID string) graphNodeKey {
+	return graphNodeKey{
+		Registry: strings.ToLower(strings.TrimSpace(reg)),
+		CommitID: commitID,
+	}
+}
 
 // graphNodeInfo names the module of one graph commit.
 type graphNodeInfo struct {
+	Registry string // empty for local commits; upstream host for external commits
 	Owner    string
 	Module   string
 	CommitID string
+}
+
+// External reports whether this node comes from an upstream registry.
+func (n graphNodeInfo) External() bool { return n.Registry != "" }
+
+// DisplayName returns "owner/module" for local nodes, "registry/owner/module"
+// for external nodes with known owner and module names, or "registry" otherwise.
+func (n graphNodeInfo) DisplayName() string {
+	if n.Registry != "" {
+		if n.Owner != "" && n.Module != "" {
+			return n.Registry + "/" + n.Owner + "/" + n.Module
+		}
+		return n.Registry
+	}
+	return n.Owner + "/" + n.Module
 }
 
 // svgNode is a positioned graph node.
@@ -57,109 +89,137 @@ type graphView struct {
 	DirectCount           int
 }
 
-// layoutGraph places commits in layers by longest path from the root (a
-// layered DAG) and draws one edge per direct dependency edge between known nodes.
-func layoutGraph(rootID string, commits []storage.Commit, info map[string]graphNodeInfo, edges []registry.GraphEdge) graphView {
-	children := map[string][]string{}
+// layoutGraph places commits (both local and cached external dependencies) in
+// layers by longest path from the root (a layered DAG) and draws one edge per
+// direct dependency edge between known nodes.
+func layoutGraph(
+	rootID string,
+	commits []storage.Commit,
+	external []storage.ExternalCommit,
+	info map[graphNodeKey]graphNodeInfo,
+	edges []registry.GraphEdge,
+) graphView {
+	rootKey := makeGraphNodeKey("", rootID)
+	children := map[graphNodeKey][]graphNodeKey{}
 	for _, e := range edges {
-		if _, ok := info[e.ToCommitID]; !ok {
+		from := makeGraphNodeKey(e.FromRegistry, e.FromCommitID)
+		to := makeGraphNodeKey(e.ToRegistry, e.ToCommitID)
+		if _, ok := info[to]; !ok {
 			continue
 		}
-		if _, ok := info[e.FromCommitID]; !ok {
+		if _, ok := info[from]; !ok {
 			continue
 		}
-		children[e.FromCommitID] = append(children[e.FromCommitID], e.ToCommitID)
+		children[from] = append(children[from], to)
 	}
-	for id := range children {
-		slices.SortFunc(children[id], func(a, b string) int { return compareNodes(info[a], info[b]) })
+	for k := range children {
+		slices.SortFunc(children[k], func(a, b graphNodeKey) int { return compareNodes(info[a], info[b]) })
 	}
 
 	// Longest-path layering; dependency graphs are acyclic.
-	layer := map[string]int{rootID: 0}
-	var visit func(id string, depth int)
-	visit = func(id string, depth int) {
-		if d, ok := layer[id]; ok && d >= depth && id != rootID {
+	layer := map[graphNodeKey]int{rootKey: 0}
+	var visit func(k graphNodeKey, depth int)
+	visit = func(k graphNodeKey, depth int) {
+		if d, ok := layer[k]; ok && d >= depth && k != rootKey {
 			return
 		}
-		if id != rootID {
-			layer[id] = depth
+		if k != rootKey {
+			layer[k] = depth
 		}
-		for _, c := range children[id] {
+		for _, c := range children[k] {
 			visit(c, depth+1)
 		}
 	}
-	visit(rootID, 0)
+	visit(rootKey, 0)
 
-	view := graphView{NodeWidth: graphNodeWidth, NodeHeight: graphNodeHeight}
-	byLayer := map[int][]string{}
+	nodeWidth := graphNodeWidth
+	for _, n := range info {
+		if w := len(n.DisplayName())*8 + 24; w > nodeWidth {
+			nodeWidth = min(w, graphNodeMaxWidth)
+		}
+	}
+
+	view := graphView{NodeWidth: nodeWidth, NodeHeight: graphNodeHeight}
+	byLayer := map[int][]graphNodeKey{}
 	maxLayer := 0
-	for _, c := range commits {
-		l, ok := layer[c.ID]
+	addNode := func(k graphNodeKey) {
+		l, ok := layer[k]
 		if !ok {
 			l = 1 // in the closure but unreachable through recorded edges
 		}
-		byLayer[l] = append(byLayer[l], c.ID)
+		byLayer[l] = append(byLayer[l], k)
 		maxLayer = max(maxLayer, l)
-		if c.ID != rootID {
-			view.Deps = append(view.Deps, info[c.ID])
+		if k != rootKey {
+			view.Deps = append(view.Deps, info[k])
 		}
 	}
+	for _, c := range commits {
+		addNode(makeGraphNodeKey("", c.ID))
+	}
+	for _, ext := range external {
+		addNode(makeGraphNodeKey(ext.Registry, ext.CommitID))
+	}
 	slices.SortFunc(view.Deps, compareNodes)
-	view.DirectCount = len(children[rootID])
+	view.DirectCount = len(children[rootKey])
 
-	pos := map[string]svgNode{}
+	pos := map[graphNodeKey]svgNode{}
 	widest := 0
 	for l := 0; l <= maxLayer; l++ {
-		ids := byLayer[l]
-		slices.SortFunc(ids, func(a, b string) int { return compareNodes(info[a], info[b]) })
-		widest = max(widest, len(ids))
-		for i, id := range ids {
-			x := graphMargin + i*(graphNodeWidth+graphGapX)
+		keys := byLayer[l]
+		slices.SortFunc(keys, func(a, b graphNodeKey) int { return compareNodes(info[a], info[b]) })
+		widest = max(widest, len(keys))
+		for i, k := range keys {
+			x := graphMargin + i*(nodeWidth+graphGapX)
 			n := svgNode{
-				graphNodeInfo: info[id],
+				graphNodeInfo: info[k],
 				X:             x,
 				Y:             graphMargin + l*(graphNodeHeight+graphGapY),
-				TextX:         x + graphNodeWidth/2,
-				Root:          id == rootID,
+				TextX:         x + nodeWidth/2,
+				Root:          k == rootKey,
 				Layer:         l,
 			}
-			pos[id] = n
+			pos[k] = n
 			view.Nodes = append(view.Nodes, n)
 		}
 	}
-	view.Width = 2*graphMargin + max(1, widest)*graphNodeWidth + max(0, widest-1)*graphGapX
+	view.Width = 2*graphMargin + max(1, widest)*nodeWidth + max(0, widest-1)*graphGapX
 	view.Height = 2*graphMargin + (maxLayer+1)*graphNodeHeight + maxLayer*graphGapY
 
 	for _, e := range edges {
-		from, okFrom := pos[e.FromCommitID]
-		to, okTo := pos[e.ToCommitID]
+		from, okFrom := pos[makeGraphNodeKey(e.FromRegistry, e.FromCommitID)]
+		to, okTo := pos[makeGraphNodeKey(e.ToRegistry, e.ToCommitID)]
 		if !okFrom || !okTo {
 			continue
 		}
 		view.Edges = append(view.Edges, svgEdge{
-			X1: from.X + graphNodeWidth/2, Y1: from.Y + graphNodeHeight,
-			X2: to.X + graphNodeWidth/2, Y2: to.Y,
+			X1: from.X + nodeWidth/2, Y1: from.Y + graphNodeHeight,
+			X2: to.X + nodeWidth/2, Y2: to.Y,
 		})
 	}
 
-	expanded := map[string]bool{}
-	var tree func(id string) *depTreeNode
-	tree = func(id string) *depTreeNode {
-		n := &depTreeNode{graphNodeInfo: info[id]}
-		if expanded[id] {
-			n.Repeat = len(children[id]) > 0
+	expanded := map[graphNodeKey]bool{}
+	var tree func(k graphNodeKey) *depTreeNode
+	tree = func(k graphNodeKey) *depTreeNode {
+		n := &depTreeNode{graphNodeInfo: info[k]}
+		if expanded[k] {
+			n.Repeat = len(children[k]) > 0
 			return n
 		}
-		expanded[id] = true
-		for _, c := range children[id] {
+		expanded[k] = true
+		for _, c := range children[k] {
 			n.Children = append(n.Children, tree(c))
 		}
 		return n
 	}
-	view.Tree = tree(rootID)
+	view.Tree = tree(rootKey)
 	return view
 }
 
 func compareNodes(a, b graphNodeInfo) int {
-	return cmp.Or(cmp.Compare(a.Owner, b.Owner), cmp.Compare(a.Module, b.Module), cmp.Compare(a.CommitID, b.CommitID))
+	return cmp.Or(
+		cmp.Compare(a.Registry, b.Registry),
+		cmp.Compare(a.Owner, b.Owner),
+		cmp.Compare(a.Module, b.Module),
+		cmp.Compare(a.CommitID, b.CommitID),
+	)
 }

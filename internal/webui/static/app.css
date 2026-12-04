@@ -123,6 +123,7 @@ h4 { font-size: 1rem; margin: 0 0 .4rem; }
 }
 .badge.private { color: var(--danger); border-color: var(--danger); }
 .badge.warn { color: var(--warn); border-color: var(--warn); }
+.badge.external { color: var(--accent); border-color: var(--accent); }
 .description { margin: .2rem 0; }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 16px 0; overflow-x: auto; }
 .tabs a { padding: 8px 14px; color: var(--fg); border-bottom: 2px solid transparent; white-space: nowrap; }
@@ -184,6 +185,7 @@ pre.doc {
 .graph .arrowhead { fill: var(--muted); }
 .graph .node rect { fill: var(--bg); stroke: var(--border); stroke-width: 1.5; }
 .graph .node.root rect { stroke: var(--accent); stroke-width: 2; }
+.graph .node.external rect { stroke-dasharray: 4 3; }
 .graph .node a:hover rect { stroke: var(--accent); }
 .graph .node-name { fill: var(--fg); font-size: 13px; font-weight: 600; }
 .graph .node-commit { fill: var(--muted); font-family: var(--mono); font-size: 11px; }

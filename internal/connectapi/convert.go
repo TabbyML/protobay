@@ -92,6 +92,17 @@ func modulesToProto(mods []storage.Module) []*modulev1.Module {
 	return out
 }
 
+// externalCommitToProto renders a cached external commit with its B5 digest.
+func externalCommitToProto(c storage.ExternalCommit) *modulev1.Commit {
+	return &modulev1.Commit{
+		Id:         c.CommitID,
+		CreateTime: timeToProto(c.CreateTime),
+		OwnerId:    c.OwnerID,
+		ModuleId:   c.ModuleID,
+		Digest:     &modulev1.Digest{Type: modulev1.DigestType_DIGEST_TYPE_B5, Value: c.B5Digest},
+	}
+}
+
 // commitToProto renders a commit with its B5 digest (v1 only supports B5).
 func commitToProto(c storage.Commit) *modulev1.Commit {
 	return &modulev1.Commit{

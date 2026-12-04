@@ -264,8 +264,19 @@ func TestV1Beta1UploadCrossRegistryEndToEnd(t *testing.T) {
 		t.Fatalf("v1 GetGraph: %v", err)
 	}
 	v1g := v1GraphResp.Msg.GetGraph()
-	if len(v1g.GetCommits()) != 1 || v1g.GetCommits()[0].GetId() != appCommit.GetId() {
-		t.Fatalf("v1 graph commits = %v", v1g.GetCommits())
+	gotV1Commits := make(map[string]*modulev1.Commit, len(v1g.GetCommits()))
+	for _, c := range v1g.GetCommits() {
+		gotV1Commits[c.GetId()] = c
+	}
+	if len(gotV1Commits) != 3 ||
+		gotV1Commits[appCommit.GetId()] == nil ||
+		gotV1Commits[upAPI.GetId()] == nil ||
+		gotV1Commits[upBase.GetId()] == nil {
+		t.Fatalf("v1 graph commits = %v, want app + upAPI + upBase", v1g.GetCommits())
+	}
+	if got := gotV1Commits[upAPI.GetId()]; got.GetOwnerId() != upAPI.GetOwnerId() || got.GetModuleId() != upAPI.GetModuleId() {
+		t.Fatalf("v1 graph external commit upAPI owner/module ids = (%q, %q), want (%q, %q)",
+			got.GetOwnerId(), got.GetModuleId(), upAPI.GetOwnerId(), upAPI.GetModuleId())
 	}
 	gotRegCommits := make(map[string]string)
 	for _, rc := range v1g.GetRegistryCommitIds() {

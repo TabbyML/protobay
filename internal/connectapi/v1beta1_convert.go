@@ -52,6 +52,8 @@ func v1beta1ExternalCommitToProto(c storage.ExternalCommit) *modulev1beta1.Commi
 	return &modulev1beta1.Commit{
 		Id:         c.CommitID,
 		CreateTime: timeToProto(c.CreateTime),
+		OwnerId:    c.OwnerID,
+		ModuleId:   c.ModuleID,
 		Digest:     &modulev1beta1.Digest{Type: modulev1beta1.DigestType_DIGEST_TYPE_B5, Value: c.B5Digest},
 	}
 }
