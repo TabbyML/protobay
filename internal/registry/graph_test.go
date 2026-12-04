@@ -96,9 +96,9 @@ func TestGetGraphAuthz(t *testing.T) {
 	f.upload(t, f.alice, UploadInput{Contents: []UploadContent{content("alice", "secret", weatherProto)}})
 	ref := []ResourceRefInput{{Owner: "alice", Module: "secret"}}
 	_, err := f.svc.GetGraph(anonCtx(), ref)
-	assertErrIs(t, err, ErrUnauthenticated)
+	assertErrIs(t, err, storage.ErrNotFound)
 	_, err = f.svc.GetGraph(ctxFor(f.bob), ref)
-	assertErrIs(t, err, ErrPermissionDenied)
+	assertErrIs(t, err, storage.ErrNotFound)
 	if _, err := f.svc.GetGraph(ctxFor(f.alice), ref); err != nil {
 		t.Fatal(err)
 	}
@@ -120,9 +120,9 @@ func TestGetGraphPrivateDepAuthz(t *testing.T) {
 
 	for _, ref := range []ResourceRefInput{{Owner: "alice", Module: "open"}, {ID: open.ID}} {
 		_, err := f.svc.GetGraph(anonCtx(), []ResourceRefInput{ref})
-		assertErrIs(t, err, ErrUnauthenticated)
+		assertErrIs(t, err, storage.ErrNotFound)
 		_, err = f.svc.GetGraph(ctxFor(f.bob), []ResourceRefInput{ref})
-		assertErrIs(t, err, ErrPermissionDenied)
+		assertErrIs(t, err, storage.ErrNotFound)
 		for _, u := range []storage.User{f.alice, f.admin} {
 			g, err := f.svc.GetGraph(ctxFor(u), []ResourceRefInput{ref})
 			if err != nil {

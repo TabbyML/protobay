@@ -124,9 +124,9 @@ func TestScopedAndReadOnlyTokensInRegistry(t *testing.T) {
 			if _, err := f.svc.GetModules(ctx, []ModuleRefInput{{ID: acmePriv.ID}}); err != nil {
 				t.Fatalf("GetModules(acmePriv): %v", err)
 			}
-			// Private module under alice is NOT readable (and filtered out of ListModules).
-			if _, err := f.svc.GetModules(ctx, []ModuleRefInput{{ID: alicePriv.ID}}); !errors.Is(err, ErrPermissionDenied) {
-				t.Fatalf("GetModules(alicePriv) err = %v, want ErrPermissionDenied", err)
+			// Private module under alice is NOT readable (masked as NotFound, filtered out of ListModules).
+			if _, err := f.svc.GetModules(ctx, []ModuleRefInput{{ID: alicePriv.ID}}); !errors.Is(err, storage.ErrNotFound) {
+				t.Fatalf("GetModules(alicePriv) err = %v, want storage.ErrNotFound", err)
 			}
 			listed, _, err := f.svc.ListModules(ctx, ListModulesInput{})
 			if err != nil {

@@ -160,10 +160,10 @@ func TestGetFileDescriptorSetPrivateModuleAuthz(t *testing.T) {
 		{Owner: "alice", Module: pubMod.Name},
 	} {
 		_, _, err := f.svc.GetFileDescriptorSet(anonCtx(), ref, compiler.FDSOptions{})
-		assertErrIs(t, err, ErrUnauthenticated)
+		assertErrIs(t, err, storage.ErrNotFound)
 
 		_, _, err = f.svc.GetFileDescriptorSet(ctxFor(f.bob), ref, compiler.FDSOptions{})
-		assertErrIs(t, err, ErrPermissionDenied)
+		assertErrIs(t, err, storage.ErrNotFound)
 
 		if _, _, err := f.svc.GetFileDescriptorSet(ctxFor(f.alice), ref, compiler.FDSOptions{}); err != nil {
 			t.Fatalf("alice GetFileDescriptorSet(%+v): %v", ref, err)

@@ -151,9 +151,9 @@ func TestPrivateModuleVisibility(t *testing.T) {
 		t.Fatalf("admin read: %v", err)
 	}
 	_, err := f.svc.GetModules(ctxFor(f.bob), ref)
-	assertErrIs(t, err, ErrPermissionDenied)
+	assertErrIs(t, err, storage.ErrNotFound)
 	_, err = f.svc.GetModules(anonCtx(), ref)
-	assertErrIs(t, err, ErrUnauthenticated)
+	assertErrIs(t, err, storage.ErrNotFound)
 
 	ids := func(mods []storage.Module) map[string]bool {
 		out := map[string]bool{}

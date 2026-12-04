@@ -299,13 +299,13 @@ message Secret { string token = 1; }
 	}, ""))
 	wantCode(t, err, connect.CodeUnimplemented)
 
-	// 6. Private module honors read authz.
+	// 6. Private module honors read authz (masked as NotFound to prevent existence oracle).
 	privRef := &modulev1.ResourceRef{Value: &modulev1.ResourceRef_Name_{Name: &modulev1.ResourceRef_Name{Owner: "alice", Module: "mod-priv"}}}
 	_, err = fdsClient.GetFileDescriptorSet(ctx, withToken(&modulev1.GetFileDescriptorSetRequest{ResourceRef: privRef}, ""))
-	wantCode(t, err, connect.CodeUnauthenticated)
+	wantCode(t, err, connect.CodeNotFound)
 
 	_, err = fdsClient.GetFileDescriptorSet(ctx, withToken(&modulev1.GetFileDescriptorSetRequest{ResourceRef: privRef}, s.bob))
-	wantCode(t, err, connect.CodePermissionDenied)
+	wantCode(t, err, connect.CodeNotFound)
 
 	privResp, err := fdsClient.GetFileDescriptorSet(ctx, withToken(&modulev1.GetFileDescriptorSetRequest{ResourceRef: privRef}, s.alice))
 	if err != nil || privResp.Msg.GetCommit().GetId() != commitPriv.GetId() {

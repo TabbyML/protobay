@@ -241,13 +241,17 @@ func TestBufCLI(t *testing.T) {
 
 		anon := h.newProfile(t, "anon")
 		res = anon.mustFail(t, t.TempDir(), "export", ref, "-o", filepath.Join(t.TempDir(), "out"))
-		if !strings.Contains(res.stderr, "not authenticated") {
-			t.Fatalf("anonymous export should fail as unauthenticated: %s", res)
+		if !strings.Contains(res.stderr, "not found") {
+			t.Fatalf("anonymous export should fail with not found: %s", res)
+		}
+		missingRes := anon.mustFail(t, t.TempDir(), "export", h.host+"/acme/does-not-exist", "-o", filepath.Join(t.TempDir(), "out"))
+		if got, want := strings.ReplaceAll(res.stderr, "secret", "<mod>"), strings.ReplaceAll(missingRes.stderr, "does-not-exist", "<mod>"); got != want {
+			t.Fatalf("anonymous export stderr differs between private and nonexistent module:\nprivate: %q\nmissing: %q", res.stderr, missingRes.stderr)
 		}
 
 		res = other.mustFail(t, t.TempDir(), "export", ref, "-o", filepath.Join(t.TempDir(), "out"))
-		if !strings.Contains(res.stderr, "permission_denied") {
-			t.Fatalf("non-owner export should fail with permission_denied: %s", res)
+		if !strings.Contains(res.stderr, "not found") {
+			t.Fatalf("non-owner export should fail with not found: %s", res)
 		}
 
 		for _, p := range []*bufProfile{owner, admin} {
@@ -258,11 +262,12 @@ func TestBufCLI(t *testing.T) {
 			}
 		}
 
-		// A non-owner cannot push to acme's module either.
+		// A non-owner cannot push to acme's module either (buf push probes
+		// GetModules first and sees not_found on private modules).
 		writeFile(t, secretDir, "acme/secret/v1/secret.proto", readFile(t, secretDir, "acme/secret/v1/secret.proto")+"\nmessage Extra {}\n")
 		res = other.mustFail(t, secretDir, "push")
-		if !strings.Contains(res.stderr, "permission_denied") {
-			t.Fatalf("non-owner push should fail with permission_denied: %s", res)
+		if !strings.Contains(res.stderr, "not_found") {
+			t.Fatalf("non-owner push should fail with not_found: %s", res)
 		}
 	})
 

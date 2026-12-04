@@ -54,6 +54,9 @@ type Resource struct {
 // ResolveResource resolves ref per §7.1 and checks that the caller may read the
 // resource's module.
 func (s *Service) ResolveResource(ctx context.Context, ref ResourceRefInput) (Resource, error) {
+	if err := s.checkAnonymousRead(ctx); err != nil {
+		return Resource{}, err
+	}
 	var (
 		res Resource
 		err error
@@ -66,8 +69,8 @@ func (s *Service) ResolveResource(ctx context.Context, ref ResourceRefInput) (Re
 		if err != nil {
 			return Resource{}, err
 		}
-		if err := s.CheckModuleRead(ctx, res.Module); err != nil {
-			return Resource{}, fmt.Errorf("resource %s: %w", ref, err)
+		if err := s.checkModuleReadNotFound(ctx, res.Module); err != nil {
+			return Resource{}, fmt.Errorf("resource %q: %w", ref.ID, err)
 		}
 		return res, nil
 	case ref.Owner != "" && ref.Module != "":
@@ -118,12 +121,13 @@ func (s *Service) resolveResourceByName(ctx context.Context, ref ResourceRefInpu
 	if ref.LabelName != "" && ref.Ref != "" {
 		return Resource{}, invalidArgumentf("resource ref must set at most one of label_name or ref")
 	}
-	m, err := s.ResolveModuleRef(ctx, ModuleRefInput{Owner: ref.Owner, Module: ref.Module})
+	modRef := ModuleRefInput{Owner: ref.Owner, Module: ref.Module}
+	m, err := s.ResolveModuleRef(ctx, modRef)
 	if err != nil {
 		return Resource{}, err
 	}
-	if err := s.CheckModuleRead(ctx, m); err != nil {
-		return Resource{}, fmt.Errorf("resource %s: %w", ref, err)
+	if err := s.checkModuleReadNotFound(ctx, m); err != nil {
+		return Resource{}, moduleRefError(modRef, err)
 	}
 	switch {
 	case ref.LabelName != "":
@@ -188,6 +192,9 @@ func (s *Service) resourceCommit(ctx context.Context, res Resource) (storage.Com
 
 // GetResources resolves each ref (ResourceService.GetResources) in request order.
 func (s *Service) GetResources(ctx context.Context, refs []ResourceRefInput) ([]Resource, error) {
+	if err := s.checkAnonymousRead(ctx); err != nil {
+		return nil, err
+	}
 	if len(refs) == 0 {
 		return nil, invalidArgumentf("at least one resource ref is required")
 	}

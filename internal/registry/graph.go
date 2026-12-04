@@ -37,6 +37,9 @@ func (s *Service) PublicHost() string { return s.opts.PublicHost }
 // resources and for the module of every transitive dependency commit, so a
 // readable module cannot expose commits of a dependency the caller cannot read.
 func (s *Service) GetGraph(ctx context.Context, refs []ResourceRefInput) (Graph, error) {
+	if err := s.checkAnonymousRead(ctx); err != nil {
+		return Graph{}, err
+	}
 	if len(refs) == 0 {
 		return Graph{}, invalidArgumentf("at least one resource ref is required")
 	}
@@ -77,8 +80,8 @@ func (s *Service) GetGraph(ctx context.Context, refs []ResourceRefInput) (Graph,
 				if err != nil {
 					return Graph{}, fmt.Errorf("module of dep commit %s: %w", c.ID, err)
 				}
-				if err := s.CheckModuleRead(ctx, m); err != nil {
-					return Graph{}, err
+				if err := s.checkModuleReadNotFound(ctx, m); err != nil {
+					return Graph{}, fmt.Errorf("dep commit %s: %w", c.ID, err)
 				}
 				readableModuleIDs[c.ModuleID] = struct{}{}
 			}

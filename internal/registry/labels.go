@@ -110,12 +110,18 @@ func resolveLabelRef(ctx context.Context, meta storage.MetadataStore, ref Module
 // resolveReadableLabel resolves ref and checks read access to its module.
 // Read access is checked before a missing label is reported.
 func (s *Service) resolveReadableLabel(ctx context.Context, ref ModuleLabelRefInput) (storage.Label, error) {
+	if err := s.checkAnonymousRead(ctx); err != nil {
+		return storage.Label{}, err
+	}
 	m, l, err := resolveLabelRef(ctx, s.meta, ref, true)
 	if err != nil {
 		return storage.Label{}, err
 	}
-	if err := s.CheckModuleRead(ctx, m); err != nil {
-		return storage.Label{}, fmt.Errorf("label %s: %w", ref, err)
+	if err := s.checkModuleReadNotFound(ctx, m); err != nil {
+		if ref.ID != "" {
+			return storage.Label{}, fmt.Errorf("label %q: %w", ref.ID, err)
+		}
+		return storage.Label{}, moduleRefError(ModuleRefInput{Owner: ref.Owner, Module: ref.Module}, err)
 	}
 	if l.ID == "" {
 		return storage.Label{}, fmt.Errorf("label %s: %w", ref, storage.ErrNotFound)
@@ -125,6 +131,9 @@ func (s *Service) resolveReadableLabel(ctx context.Context, ref ModuleLabelRefIn
 
 // GetLabels returns the labels identified by refs in request order (archived labels included).
 func (s *Service) GetLabels(ctx context.Context, refs []ModuleLabelRefInput) ([]storage.Label, error) {
+	if err := s.checkAnonymousRead(ctx); err != nil {
+		return nil, err
+	}
 	if len(refs) == 0 {
 		return nil, invalidArgumentf("at least one label ref is required")
 	}
@@ -144,6 +153,9 @@ func (s *Service) GetLabels(ctx context.Context, refs []ModuleLabelRefInput) ([]
 // NameQuery and ArchiveFilterArchivedOnly are applied after paging, so pages may
 // hold fewer than Page.Size labels.
 func (s *Service) ListLabels(ctx context.Context, in ListLabelsInput) ([]storage.Label, string, error) {
+	if err := s.checkAnonymousRead(ctx); err != nil {
+		return nil, "", err
+	}
 	if err := validatePageToken(in.Page.Token); err != nil {
 		return nil, "", err
 	}
@@ -201,6 +213,9 @@ func (s *Service) ListLabels(ctx context.Context, in ListLabelsInput) ([]storage
 // ListLabelHistory lists the commits a label pointed to over time (archived
 // labels included). The full history is filtered in memory, then paged.
 func (s *Service) ListLabelHistory(ctx context.Context, in ListLabelHistoryInput) ([]LabelHistoryValue, string, error) {
+	if err := s.checkAnonymousRead(ctx); err != nil {
+		return nil, "", err
+	}
 	offset, limit, err := memoryPageBounds(in.Page)
 	if err != nil {
 		return nil, "", err

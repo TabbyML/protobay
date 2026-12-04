@@ -274,11 +274,11 @@ func TestModuleServiceListUpdateAndVisibility(t *testing.T) {
 		}
 	}
 
-	// Private module: invisible to other users.
+	// Private module: invisible to other users (masked as NotFound).
 	_, err := modules.GetModules(ctx, withToken(&modulev1.GetModulesRequest{ModuleRefs: []*modulev1.ModuleRef{moduleNameRef("alice", "cc")}}, s.bob))
-	wantCode(t, err, connect.CodePermissionDenied)
+	wantCode(t, err, connect.CodeNotFound)
 	_, err = modules.GetModules(ctx, withToken(&modulev1.GetModulesRequest{ModuleRefs: []*modulev1.ModuleRef{moduleNameRef("alice", "cc")}}, ""))
-	wantCode(t, err, connect.CodeUnauthenticated)
+	wantCode(t, err, connect.CodeNotFound)
 	priv, err := modules.GetModules(ctx, withToken(&modulev1.GetModulesRequest{ModuleRefs: []*modulev1.ModuleRef{moduleNameRef("alice", "cc")}}, s.alice))
 	if err != nil || priv.Msg.GetModules()[0].GetVisibility() != modulev1.ModuleVisibility_MODULE_VISIBILITY_PRIVATE {
 		t.Fatalf("owner GetModules private = %v, %v", priv, err)
