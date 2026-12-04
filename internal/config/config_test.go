@@ -1181,3 +1181,164 @@ registry:
 		t.Fatal("Load accepted invalid PROTOBAY_REGISTRY_RESTRICT_PUBLIC_TO_ADMINS")
 	}
 }
+
+// T023:
+func TestUpstreamsConfig(t *testing.T) {
+	def := Default()
+	u := def.Registry.Upstreams
+	if u.Enabled || u.AllowPrivateIPs || u.Offline {
+		t.Errorf("default upstreams flags = %+v, want all false", u)
+	}
+	if got, want := time.Duration(u.FetchTimeout), 30*time.Second; got != want {
+		t.Errorf("default upstreams.fetch_timeout = %s, want %s", got, want)
+	}
+	if got, want := u.MaxCommitBytes, int64(33554432); got != want {
+		t.Errorf("default upstreams.max_commit_bytes = %d, want %d", got, want)
+	}
+	if got, want := u.MaxDepDepth, 16; got != want {
+		t.Errorf("default upstreams.max_dep_depth = %d, want %d", got, want)
+	}
+	if u.Registries == nil || len(u.Registries) != 0 {
+		t.Errorf("default upstreams.registries = %#v, want empty non-nil slice", u.Registries)
+	}
+
+	path := writeConfig(t, `
+registry:
+  upstreams:
+    enabled: true
+    allow_private_ips: true
+    fetch_timeout: 45s
+    max_commit_bytes: 1048576
+    max_dep_depth: 8
+    offline: true
+    registries:
+      - host: "  BUF.BUILD  "
+        token_env: "BUF_TOKEN"
+      - host: "BSR.Internal:8443"
+        scheme: "http"
+        token: "secret"
+        insecure_skip_verify: true
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load yaml: %v", err)
+	}
+	u = cfg.Registry.Upstreams
+	if !u.Enabled || !u.AllowPrivateIPs || !u.Offline ||
+		time.Duration(u.FetchTimeout) != 45*time.Second ||
+		u.MaxCommitBytes != 1048576 || u.MaxDepDepth != 8 {
+		t.Fatalf("yaml upstreams = %+v", u)
+	}
+	if len(u.Registries) != 2 {
+		t.Fatalf("yaml registries len = %d, want 2", len(u.Registries))
+	}
+	if got := u.Registries[0]; got.Host != "buf.build" || got.Scheme != "https" || got.TokenEnv != "BUF_TOKEN" || got.Token != "" || got.InsecureSkipVerify {
+		t.Errorf("registries[0] = %+v, want normalized host buf.build and default scheme https", got)
+	}
+	if got := u.Registries[1]; got.Host != "bsr.internal:8443" || got.Scheme != "http" || got.Token != "secret" || !got.InsecureSkipVerify {
+		t.Errorf("registries[1] = %+v", got)
+	}
+
+	// Env overrides scalar upstream knobs.
+	t.Setenv("PROTOBAY_REGISTRY_UPSTREAMS_ENABLED", "false")
+	t.Setenv("PROTOBAY_REGISTRY_UPSTREAMS_ALLOW_PRIVATE_IPS", "false")
+	t.Setenv("PROTOBAY_REGISTRY_UPSTREAMS_FETCH_TIMEOUT", "10s")
+	t.Setenv("PROTOBAY_REGISTRY_UPSTREAMS_MAX_COMMIT_BYTES", "2048")
+	t.Setenv("PROTOBAY_REGISTRY_UPSTREAMS_MAX_DEP_DEPTH", "4")
+	t.Setenv("PROTOBAY_REGISTRY_UPSTREAMS_OFFLINE", "false")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("Load env: %v", err)
+	}
+	u = cfg.Registry.Upstreams
+	if u.Enabled || u.AllowPrivateIPs || u.Offline ||
+		time.Duration(u.FetchTimeout) != 10*time.Second ||
+		u.MaxCommitBytes != 2048 || u.MaxDepDepth != 4 {
+		t.Fatalf("env upstreams = %+v", u)
+	}
+
+	// Invalid env values fail Load.
+	t.Setenv("PROTOBAY_REGISTRY_UPSTREAMS_MAX_DEP_DEPTH", "not-an-int")
+	if _, err := Load(""); err == nil {
+		t.Fatal("Load accepted invalid PROTOBAY_REGISTRY_UPSTREAMS_MAX_DEP_DEPTH")
+	}
+}
+
+func TestValidateUpstreamsConfig(t *testing.T) {
+	// Empty scheme is allowed by Validate directly (Load defaults it to "https").
+	valid := Default()
+	valid.Registry.Upstreams.Registries = []UpstreamRegistry{
+		{Host: "buf.build"},
+		{Host: "localhost:8080", Scheme: "http"},
+		{Host: "[::1]:9443", Scheme: "https"},
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("Validate rejected valid upstreams: %v", err)
+	}
+
+	for name, mutate := range map[string]func(*Config){
+		"zero fetch_timeout":        func(c *Config) { c.Registry.Upstreams.FetchTimeout = 0 },
+		"negative fetch_timeout":    func(c *Config) { c.Registry.Upstreams.FetchTimeout = Duration(-time.Second) },
+		"zero max_commit_bytes":     func(c *Config) { c.Registry.Upstreams.MaxCommitBytes = 0 },
+		"negative max_commit_bytes": func(c *Config) { c.Registry.Upstreams.MaxCommitBytes = -1 },
+		"zero max_dep_depth":        func(c *Config) { c.Registry.Upstreams.MaxDepDepth = 0 },
+		"negative max_dep_depth":    func(c *Config) { c.Registry.Upstreams.MaxDepDepth = -1 },
+		"empty host": func(c *Config) {
+			c.Registry.Upstreams.Registries = []UpstreamRegistry{{Host: ""}}
+		},
+		"whitespace host": func(c *Config) {
+			c.Registry.Upstreams.Registries = []UpstreamRegistry{{Host: "   "}}
+		},
+		"host with https scheme": func(c *Config) {
+			c.Registry.Upstreams.Registries = []UpstreamRegistry{{Host: "https://buf.build"}}
+		},
+		"host with http scheme": func(c *Config) {
+			c.Registry.Upstreams.Registries = []UpstreamRegistry{{Host: "http://buf.build"}}
+		},
+		"host with path": func(c *Config) {
+			c.Registry.Upstreams.Registries = []UpstreamRegistry{{Host: "buf.build/acme"}}
+		},
+		"host with trailing slash": func(c *Config) {
+			c.Registry.Upstreams.Registries = []UpstreamRegistry{{Host: "buf.build/"}}
+		},
+		"host with query": func(c *Config) {
+			c.Registry.Upstreams.Registries = []UpstreamRegistry{{Host: "buf.build?a=1"}}
+		},
+		"host with fragment": func(c *Config) {
+			c.Registry.Upstreams.Registries = []UpstreamRegistry{{Host: "buf.build#top"}}
+		},
+		"host with userinfo": func(c *Config) {
+			c.Registry.Upstreams.Registries = []UpstreamRegistry{{Host: "user@buf.build"}}
+		},
+		"host with inner space": func(c *Config) {
+			c.Registry.Upstreams.Registries = []UpstreamRegistry{{Host: "buf .build"}}
+		},
+		"host with empty port": func(c *Config) {
+			c.Registry.Upstreams.Registries = []UpstreamRegistry{{Host: "buf.build:"}}
+		},
+		"host with non-numeric port": func(c *Config) {
+			c.Registry.Upstreams.Registries = []UpstreamRegistry{{Host: "buf.build:abc"}}
+		},
+		"only port no host": func(c *Config) {
+			c.Registry.Upstreams.Registries = []UpstreamRegistry{{Host: ":8080"}}
+		},
+		"duplicate hosts exact": func(c *Config) {
+			c.Registry.Upstreams.Registries = []UpstreamRegistry{{Host: "buf.build"}, {Host: "buf.build"}}
+		},
+		"duplicate hosts case-insensitive": func(c *Config) {
+			c.Registry.Upstreams.Registries = []UpstreamRegistry{{Host: "buf.build"}, {Host: "BUF.BUILD"}}
+		},
+		"invalid scheme ftp": func(c *Config) {
+			c.Registry.Upstreams.Registries = []UpstreamRegistry{{Host: "buf.build", Scheme: "ftp"}}
+		},
+		"invalid scheme uppercase": func(c *Config) {
+			c.Registry.Upstreams.Registries = []UpstreamRegistry{{Host: "buf.build", Scheme: "HTTPS"}}
+		},
+	} {
+		c := Default()
+		mutate(&c)
+		if err := c.Validate(); err == nil {
+			t.Errorf("Validate accepted %s", name)
+		}
+	}
+}

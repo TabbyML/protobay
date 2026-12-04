@@ -86,11 +86,12 @@ func TestOpenAppliesMigrationsAndIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if got := countRows(t, s, "schema_migrations"); got != 5 {
-		t.Fatalf("schema_migrations rows = %d, want 5", got)
+	if got := countRows(t, s, "schema_migrations"); got != 6 {
+		t.Fatalf("schema_migrations rows = %d, want 6", got)
 	}
 	for _, table := range []string{"owners", "users", "tokens", "modules", "commits", "commit_files",
-		"commit_deps", "labels", "label_history", "org_members", "device_authorizations", "external_identities"} {
+		"commit_deps", "labels", "label_history", "org_members", "device_authorizations", "external_identities",
+		"external_commits", "external_commit_files", "external_commit_deps", "commit_external_deps"} {
 		countRows(t, s, table)
 	}
 	mustCreateUser(t, s, "alice")
@@ -103,8 +104,8 @@ func TestOpenAppliesMigrationsAndIsIdempotent(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	defer s2.Close()
-	if got := countRows(t, s2, "schema_migrations"); got != 5 {
-		t.Fatalf("schema_migrations rows after reopen = %d, want 5", got)
+	if got := countRows(t, s2, "schema_migrations"); got != 6 {
+		t.Fatalf("schema_migrations rows after reopen = %d, want 6", got)
 	}
 	if _, err := s2.GetUserByUsername(ctx, "alice"); err != nil {
 		t.Fatalf("data lost after reopen: %v", err)

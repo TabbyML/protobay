@@ -140,6 +140,33 @@ type CommitDep struct {
 	Direct   bool   // true if imported directly by this commit's files
 }
 
+// T023: ExternalCommit is a commit fetched from an upstream BSR registry and
+// cached locally. Identified by (Registry, CommitID).
+type ExternalCommit struct {
+	Registry   string
+	CommitID   string
+	OwnerName  string
+	ModuleName string
+	B5Digest   []byte // 64 bytes
+	CreateTime time.Time
+	FetchedAt  time.Time
+}
+
+// T023: ExternalCommitFile is one file belonging to a cached ExternalCommit.
+type ExternalCommitFile struct {
+	Path   string
+	Type   FileType
+	Digest []byte // shake256 of content; blob key = hex(Digest)
+	Size   int64  // uncompressed byte length of the file content
+}
+
+// T023: ExternalDep references a commit on an external registry.
+type ExternalDep struct {
+	Registry string
+	CommitID string
+	Direct   bool
+}
+
 type Commit struct {
 	ID               string
 	OwnerID          string
@@ -305,12 +332,29 @@ type MetadataStore interface {
 	// GetExternalIdentityByUser returns one identity for the user, ErrNotFound when none.
 	GetExternalIdentityByUser(ctx context.Context, userID string) (ExternalIdentity, error)
 
-	// Phase 2 (T021): blob garbage collection
+	// Phase 2 (T021, T023): blob garbage collection
 	// ScanBlobReferences calls fn once for every distinct blob digest still
-	// referenced by metadata: each commit_files.digest plus the synthesized v1
-	// buf.yaml and buf.lock digests. It runs outside any write transaction, so
-	// it does not block writers; fn must not call back into the store.
+	// referenced by metadata: commit_files.digest, synthesized v1 buf.yaml and
+	// buf.lock digests, and cached external_commit_files.digest. It runs outside
+	// any write transaction, so it does not block writers; fn must not call back
+	// into the store.
 	ScanBlobReferences(ctx context.Context, fn func(digest []byte) error) error
+
+	// T023: cached upstream commits and cross-registry dependencies.
+	// PutExternalCommit stores an external commit, its files, and its external
+	// dependencies atomically. It is idempotent on (Registry, CommitID) conflict.
+	PutExternalCommit(ctx context.Context, c ExternalCommit, files []ExternalCommitFile, deps []ExternalDep) error
+	// GetExternalCommit returns the cached external commit, its files (sorted by
+	// Path), and its external dependencies (sorted by Registry, CommitID), or
+	// ErrNotFound if absent.
+	GetExternalCommit(ctx context.Context, registry, commitID string) (ExternalCommit, []ExternalCommitFile, []ExternalDep, error)
+	// PutCommitExternalDeps records the external dependencies of a local commit
+	// atomically. Returns ErrNotFound if commitID or a referenced external commit
+	// does not exist.
+	PutCommitExternalDeps(ctx context.Context, commitID string, deps []ExternalDep) error
+	// ListCommitExternalDeps returns the external dependencies of commitID ordered
+	// by (Registry, CommitID).
+	ListCommitExternalDeps(ctx context.Context, commitID string) ([]ExternalDep, error)
 
 	// WithTx runs fn in one write transaction (BEGIN IMMEDIATE). Nested calls reuse the tx.
 	WithTx(ctx context.Context, fn func(tx MetadataStore) error) error

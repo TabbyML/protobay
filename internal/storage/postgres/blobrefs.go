@@ -6,16 +6,18 @@ import (
 )
 
 // ScanBlobReferences streams every distinct referenced blob digest: each
-// commit file digest plus the synthesized v1 buf.yaml and buf.lock digests.
-// It runs on the pool, never inside a write transaction, so it cannot block
-// concurrent writers.
+// commit file digest, the synthesized v1 buf.yaml and buf.lock digests, and
+// each cached external commit file digest. It runs on the pool, never inside
+// a write transaction, so it cannot block concurrent writers.
 func (s *Store) ScanBlobReferences(ctx context.Context, fn func(digest []byte) error) error {
 	rows, err := s.q.Query(ctx, `
 SELECT digest FROM commit_files
 UNION
 SELECT v1_buf_yaml_digest FROM commits
 UNION
-SELECT v1_buf_lock_digest FROM commits WHERE v1_buf_lock_digest IS NOT NULL`)
+SELECT v1_buf_lock_digest FROM commits WHERE v1_buf_lock_digest IS NOT NULL
+UNION
+SELECT digest FROM external_commit_files`)
 	if err != nil {
 		return fmt.Errorf("postgres: scan blob references: %w", err)
 	}
