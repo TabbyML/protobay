@@ -73,6 +73,18 @@ func (c *Client) PKCE() bool { return c.cfg.PKCE }
 // RedirectURL returns the registered callback URL.
 func (c *Client) RedirectURL() string { return c.redirectURL }
 
+// GroupSyncEnabled reports whether IdP group synchronization is enabled.
+func (c *Client) GroupSyncEnabled() bool { return c.cfg.GroupsClaim != "" }
+
+// GroupSyncConfig returns the group-sync reconciliation settings for this client.
+func (c *Client) GroupSyncConfig() auth.GroupSyncConfig {
+	return auth.GroupSyncConfig{
+		AdminGroups:        c.cfg.AdminGroups,
+		OrgGroupMap:        c.cfg.OrgGroupMap,
+		SyncRemoveUnlisted: c.cfg.SyncRemoveUnlisted,
+	}
+}
+
 // AuthorizationURL builds the provider authorization-code redirect URL. A
 // non-empty codeChallenge adds the PKCE S256 parameters.
 func (c *Client) AuthorizationURL(state, codeChallenge string) (string, error) {
@@ -139,12 +151,32 @@ func (c *Client) ExchangeCode(ctx context.Context, code, codeVerifier string) (s
 	return tok.AccessToken, nil
 }
 
+// Identity holds the user identity and optional group memberships fetched from
+// an OAuth2 provider.
+type Identity struct {
+	Username string
+	Subject  string
+	Groups   []string
+}
+
 // FetchIdentity reads the configured username and subject claims from the
 // userinfo endpoint. Numeric claims (such as GitHub's "id") are stringified.
 func (c *Client) FetchIdentity(ctx context.Context, accessToken string) (username, subject string, err error) {
+	id, err := c.FetchUserInfo(ctx, accessToken)
+	if err != nil {
+		return "", "", err
+	}
+	return id.Username, id.Subject, nil
+}
+
+// FetchUserInfo reads the configured username and subject claims from the
+// userinfo endpoint, and when GroupsClaim is set also extracts group names
+// (from userinfo JSON, or from GitHub's /user/orgs endpoint when configured
+// with github_orgs or the github preset's teams claim).
+func (c *Client) FetchUserInfo(ctx context.Context, accessToken string) (Identity, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.cfg.UserinfoEndpoint, nil)
 	if err != nil {
-		return "", "", fmt.Errorf("build userinfo request: %w", err)
+		return Identity{}, fmt.Errorf("build userinfo request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Accept", "application/json")
@@ -152,28 +184,99 @@ func (c *Client) FetchIdentity(ctx context.Context, accessToken string) (usernam
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return "", "", fmt.Errorf("fetch userinfo: %w", err)
+		return Identity{}, fmt.Errorf("fetch userinfo: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", "", fmt.Errorf("userinfo endpoint returned HTTP %d", resp.StatusCode)
+		return Identity{}, fmt.Errorf("userinfo endpoint returned HTTP %d", resp.StatusCode)
 	}
 	dec := json.NewDecoder(io.LimitReader(resp.Body, MaxResponseLen))
 	dec.UseNumber()
 	var claims map[string]any
 	if err := dec.Decode(&claims); err != nil {
-		return "", "", fmt.Errorf("decode userinfo response: %w", err)
+		return Identity{}, fmt.Errorf("decode userinfo response: %w", err)
 	}
-	username, err = claimString(claims, c.claimKey(c.cfg.UsernameClaim, DefaultUsernameClaim))
+	username, err := claimString(claims, c.claimKey(c.cfg.UsernameClaim, DefaultUsernameClaim))
 	if err != nil {
-		return "", "", err
+		return Identity{}, err
 	}
-	subject, err = claimString(claims, c.claimKey(c.cfg.SubjectClaim, DefaultSubjectClaim))
+	subject, err := claimString(claims, c.claimKey(c.cfg.SubjectClaim, DefaultSubjectClaim))
 	if err != nil {
-		return "", "", err
+		return Identity{}, err
 	}
-	return username, subject, nil
+
+	var groups []string
+	if c.cfg.GroupsClaim != "" {
+		if c.usesGitHubOrgs() {
+			groups, err = c.fetchGitHubOrgs(ctx, accessToken)
+			if err != nil {
+				return Identity{}, err
+			}
+		} else {
+			groups = auth.ExtractGroups(claims, c.cfg.GroupsClaim)
+		}
+	}
+
+	return Identity{Username: username, Subject: subject, Groups: groups}, nil
+}
+
+func (c *Client) usesGitHubOrgs() bool {
+	return c.cfg.GroupsClaim == "github_orgs" ||
+		(strings.EqualFold(c.cfg.ID, "github") && c.cfg.GroupsClaim == "teams")
+}
+
+func githubOrgsEndpoint(userinfoEndpoint string) (string, error) {
+	u, err := url.Parse(userinfoEndpoint)
+	if err != nil || u.Host == "" {
+		return "", fmt.Errorf("parse userinfo_endpoint: %q is not an absolute URL", userinfoEndpoint)
+	}
+	trimmed := strings.TrimRight(u.Path, "/")
+	if strings.HasSuffix(trimmed, "/user") {
+		u.Path = trimmed + "/orgs"
+	} else {
+		u.Path = "/user/orgs"
+	}
+	u.RawQuery = "per_page=100"
+	u.Fragment = ""
+	return u.String(), nil
+}
+
+func (c *Client) fetchGitHubOrgs(ctx context.Context, accessToken string) ([]string, error) {
+	orgsURL, err := githubOrgsEndpoint(c.cfg.UserinfoEndpoint)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, orgsURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build github orgs request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "protobay")
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("fetch github orgs: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("github orgs endpoint returned HTTP %d", resp.StatusCode)
+	}
+	var orgs []struct {
+		Login string `json:"login"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, MaxResponseLen)).Decode(&orgs); err != nil {
+		return nil, fmt.Errorf("decode github orgs response: %w", err)
+	}
+	names := make([]string, 0, len(orgs))
+	for _, o := range orgs {
+		if o.Login != "" {
+			names = append(names, o.Login)
+		}
+	}
+	return auth.MergeGroups(names), nil
 }
 
 func (c *Client) claimKey(configured, fallback string) string {

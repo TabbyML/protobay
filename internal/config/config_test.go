@@ -1450,3 +1450,143 @@ server:
 		t.Fatal("Load accepted invalid PROTOBAY_SERVER_METRICS_ENABLED")
 	}
 }
+
+// T042:
+func TestGroupSyncConfigDefaultsYAMLAndEnv(t *testing.T) {
+	def := Default()
+	if def.Auth.OIDC.GroupsClaim != "" {
+		t.Errorf("default oidc.groups_claim = %q, want empty", def.Auth.OIDC.GroupsClaim)
+	}
+	if len(def.Auth.OIDC.AdminGroups) != 0 {
+		t.Errorf("default oidc.admin_groups = %v, want empty", def.Auth.OIDC.AdminGroups)
+	}
+	if len(def.Auth.OIDC.OrgGroupMap) != 0 {
+		t.Errorf("default oidc.org_group_map = %v, want empty", def.Auth.OIDC.OrgGroupMap)
+	}
+	if def.Auth.OIDC.SyncRemoveUnlisted {
+		t.Error("default oidc.sync_remove_unlisted = true, want false")
+	}
+
+	path := writeConfig(t, `
+auth:
+  oidc:
+    issuer: "https://idp.example.com"
+    client_id: "c1"
+    client_secret: "s1"
+    groups_claim: "groups"
+    admin_groups: ["protobay-admins", "sre"]
+    org_group_map:
+      eng-all: "acme:viewer"
+      eng-devs: "acme:member"
+      eng-platform: "acme:owner"
+    sync_remove_unlisted: true
+  oauth2:
+    - id: github
+      client_id: "gh-id"
+      client_secret: "gh-secret"
+      groups_claim: "github_orgs"
+      admin_groups: ["my-admin-org"]
+      org_group_map:
+        my-org: "acme:member"
+      sync_remove_unlisted: true
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	o := cfg.Auth.OIDC
+	if o.GroupsClaim != "groups" || !o.SyncRemoveUnlisted ||
+		!reflect.DeepEqual(o.AdminGroups, []string{"protobay-admins", "sre"}) ||
+		!reflect.DeepEqual(o.OrgGroupMap, map[string]string{
+			"eng-all":      "acme:viewer",
+			"eng-devs":     "acme:member",
+			"eng-platform": "acme:owner",
+		}) {
+		t.Errorf("unexpected oidc group sync config: %+v", o)
+	}
+	if len(cfg.Auth.OAuth2) != 1 {
+		t.Fatalf("oauth2 len = %d, want 1", len(cfg.Auth.OAuth2))
+	}
+	gh := cfg.Auth.OAuth2[0]
+	if gh.GroupsClaim != "github_orgs" || !gh.SyncRemoveUnlisted ||
+		!reflect.DeepEqual(gh.AdminGroups, []string{"my-admin-org"}) ||
+		!reflect.DeepEqual(gh.OrgGroupMap, map[string]string{"my-org": "acme:member"}) {
+		t.Errorf("unexpected github oauth2 group sync config: %+v", gh)
+	}
+	// GitHub preset adds read:org when groups_claim is github_orgs and scopes are unset.
+	if !reflect.DeepEqual(gh.Scopes, []string{"read:user", "read:org"}) {
+		t.Errorf("github scopes with github_orgs = %v, want [read:user read:org]", gh.Scopes)
+	}
+
+	// Env overrides scalar OIDC group sync fields.
+	t.Setenv("PROTOBAY_AUTH_OIDC_GROUPS_CLAIM", "roles")
+	t.Setenv("PROTOBAY_AUTH_OIDC_SYNC_REMOVE_UNLISTED", "false")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("Load with env: %v", err)
+	}
+	if cfg.Auth.OIDC.GroupsClaim != "roles" || cfg.Auth.OIDC.SyncRemoveUnlisted {
+		t.Errorf("env oidc group sync = (%q, %v), want (roles, false)", cfg.Auth.OIDC.GroupsClaim, cfg.Auth.OIDC.SyncRemoveUnlisted)
+	}
+
+	t.Setenv("PROTOBAY_AUTH_OIDC_SYNC_REMOVE_UNLISTED", "not-a-bool")
+	if _, err := Load(""); err == nil {
+		t.Fatal("Load accepted invalid PROTOBAY_AUTH_OIDC_SYNC_REMOVE_UNLISTED")
+	}
+}
+
+func TestValidateOrgGroupMap(t *testing.T) {
+	validMap := map[string]string{
+		"g-view":  "acme:viewer",
+		"g-mem":   "acme:member",
+		"g-own":   "acme:owner",
+		"g-other": "beta-team:member",
+	}
+
+	// Valid on OIDC.
+	validOIDC := Default()
+	validOIDC.Auth.OIDC.OrgGroupMap = validMap
+	if err := validOIDC.Validate(); err != nil {
+		t.Errorf("Validate rejected valid OIDC org_group_map: %v", err)
+	}
+
+	// Valid on OAuth2.
+	validOAuth2 := Default()
+	validOAuth2.Auth.OAuth2 = []OAuth2Provider{{
+		ID: "github", ClientID: "c", ClientSecret: "s",
+		OrgGroupMap: validMap,
+	}}
+	if err := validOAuth2.Validate(); err != nil {
+		t.Errorf("Validate rejected valid OAuth2 org_group_map: %v", err)
+	}
+
+	badMaps := map[string]map[string]string{
+		"missing colon":     {"eng": "acme"},
+		"empty org":         {"eng": ":viewer"},
+		"whitespace org":    {"eng": "  :member"},
+		"org with spaces":   {"eng": "ac me:member"},
+		"empty role":        {"eng": "acme:"},
+		"invalid role":      {"eng": "acme:admin"},
+		"uppercase role":    {"eng": "acme:OWNER"},
+		"extra colon":       {"eng": "acme:member:extra"},
+		"empty group name":  {"": "acme:member"},
+		"blank group name":  {"   ": "acme:viewer"},
+	}
+
+	for name, m := range badMaps {
+		c := Default()
+		c.Auth.OIDC.OrgGroupMap = m
+		if err := c.Validate(); err == nil {
+			t.Errorf("Validate accepted invalid OIDC org_group_map (%s): %v", name, m)
+		}
+
+		c2 := Default()
+		c2.Auth.OAuth2 = []OAuth2Provider{{
+			ID: "github", ClientID: "c", ClientSecret: "s",
+			OrgGroupMap: m,
+		}}
+		if err := c2.Validate(); err == nil {
+			t.Errorf("Validate accepted invalid OAuth2 org_group_map (%s): %v", name, m)
+		}
+	}
+}

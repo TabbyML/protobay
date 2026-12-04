@@ -15,6 +15,7 @@ import (
 
 	"github.com/TabbyML/protobay/internal/config"
 	"github.com/TabbyML/protobay/internal/oidc"
+	"github.com/TabbyML/protobay/internal/storage"
 )
 
 // mockIDP is a minimal OpenID Connect provider for the Web UI OIDC tests: it
@@ -29,6 +30,8 @@ type mockIDP struct {
 	challenge     string
 	username      string
 	claim         string
+	groups        []string
+	idTokenGroups []string
 	discoveryHits atomic.Int32
 }
 
@@ -57,6 +60,7 @@ func newMockIDP(t *testing.T, clientID, clientSecret string) *mockIDP {
 		}
 		idp.mu.Lock()
 		challenge := idp.challenge
+		idGroups := append([]string(nil), idp.idTokenGroups...)
 		idp.mu.Unlock()
 		if r.PostForm.Get("grant_type") != "authorization_code" || r.PostForm.Get("code") != "mock-auth-code" {
 			http.Error(w, "invalid code", http.StatusBadRequest)
@@ -70,7 +74,13 @@ func newMockIDP(t *testing.T, clientID, clientSecret string) *mockIDP {
 				return
 			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "mock-access-token", "token_type": "Bearer"})
+		tokResp := map[string]any{"access_token": "mock-access-token", "token_type": "Bearer"}
+		if len(idGroups) > 0 {
+			hdr := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
+			payload, _ := json.Marshal(map[string]any{"sub": "idp-user-1", "groups": idGroups})
+			tokResp["id_token"] = hdr + "." + base64.RawURLEncoding.EncodeToString(payload) + ".sig"
+		}
+		_ = json.NewEncoder(w).Encode(tokResp)
 	})
 	mux.HandleFunc("GET /userinfo", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer mock-access-token" {
@@ -79,8 +89,13 @@ func newMockIDP(t *testing.T, clientID, clientSecret string) *mockIDP {
 		}
 		idp.mu.Lock()
 		claim, username := idp.claim, idp.username
+		groups := append([]string(nil), idp.groups...)
 		idp.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(map[string]any{"sub": "idp-user-1", claim: username})
+		resp := map[string]any{"sub": "idp-user-1", claim: username}
+		if groups != nil {
+			resp["groups"] = groups
+		}
+		_ = json.NewEncoder(w).Encode(resp)
 	})
 	idp.srv = httptest.NewServer(mux)
 	t.Cleanup(idp.srv.Close)
@@ -97,6 +112,13 @@ func (m *mockIDP) setChallenge(challenge string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.challenge = challenge
+}
+
+func (m *mockIDP) setGroups(userinfoGroups, idTokenGroups []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.groups = userinfoGroups
+	m.idTokenGroups = idTokenGroups
 }
 
 // oidcCfg returns the Web UI OIDC options pointed at idp.
@@ -282,5 +304,85 @@ func TestOIDCRejectsReservedUsername(t *testing.T) {
 	wantPage(t, r, "reserved username", http.StatusBadRequest, msgOIDCInvalidUser)
 	if b.cookie(t, sessionCookieName) != "" {
 		t.Fatal("session issued for a reserved username")
+	}
+}
+
+func TestOIDCCallbackGroupSync(t *testing.T) {
+	idp := newMockIDP(t, "c1", "s1")
+	idp.setUsername("syncuser")
+	idp.setGroups(
+		[]string{"eng-all", "platform-admins"},
+		[]string{"eng-platform"},
+	)
+
+	cfg := oidcCfg(idp, true)
+	cfg.GroupsClaim = "groups"
+	cfg.AdminGroups = []string{"platform-admins"}
+	cfg.OrgGroupMap = map[string]string{
+		"eng-all":      "acme:viewer",
+		"eng-platform": "acme:owner",
+		"beta-team":    "beta-org:member",
+	}
+	cfg.SyncRemoveUnlisted = true
+
+	env, srv := newOIDCEnv(t, idp, cfg)
+	ctx := context.Background()
+
+	// 1. First login: auto-creates user, promotes to admin, grants highest role (owner) in acme.
+	b := newBrowser(t, srv.URL)
+	state := startOIDC(t, b, idp, "/acme/secret")
+	r := b.get(t, "/login/oidc/callback?code=mock-auth-code&state="+url.QueryEscape(state))
+	if r.status != http.StatusSeeOther {
+		t.Fatalf("callback = %d\n%s", r.status, r.body)
+	}
+
+	u, err := env.meta.GetUserByUsername(ctx, "syncuser")
+	if err != nil {
+		t.Fatalf("GetUserByUsername: %v", err)
+	}
+	if !u.Admin {
+		t.Fatal("syncuser should have been promoted to admin")
+	}
+	acme, err := env.meta.GetOwnerByName(ctx, "acme")
+	if err != nil {
+		t.Fatalf("GetOwnerByName(acme): %v", err)
+	}
+	mem, err := env.meta.GetOrgMember(ctx, acme.ID, u.ID)
+	if err != nil || mem.Role != storage.OrgRoleOwner {
+		t.Fatalf("acme membership = %+v, %v; want owner", mem, err)
+	}
+	// User can immediately view private acme module via session cookie.
+	wantPage(t, b.get(t, "/acme/secret"), "/acme/secret", http.StatusOK, "Hidden module")
+
+	// 2. Re-login after IdP removes platform-admins and eng-platform, adds beta-team:
+	// - demoted from admin
+	// - acme downgraded to viewer
+	// - beta-org auto-created with member role
+	idp.setGroups([]string{"eng-all", "beta-team"}, nil)
+	b2 := newBrowser(t, srv.URL)
+	state = startOIDC(t, b2, idp, "/")
+	r = b2.get(t, "/login/oidc/callback?code=mock-auth-code&state="+url.QueryEscape(state))
+	if r.status != http.StatusSeeOther {
+		t.Fatalf("re-login callback = %d\n%s", r.status, r.body)
+	}
+
+	u, err = env.meta.GetUserByUsername(ctx, "syncuser")
+	if err != nil {
+		t.Fatalf("reload syncuser: %v", err)
+	}
+	if u.Admin {
+		t.Fatal("syncuser should have been demoted from admin")
+	}
+	mem, err = env.meta.GetOrgMember(ctx, acme.ID, u.ID)
+	if err != nil || mem.Role != storage.OrgRoleViewer {
+		t.Fatalf("acme membership after re-login = %+v, %v; want viewer", mem, err)
+	}
+	betaOrg, err := env.meta.GetOwnerByName(ctx, "beta-org")
+	if err != nil {
+		t.Fatalf("beta-org should have been auto-created: %v", err)
+	}
+	betaMem, err := env.meta.GetOrgMember(ctx, betaOrg.ID, u.ID)
+	if err != nil || betaMem.Role != storage.OrgRoleMember {
+		t.Fatalf("beta-org membership = %+v, %v; want member", betaMem, err)
 	}
 }

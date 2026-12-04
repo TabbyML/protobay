@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/TabbyML/protobay/internal/auth"
@@ -170,5 +171,154 @@ func TestResolveUser(t *testing.T) {
 	}
 	if got, err := store.GetExternalIdentity(ctx, "github", "7"); err != nil || got.UserID != local.ID {
 		t.Fatalf("local link = %+v, %v; want user %s", got, err, local.ID)
+	}
+}
+
+func TestFetchUserInfoGroupsJSON(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v4/user" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"username": "alice",
+			"id":       json.Number("99"),
+			"groups":   []any{"eng-all", "eng-platform"},
+			"teams":    []any{"backend"},
+		})
+	}))
+	defer srv.Close()
+
+	// Generic provider extracts from userinfo JSON.
+	c := New(config.OAuth2Provider{
+		ID:               "gitlab",
+		UsernameClaim:    "username",
+		SubjectClaim:     "id",
+		UserinfoEndpoint: srv.URL + "/api/v4/user",
+		GroupsClaim:      "groups",
+	}, "https://reg.example.com/cb")
+	id, err := c.FetchUserInfo(context.Background(), "tok")
+	if err != nil {
+		t.Fatalf("FetchUserInfo: %v", err)
+	}
+	if id.Username != "alice" || id.Subject != "99" || !reflect.DeepEqual(id.Groups, []string{"eng-all", "eng-platform"}) {
+		t.Fatalf("identity = %+v", id)
+	}
+
+	// Non-GitHub provider with GroupsClaim="teams" reads from userinfo JSON (not /user/orgs).
+	teamsClient := New(config.OAuth2Provider{
+		ID:               "gitlab",
+		UsernameClaim:    "username",
+		SubjectClaim:     "id",
+		UserinfoEndpoint: srv.URL + "/api/v4/user",
+		GroupsClaim:      "teams",
+	}, "https://reg.example.com/cb")
+	id, err = teamsClient.FetchUserInfo(context.Background(), "tok")
+	if err != nil {
+		t.Fatalf("FetchUserInfo(teams): %v", err)
+	}
+	if !reflect.DeepEqual(id.Groups, []string{"backend"}) {
+		t.Fatalf("teams groups = %v, want [backend]", id.Groups)
+	}
+
+	// Missing groups claim succeeds with empty groups.
+	missing := New(config.OAuth2Provider{
+		ID:               "gitlab",
+		UsernameClaim:    "username",
+		SubjectClaim:     "id",
+		UserinfoEndpoint: srv.URL + "/api/v4/user",
+		GroupsClaim:      "nonexistent",
+	}, "https://reg.example.com/cb")
+	id, err = missing.FetchUserInfo(context.Background(), "tok")
+	if err != nil {
+		t.Fatalf("FetchUserInfo(missing): %v", err)
+	}
+	if len(id.Groups) != 0 {
+		t.Fatalf("missing groups = %v, want empty", id.Groups)
+	}
+
+	// Empty GroupsClaim disables group sync.
+	disabled := New(config.OAuth2Provider{
+		ID:               "gitlab",
+		UsernameClaim:    "username",
+		SubjectClaim:     "id",
+		UserinfoEndpoint: srv.URL + "/api/v4/user",
+	}, "https://reg.example.com/cb")
+	id, err = disabled.FetchUserInfo(context.Background(), "tok")
+	if err != nil {
+		t.Fatalf("FetchUserInfo(disabled): %v", err)
+	}
+	if len(id.Groups) != 0 || disabled.GroupSyncEnabled() {
+		t.Fatalf("disabled = %+v enabled=%v", id, disabled.GroupSyncEnabled())
+	}
+}
+
+func TestFetchUserInfoGitHubOrgs(t *testing.T) {
+	orgsStatus := http.StatusOK
+	orgsCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer gh-tok" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if r.Header.Get("User-Agent") != "protobay" {
+			t.Errorf("path %s: User-Agent = %q, want protobay", r.URL.Path, r.Header.Get("User-Agent"))
+		}
+		switch r.URL.Path {
+		case "/user":
+			_ = json.NewEncoder(w).Encode(map[string]any{"login": "octocat", "id": json.Number("42")})
+		case "/user/orgs":
+			orgsCalls++
+			if orgsStatus != http.StatusOK {
+				http.Error(w, "boom", orgsStatus)
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"login": "acme-corp", "id": 1},
+				{"login": "platform-org", "id": 2},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	for _, claim := range []string{"github_orgs", "teams"} {
+		t.Run(claim, func(t *testing.T) {
+			c := New(config.OAuth2Provider{
+				ID:               "github",
+				UsernameClaim:    "login",
+				SubjectClaim:     "id",
+				UserinfoEndpoint: srv.URL + "/user",
+				GroupsClaim:      claim,
+			}, "https://reg.example.com/cb")
+			id, err := c.FetchUserInfo(context.Background(), "gh-tok")
+			if err != nil {
+				t.Fatalf("FetchUserInfo(%s): %v", claim, err)
+			}
+			if id.Username != "octocat" || id.Subject != "42" {
+				t.Fatalf("identity = %+v", id)
+			}
+			want := []string{"acme-corp", "platform-org"}
+			if !reflect.DeepEqual(id.Groups, want) {
+				t.Errorf("groups = %v, want %v", id.Groups, want)
+			}
+		})
+	}
+	if orgsCalls != 2 {
+		t.Errorf("orgsCalls = %d, want 2", orgsCalls)
+	}
+
+	// Non-200 from /user/orgs must return an error so sync doesn't wipe memberships.
+	orgsStatus = http.StatusInternalServerError
+	c := New(config.OAuth2Provider{
+		ID:               "github",
+		UsernameClaim:    "login",
+		SubjectClaim:     "id",
+		UserinfoEndpoint: srv.URL + "/user",
+		GroupsClaim:      "github_orgs",
+	}, "https://reg.example.com/cb")
+	if _, err := c.FetchUserInfo(context.Background(), "gh-tok"); err == nil {
+		t.Fatal("expected error when /user/orgs returns 500")
 	}
 }

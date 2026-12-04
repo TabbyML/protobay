@@ -119,12 +119,17 @@ type DeviceFlowConfig struct {
 
 // T013: OIDCConfig configures optional OpenID Connect sign-in on the device verify page.
 type OIDCConfig struct {
-	Issuer          string `yaml:"issuer"`
-	ClientID        string `yaml:"client_id"`
-	ClientSecret    string `yaml:"client_secret"`
-	RedirectURL     string `yaml:"redirect_url"`
-	UsernameClaim   string `yaml:"username_claim"`
-	AutoCreateUsers bool   `yaml:"auto_create_users"`
+	Issuer             string            `yaml:"issuer"`
+	ClientID           string            `yaml:"client_id"`
+	ClientSecret       string            `yaml:"client_secret"`
+	RedirectURL        string            `yaml:"redirect_url"`
+	UsernameClaim      string            `yaml:"username_claim"`
+	AutoCreateUsers    bool              `yaml:"auto_create_users"`
+	// T042: optional IdP group-to-org & admin role synchronization on sign-in.
+	GroupsClaim        string            `yaml:"groups_claim"`
+	AdminGroups        []string          `yaml:"admin_groups"`
+	OrgGroupMap        map[string]string `yaml:"org_group_map"`
+	SyncRemoveUnlisted bool              `yaml:"sync_remove_unlisted"`
 }
 
 // T030: OAuth2Provider configures one generic OAuth2 authorization-code
@@ -132,18 +137,23 @@ type OIDCConfig struct {
 // Gitea, ...). The provider is selected by ID, which is also the URL segment
 // in /login/oauth2/<id>/start; known IDs are pre-filled from oauth2Presets.
 type OAuth2Provider struct {
-	ID                    string   `yaml:"id"`
-	Name                  string   `yaml:"name"`
-	ClientID              string   `yaml:"client_id"`
-	ClientSecret          string   `yaml:"client_secret"`
-	AuthorizationEndpoint string   `yaml:"authorization_endpoint"`
-	TokenEndpoint         string   `yaml:"token_endpoint"`
-	UserinfoEndpoint      string   `yaml:"userinfo_endpoint"`
-	Scopes                []string `yaml:"scopes"`
-	UsernameClaim         string   `yaml:"username_claim"`
-	SubjectClaim          string   `yaml:"subject_claim"`
-	PKCE                  bool     `yaml:"pkce"`
-	AutoCreateUsers       bool     `yaml:"auto_create_users"`
+	ID                    string            `yaml:"id"`
+	Name                  string            `yaml:"name"`
+	ClientID              string            `yaml:"client_id"`
+	ClientSecret          string            `yaml:"client_secret"`
+	AuthorizationEndpoint string            `yaml:"authorization_endpoint"`
+	TokenEndpoint         string            `yaml:"token_endpoint"`
+	UserinfoEndpoint      string            `yaml:"userinfo_endpoint"`
+	Scopes                []string          `yaml:"scopes"`
+	UsernameClaim         string            `yaml:"username_claim"`
+	SubjectClaim          string            `yaml:"subject_claim"`
+	PKCE                  bool              `yaml:"pkce"`
+	AutoCreateUsers       bool              `yaml:"auto_create_users"`
+	// T042: optional IdP group-to-org & admin role synchronization on sign-in.
+	GroupsClaim           string            `yaml:"groups_claim"`
+	AdminGroups           []string          `yaml:"admin_groups"`
+	OrgGroupMap           map[string]string `yaml:"org_group_map"`
+	SyncRemoveUnlisted    bool              `yaml:"sync_remove_unlisted"`
 }
 
 // oauth2IDPattern constrains provider IDs to a URL-safe path segment.
@@ -187,6 +197,10 @@ func (p *OAuth2Provider) applyPreset() {
 	}
 	if len(p.Scopes) == 0 {
 		p.Scopes = append([]string(nil), preset.Scopes...)
+		if strings.EqualFold(strings.TrimSpace(p.ID), "github") &&
+			(p.GroupsClaim == "github_orgs" || p.GroupsClaim == "teams") {
+			p.Scopes = append(p.Scopes, "read:org")
+		}
 	}
 	if p.UsernameClaim == "" {
 		p.UsernameClaim = preset.UsernameClaim
@@ -310,6 +324,8 @@ func Default() Config {
 			},
 			OIDC: OIDCConfig{
 				UsernameClaim: "preferred_username",
+				AdminGroups:   []string{},
+				OrgGroupMap:   map[string]string{},
 			},
 			// T030: empty non-nil list so the example file's `oauth2: []` compares equal.
 			OAuth2: []OAuth2Provider{},
@@ -461,6 +477,10 @@ func (c Config) Validate() error {
 			}
 		}
 	}
+	// T042: validate OIDC org_group_map syntax.
+	if err := validateOrgGroupMap("auth.oidc.org_group_map", c.Auth.OIDC.OrgGroupMap); err != nil {
+		return err
+	}
 	// T030: generic OAuth2 providers. Validate a preset-applied copy so a
 	// provider given as just `id` + client credentials is accepted here too.
 	providers := append([]OAuth2Provider(nil), c.Auth.OAuth2...)
@@ -541,6 +561,8 @@ func applyEnv(cfg *Config) error {
 	envString(&cfg.Auth.OIDC.ClientSecret, "PROTOBAY_AUTH_OIDC_CLIENT_SECRET")
 	envString(&cfg.Auth.OIDC.RedirectURL, "PROTOBAY_AUTH_OIDC_REDIRECT_URL")
 	envString(&cfg.Auth.OIDC.UsernameClaim, "PROTOBAY_AUTH_OIDC_USERNAME_CLAIM")
+	// T042:
+	envString(&cfg.Auth.OIDC.GroupsClaim, "PROTOBAY_AUTH_OIDC_GROUPS_CLAIM")
 	envString(&cfg.Log.Level, "PROTOBAY_LOG_LEVEL")
 	envString(&cfg.Log.Format, "PROTOBAY_LOG_FORMAT")
 	// T014:
@@ -571,6 +593,8 @@ func applyEnv(cfg *Config) error {
 		envDuration(&cfg.Auth.DeviceFlow.PollInterval, "PROTOBAY_AUTH_DEVICE_FLOW_POLL_INTERVAL"),
 		envDuration(&cfg.Auth.DeviceFlow.TokenTTL, "PROTOBAY_AUTH_DEVICE_FLOW_TOKEN_TTL"),
 		envBool(&cfg.Auth.OIDC.AutoCreateUsers, "PROTOBAY_AUTH_OIDC_AUTO_CREATE_USERS"),
+		// T042:
+		envBool(&cfg.Auth.OIDC.SyncRemoveUnlisted, "PROTOBAY_AUTH_OIDC_SYNC_REMOVE_UNLISTED"),
 		// T014:
 		envBool(&cfg.WebUI.Enabled, "PROTOBAY_WEBUI_ENABLED"),
 		// T016:
@@ -684,6 +708,34 @@ func validateOAuth2Providers(providers []OAuth2Provider) error {
 			if err := validateOAuth2Endpoint(ep.raw); err != nil {
 				return fmt.Errorf("config: auth.oauth2[%d] (%s) %s: %w", i, p.ID, ep.name, err)
 			}
+		}
+		// T042: validate org_group_map syntax.
+		if err := validateOrgGroupMap(fmt.Sprintf("auth.oauth2[%d] (%s) org_group_map", i, p.ID), p.OrgGroupMap); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// T042: validateOrgGroupMap checks that every entry maps a non-empty group name
+// to "<org>:<role>" where <org> is non-empty (no whitespace/colons) and <role>
+// is one of viewer, member, or owner.
+func validateOrgGroupMap(prefix string, m map[string]string) error {
+	for group, target := range m {
+		if strings.TrimSpace(group) == "" {
+			return fmt.Errorf("config: %s contains an empty group name", prefix)
+		}
+		org, role, ok := strings.Cut(target, ":")
+		if !ok {
+			return fmt.Errorf("config: %s[%q] = %q must be in \"<org>:<role>\" format", prefix, group, target)
+		}
+		if org == "" || strings.TrimSpace(org) != org || strings.ContainsAny(org, " \t\r\n:") {
+			return fmt.Errorf("config: %s[%q] = %q has an empty or invalid org name", prefix, group, target)
+		}
+		switch role {
+		case "viewer", "member", "owner":
+		default:
+			return fmt.Errorf("config: %s[%q] = %q has invalid role %q (must be viewer, member, or owner)", prefix, group, target, role)
 		}
 	}
 	return nil

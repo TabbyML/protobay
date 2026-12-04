@@ -470,6 +470,41 @@ is stored as `(provider, subject)`, so a returning user always resolves to the s
 account and two providers cannot claim the same username. Set
 `auto_create_users: true` on a playground to allow one-click sign-up.
 
+### Group-to-organization & admin role sync
+
+Both `auth.oidc` and each entry in `auth.oauth2` support optional group-to-organization and
+admin role reconciliation on sign-in. Leave `groups_claim` empty (the default) to keep group
+sync disabled.
+
+```yaml
+auth:
+  oidc:
+    issuer: "https://accounts.example.com"
+    client_id: "protobay"
+    client_secret: ""
+    groups_claim: "groups"
+    admin_groups: ["protobay-admins"]
+    org_group_map:
+      eng-all: "acme:viewer"
+      eng-devs: "acme:member"
+      eng-platform: "acme:owner"
+    sync_remove_unlisted: false
+```
+
+- When `groups_claim` is set, protobay extracts string-slice group names from the OIDC ID token
+  and userinfo claims (or the OAuth2 userinfo JSON). For the GitHub OAuth2 preset, setting
+  `groups_claim: "github_orgs"` (or `"teams"`) fetches `GET /user/orgs` with the user's access
+  token and uses their GitHub organization login names as groups (and automatically adds the
+  `read:org` scope when `scopes` is left at the preset default).
+- When `admin_groups` is non-empty, matching users are promoted to admin; if
+  `sync_remove_unlisted: true` and no group matches, they are demoted. When `admin_groups` is
+  empty, admin status is never changed.
+- For `org_group_map`, the highest matching role (`owner` > `member` > `viewer`) per mapped
+  organization is upserted (missing mapped organizations are auto-created). When
+  `sync_remove_unlisted: true`, memberships in organizations appearing in `org_group_map` are
+  removed if the user no longer belongs to any matching group; organizations not listed in
+  `org_group_map` are never touched.
+
 ## Web UI
 
 When `webui.enabled` is `true` (the default), the server serves a read-only web UI at `/`:
@@ -647,6 +682,10 @@ A fully commented example lives in [`config.example.yaml`](config.example.yaml).
 | `auth.oidc.redirect_url` | `""` | `PROTOBAY_AUTH_OIDC_REDIRECT_URL` | Device-flow callback URL; empty means `https://<public_host>/oauth2/device/oidc/callback`. The Web UI callback is always `https://<public_host>/login/oidc/callback`. |
 | `auth.oidc.username_claim` | `"preferred_username"` | `PROTOBAY_AUTH_OIDC_USERNAME_CLAIM` | Userinfo claim mapped to the protobay username. |
 | `auth.oidc.auto_create_users` | `false` | `PROTOBAY_AUTH_OIDC_AUTO_CREATE_USERS` | Create unknown users on first OIDC sign-in. |
+| `auth.oidc.groups_claim` | `""` | `PROTOBAY_AUTH_OIDC_GROUPS_CLAIM` | ID token / userinfo claim containing the user's groups; empty disables group sync. |
+| `auth.oidc.admin_groups` | `[]` | – | IdP groups whose members are granted admin privileges on sign-in (YAML only). |
+| `auth.oidc.org_group_map` | `{}` | – | Map of IdP group name to `"<org>:<role>"` (`viewer`, `member`, or `owner`; YAML only). |
+| `auth.oidc.sync_remove_unlisted` | `false` | `PROTOBAY_AUTH_OIDC_SYNC_REMOVE_UNLISTED` | Remove memberships from orgs managed by `org_group_map` (and demote admin when `admin_groups` is set) when no group matches. |
 | `auth.oauth2` | `[]` | – | Generic OAuth2 provider list for the web UI (T030). Configured in YAML only; see [OAuth2 providers](#oauth2-providers-github-gitlab-gitea). |
 | `registry.validate_on_upload` | `false` | `PROTOBAY_REGISTRY_VALIDATE_ON_UPLOAD` | Compile uploaded modules and reject invalid ones. |
 | `registry.restrict_public_to_admins` | `false` | `PROTOBAY_REGISTRY_RESTRICT_PUBLIC_TO_ADMINS` | Restrict creating public modules or publishing modules as public to admins. |

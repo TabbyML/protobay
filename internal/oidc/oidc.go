@@ -8,6 +8,7 @@ package oidc
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -86,6 +87,18 @@ func (c *Client) ClientID() string { return c.cfg.ClientID }
 
 // RedirectURL returns the registered callback URL.
 func (c *Client) RedirectURL() string { return c.redirectURL }
+
+// GroupSyncEnabled reports whether IdP group synchronization is enabled.
+func (c *Client) GroupSyncEnabled() bool { return c.cfg.GroupsClaim != "" }
+
+// GroupSyncConfig returns the group-sync reconciliation settings for this client.
+func (c *Client) GroupSyncConfig() auth.GroupSyncConfig {
+	return auth.GroupSyncConfig{
+		AdminGroups:        c.cfg.AdminGroups,
+		OrgGroupMap:        c.cfg.OrgGroupMap,
+		SyncRemoveUnlisted: c.cfg.SyncRemoveUnlisted,
+	}
+}
 
 // Discover fetches and validates the provider discovery document, reusing the
 // cached copy until DiscoveryTTL elapses.
@@ -168,9 +181,33 @@ func (c *Client) AuthorizationURL(doc DiscoveryDoc, state, nonce, codeChallenge 
 	return authURL.String(), nil
 }
 
+// TokenResponse holds tokens returned by the OIDC token endpoint.
+type TokenResponse struct {
+	AccessToken string
+	IDToken     string
+}
+
+// UserInfo holds the username and optional group memberships extracted from
+// OIDC userinfo and ID token claims.
+type UserInfo struct {
+	Username string
+	Groups   []string
+}
+
 // ExchangeCode trades an authorization code for an access token at
 // tokenEndpoint, sending codeVerifier when non-empty (PKCE).
 func (c *Client) ExchangeCode(ctx context.Context, tokenEndpoint, code, codeVerifier string) (string, error) {
+	tok, err := c.ExchangeCodeForTokens(ctx, tokenEndpoint, code, codeVerifier)
+	if err != nil {
+		return "", err
+	}
+	return tok.AccessToken, nil
+}
+
+// ExchangeCodeForTokens trades an authorization code for the access token and
+// optional ID token returned by tokenEndpoint, sending codeVerifier when
+// non-empty (PKCE).
+func (c *Client) ExchangeCodeForTokens(ctx context.Context, tokenEndpoint, code, codeVerifier string) (TokenResponse, error) {
 	form := url.Values{
 		"grant_type":   {"authorization_code"},
 		"code":         {code},
@@ -181,7 +218,7 @@ func (c *Client) ExchangeCode(ctx context.Context, tokenEndpoint, code, codeVeri
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", fmt.Errorf("build token request: %w", err)
+		return TokenResponse{}, fmt.Errorf("build token request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
@@ -189,46 +226,80 @@ func (c *Client) ExchangeCode(ctx context.Context, tokenEndpoint, code, codeVeri
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("exchange authorization code: %w", err)
+		return TokenResponse{}, fmt.Errorf("exchange authorization code: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("token endpoint returned HTTP %d", resp.StatusCode)
+		return TokenResponse{}, fmt.Errorf("token endpoint returned HTTP %d", resp.StatusCode)
 	}
 	var tok struct {
 		AccessToken string `json:"access_token"`
+		IDToken     string `json:"id_token"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, MaxResponseLen)).Decode(&tok); err != nil {
-		return "", fmt.Errorf("decode token response: %w", err)
+		return TokenResponse{}, fmt.Errorf("decode token response: %w", err)
 	}
 	if tok.AccessToken == "" {
-		return "", errors.New("token response missing access_token")
+		return TokenResponse{}, errors.New("token response missing access_token")
 	}
-	return tok.AccessToken, nil
+	return TokenResponse{AccessToken: tok.AccessToken, IDToken: tok.IDToken}, nil
+}
+
+// ParseIDTokenClaims decodes the JSON payload of a JWT ID token received
+// directly from the provider's token endpoint. Returns nil if idToken is empty
+// or not a valid 3-part JWS with a JSON object payload.
+func ParseIDTokenClaims(idToken string) map[string]any {
+	if idToken == "" {
+		return nil
+	}
+	parts := strings.Split(idToken, ".")
+	if len(parts) != 3 || parts[1] == "" {
+		return nil
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil
+	}
+	var claims map[string]any
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return nil
+	}
+	return claims
 }
 
 // FetchUsername reads the configured username claim from the userinfo endpoint.
 func (c *Client) FetchUsername(ctx context.Context, userinfoEndpoint, accessToken string) (string, error) {
+	info, err := c.FetchUserInfo(ctx, userinfoEndpoint, accessToken, "")
+	if err != nil {
+		return "", err
+	}
+	return info.Username, nil
+}
+
+// FetchUserInfo reads the configured username claim and, when GroupsClaim is
+// configured, extracts group names from the userinfo response and optional ID
+// token claims.
+func (c *Client) FetchUserInfo(ctx context.Context, userinfoEndpoint, accessToken, idToken string) (UserInfo, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, userinfoEndpoint, nil)
 	if err != nil {
-		return "", fmt.Errorf("build userinfo request: %w", err)
+		return UserInfo{}, fmt.Errorf("build userinfo request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("fetch userinfo: %w", err)
+		return UserInfo{}, fmt.Errorf("fetch userinfo: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("userinfo endpoint returned HTTP %d", resp.StatusCode)
+		return UserInfo{}, fmt.Errorf("userinfo endpoint returned HTTP %d", resp.StatusCode)
 	}
 	var claims map[string]any
 	if err := json.NewDecoder(io.LimitReader(resp.Body, MaxResponseLen)).Decode(&claims); err != nil {
-		return "", fmt.Errorf("decode userinfo response: %w", err)
+		return UserInfo{}, fmt.Errorf("decode userinfo response: %w", err)
 	}
 	claimKey := c.cfg.UsernameClaim
 	if claimKey == "" {
@@ -236,13 +307,24 @@ func (c *Client) FetchUsername(ctx context.Context, userinfoEndpoint, accessToke
 	}
 	raw, ok := claims[claimKey]
 	if !ok {
-		return "", fmt.Errorf("userinfo missing claim %q", claimKey)
+		return UserInfo{}, fmt.Errorf("userinfo missing claim %q", claimKey)
 	}
 	username, ok := raw.(string)
 	if !ok || username == "" {
-		return "", fmt.Errorf("userinfo claim %q is not a non-empty string", claimKey)
+		return UserInfo{}, fmt.Errorf("userinfo claim %q is not a non-empty string", claimKey)
 	}
-	return username, nil
+
+	var groups []string
+	if c.cfg.GroupsClaim != "" {
+		userinfoGroups := auth.ExtractGroups(claims, c.cfg.GroupsClaim)
+		var idTokenGroups []string
+		if idToken != "" {
+			idTokenGroups = auth.ExtractGroups(ParseIDTokenClaims(idToken), c.cfg.GroupsClaim)
+		}
+		groups = auth.MergeGroups(userinfoGroups, idTokenGroups)
+	}
+
+	return UserInfo{Username: username, Groups: groups}, nil
 }
 
 // ValidateUsername rejects usernames that do not match the registry owner-name
