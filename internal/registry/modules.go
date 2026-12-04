@@ -230,6 +230,9 @@ func ownerForCreate(ctx context.Context, tx storage.MetadataStore, p auth.Princi
 
 // GetModules returns the modules identified by refs in request order, enforcing read access.
 func (s *Service) GetModules(ctx context.Context, refs []ModuleRefInput) ([]storage.Module, error) {
+	if err := s.checkAnonymousRead(ctx); err != nil {
+		return nil, err
+	}
 	if len(refs) == 0 {
 		return nil, invalidArgumentf("at least one module ref is required")
 	}
@@ -239,8 +242,8 @@ func (s *Service) GetModules(ctx context.Context, refs []ModuleRefInput) ([]stor
 		if err != nil {
 			return nil, err
 		}
-		if err := s.CheckModuleRead(ctx, m); err != nil {
-			return nil, fmt.Errorf("module %s: %w", ref, err)
+		if err := s.checkModuleReadNotFound(ctx, m); err != nil {
+			return nil, moduleRefError(ref, err)
 		}
 		out = append(out, m)
 	}

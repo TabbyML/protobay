@@ -135,9 +135,9 @@ func TestResourceServiceResolution(t *testing.T) {
 	}}, ""))
 	wantCode(t, err, connect.CodeNotFound)
 	_, err = resources.GetResources(ctx, withToken(&modulev1.GetResourcesRequest{ResourceRefs: []*modulev1.ResourceRef{resourceIDRef(f.secret.GetId())}}, ""))
-	wantCode(t, err, connect.CodeUnauthenticated)
+	wantCode(t, err, connect.CodeNotFound)
 	_, err = resources.GetResources(ctx, withToken(&modulev1.GetResourcesRequest{ResourceRefs: []*modulev1.ResourceRef{resourceNameRef("alice", "secret", "", false)}}, f.bob))
-	wantCode(t, err, connect.CodePermissionDenied)
+	wantCode(t, err, connect.CodeNotFound)
 	for _, token := range []string{f.alice, f.admin} {
 		if _, err := resources.GetResources(ctx, withToken(&modulev1.GetResourcesRequest{ResourceRefs: []*modulev1.ResourceRef{resourceNameRef("alice", "secret", "", false)}}, token)); err != nil {
 			t.Fatalf("authorized private read: %v", err)
@@ -178,9 +178,9 @@ func TestCommitServiceGetAndList(t *testing.T) {
 	_, err = commits.ListCommits(ctx, withToken(&modulev1.ListCommitsRequest{ResourceRef: resourceNameRef("alice", "base", "", false), PageToken: "!!"}, ""))
 	wantCode(t, err, connect.CodeInvalidArgument)
 	_, err = commits.GetCommits(ctx, withToken(&modulev1.GetCommitsRequest{ResourceRefs: []*modulev1.ResourceRef{resourceNameRef("alice", "secret", "", false)}}, ""))
-	wantCode(t, err, connect.CodeUnauthenticated)
+	wantCode(t, err, connect.CodeNotFound)
 	_, err = commits.ListCommits(ctx, withToken(&modulev1.ListCommitsRequest{ResourceRef: resourceNameRef("alice", "secret", "", false)}, f.bob))
-	wantCode(t, err, connect.CodePermissionDenied)
+	wantCode(t, err, connect.CodeNotFound)
 	_, err = commits.GetCommits(ctx, withToken(&modulev1.GetCommitsRequest{ResourceRefs: []*modulev1.ResourceRef{resourceNameRef("alice", "nope", "", false)}}, ""))
 	wantCode(t, err, connect.CodeNotFound)
 }
@@ -207,7 +207,7 @@ func TestGraphServiceGetGraph(t *testing.T) {
 		t.Fatalf("graph edges = %v", g.GetEdges())
 	}
 	_, err = graphs.GetGraph(ctx, withToken(&modulev1.GetGraphRequest{ResourceRefs: []*modulev1.ResourceRef{resourceNameRef("alice", "secret", "", false)}}, f.bob))
-	wantCode(t, err, connect.CodePermissionDenied)
+	wantCode(t, err, connect.CodeNotFound)
 	_, err = graphs.GetGraph(ctx, withToken(&modulev1.GetGraphRequest{}, ""))
 	wantCode(t, err, connect.CodeInvalidArgument)
 }
@@ -240,9 +240,9 @@ func TestGraphServiceGetGraphPrivateDep(t *testing.T) {
 	}
 
 	_, err = graphs.GetGraph(ctx, req(""))
-	wantCode(t, err, connect.CodeUnauthenticated)
+	wantCode(t, err, connect.CodeNotFound)
 	_, err = graphs.GetGraph(ctx, req(f.bob))
-	wantCode(t, err, connect.CodePermissionDenied)
+	wantCode(t, err, connect.CodeNotFound)
 	for _, token := range []string{f.alice, f.admin} {
 		resp, err := graphs.GetGraph(ctx, req(token))
 		if err != nil {
@@ -315,7 +315,7 @@ func TestDownloadServiceDownload(t *testing.T) {
 	_, err = downloads.Download(ctx, withToken(&modulev1.DownloadRequest{Values: []*modulev1.DownloadRequest_Value{
 		{ResourceRef: resourceNameRef("alice", "secret", "", false)},
 	}}, ""))
-	wantCode(t, err, connect.CodeUnauthenticated)
+	wantCode(t, err, connect.CodeNotFound)
 }
 
 func TestLabelServiceLifecycle(t *testing.T) {
@@ -429,7 +429,7 @@ func TestLabelServiceLifecycle(t *testing.T) {
 	}}, f.alice))
 	wantCode(t, err, connect.CodeInvalidArgument)
 	_, err = labels.GetLabels(ctx, withToken(&modulev1.GetLabelsRequest{LabelRefs: []*modulev1.LabelRef{labelNameRef("alice", "secret", "main")}}, ""))
-	wantCode(t, err, connect.CodeUnauthenticated)
+	wantCode(t, err, connect.CodeNotFound)
 	_, err = labels.GetLabels(ctx, withToken(&modulev1.GetLabelsRequest{LabelRefs: []*modulev1.LabelRef{labelNameRef("alice", "base", "nope")}}, ""))
 	wantCode(t, err, connect.CodeNotFound)
 }

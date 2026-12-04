@@ -292,6 +292,31 @@ func (s *Service) checkModuleRead(ctx context.Context, meta storage.MetadataStor
 	return auth.CanReadModule(p, m, role, s.opts.AllowAnonymousRead)
 }
 
+// checkModuleReadNotFound enforces read access on m for read-only endpoints.
+// Unauthenticated callers when anonymous reads are disabled still receive
+// ErrUnauthenticated; all other denials on private modules are masked as
+// storage.ErrNotFound so callers cannot probe whether a private module exists.
+func (s *Service) checkModuleReadNotFound(ctx context.Context, m storage.Module) error {
+	err := s.CheckModuleRead(ctx, m)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ErrUnauthenticated) || errors.Is(err, ErrPermissionDenied) {
+		if !s.opts.AllowAnonymousRead && !auth.FromContext(ctx).Authenticated() {
+			return ErrUnauthenticated
+		}
+		return storage.ErrNotFound
+	}
+	return err
+}
+
+func moduleRefError(ref ModuleRefInput, err error) error {
+	if ref.ID != "" {
+		return fmt.Errorf("module %q: %w", ref.ID, err)
+	}
+	return fmt.Errorf("module %s: %w", ref, err)
+}
+
 // CheckModuleWrite returns nil when the principal in ctx may mutate m.
 func (s *Service) CheckModuleWrite(ctx context.Context, m storage.Module) error {
 	return checkModuleWrite(ctx, s.meta, m)

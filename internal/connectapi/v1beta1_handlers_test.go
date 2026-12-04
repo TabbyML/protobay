@@ -115,7 +115,7 @@ func TestV1Beta1GraphDigestsAndRegistry(t *testing.T) {
 	_, err = graphs.GetGraph(ctx, withToken(&modulev1beta1.GetGraphRequest{ResourceRefs: []*modulev1beta1.GetGraphRequest_ResourceRef{
 		{ResourceRef: v1beta1ResourceNameRef("alice", "secret", "", false), Registry: "bsr.example.com"},
 	}}, ""))
-	wantCode(t, err, connect.CodeUnauthenticated)
+	wantCode(t, err, connect.CodeNotFound)
 }
 
 func TestV1Beta1CommitResourceAndLabelServices(t *testing.T) {
@@ -130,7 +130,7 @@ func TestV1Beta1CommitResourceAndLabelServices(t *testing.T) {
 		t.Fatalf("ListCommits = %v, %v", list, err)
 	}
 	_, err = commits.ListCommits(ctx, withToken(&modulev1beta1.ListCommitsRequest{ResourceRef: v1beta1ResourceNameRef("alice", "secret", "", false)}, f.bob))
-	wantCode(t, err, connect.CodePermissionDenied)
+	wantCode(t, err, connect.CodeNotFound)
 
 	res, err := resources.GetResources(ctx, withToken(&modulev1beta1.GetResourcesRequest{
 		ResourceRefs: []*modulev1beta1.ResourceRef{
@@ -203,7 +203,7 @@ func TestV1Beta1ModuleService(t *testing.T) {
 		t.Fatalf("created = %v", m)
 	}
 	_, err = modules.GetModules(ctx, withToken(&modulev1beta1.GetModulesRequest{ModuleRefs: []*modulev1beta1.ModuleRef{v1beta1ModuleNameRef("alice", "weather")}}, s.bob))
-	wantCode(t, err, connect.CodePermissionDenied)
+	wantCode(t, err, connect.CodeNotFound)
 	desc := "forecasts"
 	updated, err := modules.UpdateModules(ctx, withToken(&modulev1beta1.UpdateModulesRequest{Values: []*modulev1beta1.UpdateModulesRequest_Value{{
 		ModuleRef: v1beta1ModuleNameRef("alice", "weather"), Description: &desc,

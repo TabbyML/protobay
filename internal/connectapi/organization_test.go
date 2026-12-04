@@ -168,7 +168,7 @@ func TestOrganizationMemberUpload(t *testing.T) {
 	_, err := uploads.Upload(ctx, withToken(uploadReq, s.bob))
 	wantCode(t, err, connect.CodePermissionDenied)
 	_, err = modules.GetModules(ctx, withToken(getReq, s.bob))
-	wantCode(t, err, connect.CodePermissionDenied)
+	wantCode(t, err, connect.CodeNotFound)
 
 	if _, err := registry.AdminPutOrgMember(ctx, s.meta, "acme", "bob", storage.OrgRoleMember); err != nil {
 		t.Fatal(err)

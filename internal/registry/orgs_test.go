@@ -244,9 +244,9 @@ func TestOrgModuleAccess(t *testing.T) {
 		t.Fatalf("member GetModules: %v", err)
 	}
 	_, err = f.svc.GetModules(ctxFor(carol), []ModuleRefInput{{ID: priv.ID}})
-	assertErrIs(t, err, ErrPermissionDenied)
+	assertErrIs(t, err, storage.ErrNotFound)
 	_, err = f.svc.GetModules(anonCtx(), []ModuleRefInput{{ID: priv.ID}})
-	assertErrIs(t, err, ErrUnauthenticated)
+	assertErrIs(t, err, storage.ErrNotFound)
 
 	listed, _, err := f.svc.ListModules(ctxFor(f.bob), ListModulesInput{})
 	if err != nil || len(listed) != 1 || listed[0].ID != priv.ID {
@@ -285,7 +285,7 @@ func TestOrgModuleAccess(t *testing.T) {
 	_, err = f.svc.Upload(ctxFor(f.bob), in)
 	assertErrIs(t, err, ErrPermissionDenied)
 	_, err = f.svc.GetModules(ctxFor(f.bob), []ModuleRefInput{{ID: priv.ID}})
-	assertErrIs(t, err, ErrPermissionDenied)
+	assertErrIs(t, err, storage.ErrNotFound)
 }
 
 func TestOrgViewerAccess(t *testing.T) {
@@ -372,7 +372,7 @@ func TestOrgViewerAccess(t *testing.T) {
 		t.Fatalf("RemoveOrgMember(viewer): %v", err)
 	}
 	_, err = f.svc.GetModules(ctxFor(carol), []ModuleRefInput{{ID: priv.ID}})
-	assertErrIs(t, err, ErrPermissionDenied)
+	assertErrIs(t, err, storage.ErrNotFound)
 }
 
 func TestAdminOrgHelpers(t *testing.T) {

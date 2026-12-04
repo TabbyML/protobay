@@ -32,6 +32,9 @@ type DownloadContent struct {
 
 // Download resolves each input to a commit and returns its filtered files (§7.3).
 func (s *Service) Download(ctx context.Context, inputs []DownloadInput) ([]DownloadContent, error) {
+	if err := s.checkAnonymousRead(ctx); err != nil {
+		return nil, err
+	}
 	if len(inputs) == 0 {
 		return nil, invalidArgumentf("at least one value is required")
 	}

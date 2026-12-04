@@ -89,21 +89,21 @@ func TestOrgsRBAC(t *testing.T) {
 			}
 		}
 		res := other.mustFail(t, t.TempDir(), "export", ref, "-o", filepath.Join(t.TempDir(), "out"))
-		if !strings.Contains(res.stderr, "permission_denied") {
-			t.Fatalf("non-member export should fail with permission_denied: %s", res)
+		if !strings.Contains(res.stderr, "not found") {
+			t.Fatalf("non-member export should fail with not found: %s", res)
 		}
 		anon := h.newProfile(t, "anon-org")
 		res = anon.mustFail(t, t.TempDir(), "export", ref, "-o", filepath.Join(t.TempDir(), "out"))
-		if !strings.Contains(res.stderr, "not authenticated") {
-			t.Fatalf("anonymous export of a private org module should fail as unauthenticated: %s", res)
+		if !strings.Contains(res.stderr, "not found") {
+			t.Fatalf("anonymous export of a private org module should fail with not found: %s", res)
 		}
 	})
 
 	t.Run("06_non_member_push_denied", func(t *testing.T) {
 		writeFile(t, modDir, protoPath, readFile(t, modDir, protoPath)+"\nmessage FromOther {}\n")
 		res := other.mustFail(t, modDir, "push")
-		if !strings.Contains(res.stderr, "permission_denied") {
-			t.Fatalf("non-member push should fail with permission_denied: %s", res)
+		if !strings.Contains(res.stderr, "not_found") {
+			t.Fatalf("non-member push should fail with not_found: %s", res)
 		}
 		// The org owner can push the same change.
 		res = acme.mustRun(t, modDir, "push")
@@ -163,13 +163,13 @@ func TestOrgsRBAC(t *testing.T) {
 			t.Fatalf("unexpected member remove output: %q", out)
 		}
 		res := carol.mustFail(t, t.TempDir(), "export", ref, "-o", filepath.Join(t.TempDir(), "out"))
-		if !strings.Contains(res.stderr, "permission_denied") {
-			t.Fatalf("removed member export should fail with permission_denied: %s", res)
+		if !strings.Contains(res.stderr, "not found") {
+			t.Fatalf("removed member export should fail with not found: %s", res)
 		}
 		writeFile(t, modDir, protoPath, readFile(t, modDir, protoPath)+"\nmessage FromCarol {}\n")
 		res = carol.mustFail(t, modDir, "push")
-		if !strings.Contains(res.stderr, "permission_denied") {
-			t.Fatalf("removed member push should fail with permission_denied: %s", res)
+		if !strings.Contains(res.stderr, "not_found") {
+			t.Fatalf("removed member push should fail with not_found: %s", res)
 		}
 		rows := tsvRows(h.protobay(t, "org", "member", "list", org))
 		if len(rows) != 2 || rows[1][0] != "acme" {

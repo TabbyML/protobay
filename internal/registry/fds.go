@@ -30,6 +30,9 @@ type fdsCompiler interface {
 // loads the commit's .proto files and all transitive dependency .proto files,
 // and compiles them into a FileDescriptorSet.
 func (s *Service) GetFileDescriptorSet(ctx context.Context, ref FDSResourceRef, opts compiler.FDSOptions) (*descriptorpb.FileDescriptorSet, storage.Commit, error) {
+	if err := s.checkAnonymousRead(ctx); err != nil {
+		return nil, storage.Commit{}, err
+	}
 	c, err := s.resolveCommitForFDS(ctx, ref)
 	if err != nil {
 		return nil, storage.Commit{}, err
@@ -50,7 +53,7 @@ func (s *Service) GetFileDescriptorSet(ctx context.Context, ref FDSResourceRef, 
 		if err != nil {
 			return nil, storage.Commit{}, fmt.Errorf("dep commit %s module: %w", d.CommitID, err)
 		}
-		if err := s.CheckModuleRead(ctx, dm); err != nil {
+		if err := s.checkModuleReadNotFound(ctx, dm); err != nil {
 			return nil, storage.Commit{}, fmt.Errorf("dep commit %s: %w", d.CommitID, err)
 		}
 		df, err := s.loadCommitProtoFiles(ctx, dc)
@@ -146,8 +149,8 @@ func (s *Service) resolveCommitForFDS(ctx context.Context, ref FDSResourceRef) (
 				if err != nil {
 					return storage.Commit{}, fmt.Errorf("commit %s module: %w", c.ID, err)
 				}
-				if err := s.CheckModuleRead(ctx, m); err != nil {
-					return storage.Commit{}, fmt.Errorf("commit %s: %w", c.ID, err)
+				if err := s.checkModuleReadNotFound(ctx, m); err != nil {
+					return storage.Commit{}, fmt.Errorf("resource %q: %w", ref.ID, err)
 				}
 				return c, nil
 			case !errors.Is(err, storage.ErrNotFound):
@@ -162,8 +165,8 @@ func (s *Service) resolveCommitForFDS(ctx context.Context, ref FDSResourceRef) (
 			if err != nil {
 				return storage.Commit{}, fmt.Errorf("label %s module: %w", l.ID, err)
 			}
-			if err := s.CheckModuleRead(ctx, m); err != nil {
-				return storage.Commit{}, fmt.Errorf("label %s: %w", l.ID, err)
+			if err := s.checkModuleReadNotFound(ctx, m); err != nil {
+				return storage.Commit{}, fmt.Errorf("resource %q: %w", ref.ID, err)
 			}
 			c, err := s.meta.GetCommit(ctx, l.CommitID)
 			if err != nil {
@@ -178,8 +181,8 @@ func (s *Service) resolveCommitForFDS(ctx context.Context, ref FDSResourceRef) (
 		if err != nil {
 			return storage.Commit{}, fmt.Errorf("resource %q: %w", ref.ID, err)
 		}
-		if err := s.CheckModuleRead(ctx, m); err != nil {
-			return storage.Commit{}, fmt.Errorf("module %s: %w", m.ID, err)
+		if err := s.checkModuleReadNotFound(ctx, m); err != nil {
+			return storage.Commit{}, fmt.Errorf("resource %q: %w", ref.ID, err)
 		}
 		l, err = s.meta.GetLabelByName(ctx, m.ID, m.DefaultLabelName)
 		if err != nil {
@@ -199,7 +202,7 @@ func (s *Service) resolveCommitForFDS(ctx context.Context, ref FDSResourceRef) (
 		if err != nil {
 			return storage.Commit{}, err
 		}
-		if err := s.CheckModuleRead(ctx, m); err != nil {
+		if err := s.checkModuleReadNotFound(ctx, m); err != nil {
 			return storage.Commit{}, fmt.Errorf("module %s/%s: %w", ref.Owner, ref.Module, err)
 		}
 

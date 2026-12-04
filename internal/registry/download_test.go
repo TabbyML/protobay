@@ -100,9 +100,9 @@ func TestDownloadPrivateAuthz(t *testing.T) {
 	f.upload(t, f.alice, UploadInput{Contents: []UploadContent{content("alice", "secret", weatherProto)}})
 	in := []DownloadInput{{Resource: ResourceRefInput{Owner: "alice", Module: "secret"}}}
 	_, err := f.svc.Download(anonCtx(), in)
-	assertErrIs(t, err, ErrUnauthenticated)
+	assertErrIs(t, err, storage.ErrNotFound)
 	_, err = f.svc.Download(ctxFor(f.bob), in)
-	assertErrIs(t, err, ErrPermissionDenied)
+	assertErrIs(t, err, storage.ErrNotFound)
 	if _, err := f.svc.Download(ctxFor(f.admin), in); err != nil {
 		t.Fatal(err)
 	}

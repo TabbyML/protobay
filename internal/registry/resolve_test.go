@@ -145,9 +145,9 @@ func TestResolvePrivateModuleAuthz(t *testing.T) {
 		{ID: c.ID},
 	} {
 		_, err := f.svc.ResolveResource(anonCtx(), ref)
-		assertErrIs(t, err, ErrUnauthenticated)
+		assertErrIs(t, err, storage.ErrNotFound)
 		_, err = f.svc.ResolveResource(ctxFor(f.bob), ref)
-		assertErrIs(t, err, ErrPermissionDenied)
+		assertErrIs(t, err, storage.ErrNotFound)
 	}
 	for _, u := range []storage.User{f.alice, f.admin} {
 		if got, err := f.svc.ResolveCommit(ctxFor(u), ResourceRefInput{Owner: "alice", Module: "secret"}); err != nil || got.ID != c.ID {

@@ -178,13 +178,13 @@ func TestLabelReadsPrivateAuthz(t *testing.T) {
 	missing := ModuleLabelRefInput{Owner: "alice", Module: "secret", Label: "missing"}
 
 	_, err := f.svc.GetLabels(anonCtx(), []ModuleLabelRefInput{ref})
-	assertErrIs(t, err, ErrUnauthenticated)
+	assertErrIs(t, err, storage.ErrNotFound)
 	_, err = f.svc.GetLabels(ctxFor(f.bob), []ModuleLabelRefInput{missing})
-	assertErrIs(t, err, ErrPermissionDenied)
+	assertErrIs(t, err, storage.ErrNotFound)
 	_, _, err = f.svc.ListLabels(ctxFor(f.bob), ListLabelsInput{Resource: ResourceRefInput{Owner: "alice", Module: "secret"}})
-	assertErrIs(t, err, ErrPermissionDenied)
+	assertErrIs(t, err, storage.ErrNotFound)
 	_, _, err = f.svc.ListLabelHistory(anonCtx(), ListLabelHistoryInput{Label: ref})
-	assertErrIs(t, err, ErrUnauthenticated)
+	assertErrIs(t, err, storage.ErrNotFound)
 	if _, err := f.svc.GetLabels(ctxFor(f.alice), []ModuleLabelRefInput{ref}); err != nil {
 		t.Fatal(err)
 	}

@@ -17,6 +17,9 @@ type ListCommitsInput struct {
 
 // GetCommits resolves each ref to its commit (CommitService.GetCommits) in request order.
 func (s *Service) GetCommits(ctx context.Context, refs []ResourceRefInput) ([]storage.Commit, error) {
+	if err := s.checkAnonymousRead(ctx); err != nil {
+		return nil, err
+	}
 	if len(refs) == 0 {
 		return nil, invalidArgumentf("at least one resource ref is required")
 	}
@@ -34,6 +37,9 @@ func (s *Service) GetCommits(ctx context.Context, refs []ResourceRefInput) ([]st
 // ListCommits lists commits for a resource: all commits of a module, or the
 // single commit a label or commit ref points at.
 func (s *Service) ListCommits(ctx context.Context, in ListCommitsInput) ([]storage.Commit, string, error) {
+	if err := s.checkAnonymousRead(ctx); err != nil {
+		return nil, "", err
+	}
 	if err := validatePageToken(in.Page.Token); err != nil {
 		return nil, "", err
 	}
