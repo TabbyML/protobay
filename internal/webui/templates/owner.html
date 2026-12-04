@@ -3,6 +3,7 @@
 <div class="module-head">
   <h1>{{.Owner.Name}}</h1>
   <div class="badges"><span class="badge">{{if .IsOrg}}organization{{else}}user{{end}}</span></div>
+  {{if .CanManage}}<a class="button owner-settings-link" href="/{{seg .Owner.Name}}/settings">Settings</a>{{end}}
 </div>
 {{if .Owner.Description}}<p class="description">{{.Owner.Description}}</p>{{end}}
 <div class="grid">

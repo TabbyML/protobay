@@ -43,12 +43,15 @@ const (
 
 // HMAC purposes keep tokens of one kind from being replayed as another.
 const (
-	purposeSession     = "session"
-	purposeLoginCSRF   = "login-csrf"
-	purposeLogoutCSRF  = "logout-csrf"
-	purposeTokensCSRF  = "tokens-csrf"
-	purposeOIDCState   = "oidc-state"
-	purposeOAuth2State = "oauth2-state"
+	purposeSession            = "session"
+	purposeLoginCSRF          = "login-csrf"
+	purposeLogoutCSRF         = "logout-csrf"
+	purposeTokensCSRF         = "tokens-csrf"
+	purposeNewCSRF            = "new-csrf"
+	purposeModuleSettingsCSRF = "module-settings-csrf"
+	purposeOrgSettingsCSRF    = "org-settings-csrf"
+	purposeOIDCState          = "oidc-state"
+	purposeOAuth2State        = "oauth2-state"
 )
 
 // session is a verified browser session. It is stateless: the cookie carries
@@ -173,6 +176,21 @@ func (m *sessionManager) logoutCSRFToken(s session) string {
 // tokensCSRFToken is the /settings/tokens form token bound to session s.
 func (m *sessionManager) tokensCSRFToken(s session) string {
 	return m.mac(purposeTokensCSRF, s.Nonce)
+}
+
+// newCSRFToken is the /new form token bound to session s.
+func (m *sessionManager) newCSRFToken(s session) string {
+	return m.mac(purposeNewCSRF, s.Nonce)
+}
+
+// moduleSettingsCSRFToken is the /{owner}/{module}/settings form token bound to session s and moduleID.
+func (m *sessionManager) moduleSettingsCSRFToken(s session, moduleID string) string {
+	return m.mac(purposeModuleSettingsCSRF, s.Nonce+"|"+moduleID)
+}
+
+// orgSettingsCSRFToken is the /{org}/settings form token bound to session s and orgID.
+func (m *sessionManager) orgSettingsCSRFToken(s session, orgID string) string {
+	return m.mac(purposeOrgSettingsCSRF, s.Nonce+"|"+orgID)
 }
 
 // loginCSRFToken is the sign-in form token bound to the login CSRF cookie value.

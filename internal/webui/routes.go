@@ -12,10 +12,9 @@ import (
 )
 
 // routes registers the internal mux (Go 1.22 patterns). Owner names cannot
-// contain "." and "static", "login", "logout", and "settings" are reserved
-// owner names, so these never shadow Connect paths or each other.
+// contain "." and "static", "login", "logout", "settings", and "new" are
+// reserved owner names, so these never shadow Connect paths or each other.
 func (h *Handler) routes() {
-	h.mux.HandleFunc("GET /static/{file}", h.serveStatic)
 	h.mux.HandleFunc("GET /{$}", h.homePage)
 	h.mux.HandleFunc("GET /login", h.loginPage)
 	h.mux.HandleFunc("POST /login", h.loginSubmit)
@@ -25,8 +24,18 @@ func (h *Handler) routes() {
 	h.mux.HandleFunc("GET /settings/tokens", h.tokensPage)
 	h.mux.HandleFunc("POST /settings/tokens", h.tokenCreateSubmit)
 	h.mux.HandleFunc("POST /settings/tokens/revoke", h.tokenRevokeSubmit)
+	h.mux.HandleFunc("GET /new", h.newPage)
+	h.mux.HandleFunc("POST /new", h.newSubmit)
 	h.mux.HandleFunc("GET /{owner}", h.ownerPage)
+	h.mux.HandleFunc("GET /{org}/settings", h.orgSettingsPage)
+	h.mux.HandleFunc("POST /{org}/settings", h.orgSettingsSubmit)
+	h.mux.HandleFunc("POST /{org}/settings/members/add", h.orgMemberAddSubmit)
+	h.mux.HandleFunc("POST /{org}/settings/members/role", h.orgMemberRoleSubmit)
+	h.mux.HandleFunc("POST /{org}/settings/members/remove", h.orgMemberRemoveSubmit)
 	h.mux.HandleFunc("GET /{owner}/{module}", h.modulePage)
+	h.mux.HandleFunc("GET /{owner}/{module}/settings", h.moduleSettingsPage)
+	h.mux.HandleFunc("POST /{owner}/{module}/settings", h.moduleSettingsSubmit)
+	h.mux.HandleFunc("POST /{owner}/{module}/settings/delete", h.moduleDeleteSubmit)
 	h.mux.HandleFunc("GET /{owner}/{module}/commits", h.commitsPage)
 	h.mux.HandleFunc("GET /{owner}/{module}/labels", h.labelsPage)
 	h.mux.HandleFunc("GET /{owner}/{module}/labels/{label}", h.labelHistoryPage)
@@ -60,7 +69,12 @@ func (h *Handler) serveOAuth2(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) serveStatic(w http.ResponseWriter, r *http.Request) {
-	a, ok := h.assets[r.PathValue("file")]
+	file := strings.TrimPrefix(r.URL.Path, "/static/")
+	if file == "" || strings.Contains(file, "/") {
+		h.renderError(w, r, http.StatusNotFound)
+		return
+	}
+	a, ok := h.assets[file]
 	if !ok {
 		h.renderError(w, r, http.StatusNotFound)
 		return

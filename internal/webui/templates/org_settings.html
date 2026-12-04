@@ -1,0 +1,78 @@
+{{define "content"}}
+<nav class="crumbs"><a href="/">home</a> / <a href="/{{seg .Org.Name}}">{{.Org.Name}}</a> / settings</nav>
+<div class="module-head">
+  <h1>{{.Org.Name}} · Settings</h1>
+  <div class="badges"><span class="badge">organization</span></div>
+</div>
+
+<section class="settings-section" id="org-profile">
+  <h2>Profile</h2>
+  {{if .Saved}}<p class="notice" role="status">{{.Saved}}</p>{{end}}
+  {{if .Error}}<p class="alert" role="alert">{{.Error}}</p>{{end}}
+  <form method="post" action="/{{seg .Org.Name}}/settings" class="auth-form">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <label for="org-description">Description</label>
+    <textarea id="org-description" name="description" maxlength="1000">{{.Description}}</textarea>
+    <button type="submit" class="button primary">Save changes</button>
+  </form>
+</section>
+
+<section class="settings-section" id="org-members">
+  <h2>Members</h2>
+  {{if .MemberError}}<p class="alert" role="alert">{{.MemberError}}</p>{{end}}
+  {{if .Members}}
+  <div class="scroll">
+    <table class="table" id="org-member-list">
+      <thead>
+        <tr>
+          <th>User</th>
+          <th>Role</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Members}}
+        <tr>
+          <td><a href="/{{seg .Username}}">{{.Username}}</a></td>
+          <td>{{.Role}}</td>
+          <td>
+            <div class="member-actions">
+              <form method="post" action="/{{seg $.Org.Name}}/settings/members/role" class="member-role-form">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <input type="hidden" name="username" value="{{.Username}}">
+                <select name="role" aria-label="Role for {{.Username}}">
+                  <option value="member"{{if eq .Role "member"}} selected{{end}}>member</option>
+                  <option value="owner"{{if eq .Role "owner"}} selected{{end}}>owner</option>
+                </select>
+                <button type="submit" class="button">Update</button>
+              </form>
+              <form method="post" action="/{{seg $.Org.Name}}/settings/members/remove" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <input type="hidden" name="username" value="{{.Username}}">
+                <button type="submit" class="button danger">Remove</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="muted">No members.</p>
+  {{end}}
+
+  <h3>Add member</h3>
+  <form method="post" action="/{{seg .Org.Name}}/settings/members/add" class="auth-form member-add-form">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <label for="member-username">Username</label>
+    <input id="member-username" name="username" type="text" required autocapitalize="none" spellcheck="false" placeholder="e.g. bob" value="{{.AddUsername}}">
+    <label for="member-role">Role</label>
+    <select id="member-role" name="role">
+      <option value="member"{{if ne .AddRole "owner"}} selected{{end}}>member</option>
+      <option value="owner"{{if eq .AddRole "owner"}} selected{{end}}>owner</option>
+    </select>
+    <button type="submit" class="button primary">Add member</button>
+  </form>
+</section>
+{{end}}

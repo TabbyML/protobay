@@ -16,6 +16,7 @@
   <a href="/{{seg .Owner}}/{{seg .Name}}/commits"{{if eq .Tab "commits"}} class="active" aria-current="page"{{end}}>Commits</a>
   <a href="/{{seg .Owner}}/{{seg .Name}}/labels"{{if eq .Tab "labels"}} class="active" aria-current="page"{{end}}>Labels</a>
   <a href="/{{seg .Owner}}/{{seg .Name}}/deps/{{seg .Ref}}"{{if eq .Tab "deps"}} class="active" aria-current="page"{{end}}>Dependencies</a>
+  {{if .CanWrite}}<a href="/{{seg .Owner}}/{{seg .Name}}/settings"{{if eq .Tab "settings"}} class="active" aria-current="page"{{end}}>Settings</a>{{end}}
 </nav>
 {{end}}
 

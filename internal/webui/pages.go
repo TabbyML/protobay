@@ -161,10 +161,11 @@ type memberRow struct {
 }
 
 type ownerData struct {
-	Owner   storage.Owner
-	IsOrg   bool
-	Modules []moduleRow
-	Members []memberRow
+	Owner     storage.Owner
+	IsOrg     bool
+	CanManage bool
+	Modules   []moduleRow
+	Members   []memberRow
 }
 
 func (h *Handler) ownerPage(w http.ResponseWriter, r *http.Request) {
@@ -206,12 +207,20 @@ func (h *Handler) ownerPage(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, r, err)
 			return
 		}
+		p := auth.FromContext(ctx)
+		var role storage.OrgRole
 		for _, m := range members {
-			role := "member"
-			if m.Role == storage.OrgRoleOwner {
-				role = "owner"
+			if p.Authenticated() && m.UserID == p.UserID {
+				role = m.Role
 			}
-			data.Members = append(data.Members, memberRow{Username: m.Username, Role: role})
+			roleName := "member"
+			if m.Role == storage.OrgRoleOwner {
+				roleName = "owner"
+			}
+			data.Members = append(data.Members, memberRow{Username: m.Username, Role: roleName})
+		}
+		if p.Authenticated() {
+			data.CanManage = auth.CanManageOrg(p, role) == nil
 		}
 	}
 	h.render(w, r, http.StatusOK, "owner", data.Owner.Name, data)
@@ -230,7 +239,8 @@ type moduleHeader struct {
 	DefaultLabel string
 	Tab          string
 	// Ref is the label or commit the Docs/Files/Deps tabs link to.
-	Ref string
+	Ref      string
+	CanWrite bool
 }
 
 // loadModule resolves {owner}/{module} with a read check (via GetModules).
@@ -249,6 +259,8 @@ func (h *Handler) loadModule(r *http.Request, tab string) (storage.Module, modul
 	if ref == "" {
 		ref = m.DefaultLabelName
 	}
+	p := auth.FromContext(ctx)
+	canWrite := p.Authenticated() && h.reg.CheckModuleWrite(ctx, m) == nil
 	return m, moduleHeader{
 		Owner:        owner.Name,
 		Name:         m.Name,
@@ -259,6 +271,7 @@ func (h *Handler) loadModule(r *http.Request, tab string) (storage.Module, modul
 		DefaultLabel: m.DefaultLabelName,
 		Tab:          tab,
 		Ref:          ref,
+		CanWrite:     canWrite,
 	}, nil
 }
 

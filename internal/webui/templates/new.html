@@ -1,0 +1,63 @@
+{{define "content"}}
+<nav class="crumbs"><a href="/">home</a> / new</nav>
+<h1>Create</h1>
+<p class="muted">Create a new Protobuf module or organization.</p>
+
+<div class="manage-grid">
+  <section class="manage-card" id="create-module">
+    <h2>New module</h2>
+    {{if .ModuleError}}<p class="alert" role="alert">{{.ModuleError}}</p>{{end}}
+    <form method="post" action="/new" class="auth-form">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="kind" value="module">
+
+      <label for="module-owner">Owner</label>
+      <select id="module-owner" name="owner" required>
+        {{range .WritableOwners}}
+        <option value="{{.}}"{{if eq . $.ModuleOwner}} selected{{end}}>{{.}}</option>
+        {{end}}
+      </select>
+
+      <label for="module-name">Module name</label>
+      <input id="module-name" name="name" type="text" required minlength="2" maxlength="100" pattern="[a-z0-9][a-z0-9_-]{1,99}" autocapitalize="none" spellcheck="false" placeholder="e.g. weather" value="{{.ModuleName}}">
+      <p class="field-hint">Lowercase letters, digits, hyphens, and underscores (2–100 characters).</p>
+
+      <label for="module-description">Description <span class="muted">(optional)</span></label>
+      <textarea id="module-description" name="description" maxlength="1000" placeholder="Short summary of this module">{{.ModuleDescription}}</textarea>
+
+      <label for="module-visibility">Visibility</label>
+      <select id="module-visibility" name="visibility">
+        <option value="private"{{if ne .ModuleVisibility "public"}} selected{{end}}>Private</option>
+        {{if .PublicRestricted}}
+        <option value="public" disabled>Public (administrators only)</option>
+        {{else}}
+        <option value="public"{{if eq .ModuleVisibility "public"}} selected{{end}}>Public</option>
+        {{end}}
+      </select>
+      {{if .PublicRestricted}}
+      <p class="field-hint" id="public-restricted-note">Public modules can only be created by site administrators.</p>
+      {{end}}
+
+      <button type="submit" class="button primary">Create module</button>
+    </form>
+  </section>
+
+  <section class="manage-card" id="create-org">
+    <h2>New organization</h2>
+    {{if .OrgError}}<p class="alert" role="alert">{{.OrgError}}</p>{{end}}
+    <form method="post" action="/new" class="auth-form">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="kind" value="org">
+
+      <label for="org-name">Organization name</label>
+      <input id="org-name" name="name" type="text" required minlength="2" maxlength="48" pattern="[a-z0-9][a-z0-9-]{1,47}" autocapitalize="none" spellcheck="false" placeholder="e.g. acme" value="{{.OrgName}}">
+      <p class="field-hint">Lowercase letters, digits, and hyphens (2–48 characters).</p>
+
+      <label for="org-description">Description <span class="muted">(optional)</span></label>
+      <textarea id="org-description" name="description" maxlength="1000" placeholder="What does this organization publish?">{{.OrgDescription}}</textarea>
+
+      <button type="submit" class="button primary">Create organization</button>
+    </form>
+  </section>
+</div>
+{{end}}
