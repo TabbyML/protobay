@@ -2,6 +2,16 @@
 {{template "module_header" .Header}}
 <h2>Commits</h2>
 {{if .Commits}}
+<form class="compare-form" id="compare-form" action="/{{seg .Header.Owner}}/{{seg .Header.Name}}/compare" method="get">
+  <label for="compare-base">Compare</label>
+  <input id="compare-base" name="base" type="text" placeholder="Base ref (label or commit)" list="compare-commit-refs" required>
+  <span class="muted">…</span>
+  <input id="compare-head" name="head" type="text" placeholder="Head ref (label or commit)" list="compare-commit-refs" required>
+  <button type="submit" class="button">Compare</button>
+  <datalist id="compare-commit-refs">
+    {{range .Commits}}<option value="{{.ID}}">{{shortID .ID}}</option>{{end}}
+  </datalist>
+</form>
 <div class="scroll">
 <table class="table" id="commit-list">
   <thead><tr><th>Commit</th><th>B5 digest</th><th>Author</th><th>Created</th><th>Labels</th></tr></thead>
@@ -9,6 +19,7 @@
   {{range .Commits}}
   <tr>
     <td><a href="/{{seg $.Header.Owner}}/{{seg $.Header.Name}}/files/{{.ID}}"><code>{{shortID .ID}}</code></a>
+      · <a href="/{{seg $.Header.Owner}}/{{seg $.Header.Name}}/commits/{{.ID}}/diff">Diff</a>
       · <a href="/{{seg $.Header.Owner}}/{{seg $.Header.Name}}/docs/{{.ID}}">docs</a></td>
     <td><code class="digest" title="{{b5 .B5}}">{{shortB5 .B5}}</code></td>
     <td>{{.Author}}</td>

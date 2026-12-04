@@ -2,6 +2,16 @@
 {{template "module_header" .Header}}
 <h2>Labels</h2>
 {{if .Labels}}
+<form class="compare-form" id="compare-form" action="/{{seg .Header.Owner}}/{{seg .Header.Name}}/compare" method="get">
+  <label for="compare-base">Compare</label>
+  <input id="compare-base" name="base" type="text" placeholder="Base label or commit" list="compare-label-refs" required>
+  <span class="muted">…</span>
+  <input id="compare-head" name="head" type="text" placeholder="Head label or commit" list="compare-label-refs" required>
+  <button type="submit" class="button">Compare</button>
+  <datalist id="compare-label-refs">
+    {{range .Labels}}<option value="{{.Name}}">{{.Name}}</option>{{end}}
+  </datalist>
+</form>
 <table class="table" id="label-list">
   <thead><tr><th>Label</th><th>Commit</th><th>Updated</th><th></th></tr></thead>
   <tbody>
@@ -12,7 +22,9 @@
       {{if .Archived}}<span class="badge warn">archived</span>{{end}}</td>
     <td><a href="/{{seg $.Header.Owner}}/{{seg $.Header.Name}}/files/{{.CommitID}}"><code>{{shortID .CommitID}}</code></a></td>
     <td>{{.Updated}}</td>
-    <td><a href="/{{seg $.Header.Owner}}/{{seg $.Header.Name}}/docs/{{seg .Name}}">docs</a></td>
+    <td><a href="/{{seg $.Header.Owner}}/{{seg $.Header.Name}}/docs/{{seg .Name}}">docs</a>
+      {{if and $.Header.DefaultLabel (not .Default)}}· <a href="/{{seg $.Header.Owner}}/{{seg $.Header.Name}}/compare/{{seg .Name}}...{{seg $.Header.DefaultLabel}}">compare with {{$.Header.DefaultLabel}}</a>
+      {{else}}· <a href="/{{seg $.Header.Owner}}/{{seg $.Header.Name}}/commits/{{.CommitID}}/diff">diff</a>{{end}}</td>
   </tr>
   {{end}}
   </tbody>
