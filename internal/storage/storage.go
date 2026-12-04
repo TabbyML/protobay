@@ -386,6 +386,19 @@ type MetadataStore interface {
 	// by (Registry, CommitID).
 	ListCommitExternalDeps(ctx context.Context, commitID string) ([]ExternalDep, error)
 
+	// T039: push webhooks.
+	CreateWebhook(ctx context.Context, w Webhook) error
+	GetWebhook(ctx context.Context, id string) (Webhook, error)
+	// ListWebhooks returns webhooks owned by ownerID ordered by created_at, id.
+	// When moduleID is non-empty, only webhooks scoped to that module are returned.
+	ListWebhooks(ctx context.Context, ownerID, moduleID string) ([]Webhook, error)
+	DeleteWebhook(ctx context.Context, id string) error
+	// ListMatchingWebhooks returns active webhooks owned by ownerID that apply
+	// to moduleID (owner-wide webhooks with empty ModuleID, plus module-scoped
+	// webhooks matching moduleID when moduleID is non-empty) and subscribe to
+	// event, ordered by created_at, id.
+	ListMatchingWebhooks(ctx context.Context, ownerID, moduleID, event string) ([]Webhook, error)
+
 	// WithTx runs fn in one write transaction (BEGIN IMMEDIATE). Nested calls reuse the tx.
 	WithTx(ctx context.Context, fn func(tx MetadataStore) error) error
 	Ping(ctx context.Context) error
@@ -452,4 +465,37 @@ type DeviceAuthorization struct {
 	CreateTime     time.Time
 	ExpireTime     time.Time
 	LastPollTime   *time.Time
+}
+
+// T039: webhook event names.
+const (
+	WebhookEventCommitPushed = "commit.pushed"
+	WebhookEventLabelUpdated = "label.updated"
+)
+
+// T039: Webhook is a push webhook subscription owned by a user or organization,
+// optionally scoped to a single module.
+type Webhook struct {
+	ID        string
+	OwnerID   string
+	ModuleID  string // empty = owner-wide (all modules of OwnerID)
+	URL       string
+	Secret    string
+	Events    string // comma-separated, e.g. "commit.pushed,label.updated"
+	Active    bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// WebhookHasEvent reports whether the comma-separated events list contains event.
+func WebhookHasEvent(events, event string) bool {
+	if event == "" {
+		return false
+	}
+	for _, part := range strings.Split(events, ",") {
+		if strings.TrimSpace(part) == event {
+			return true
+		}
+	}
+	return false
 }

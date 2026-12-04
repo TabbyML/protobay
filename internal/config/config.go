@@ -41,6 +41,8 @@ type Config struct {
 	Log      Log      `yaml:"log"`
 	// T014:
 	WebUI WebUI `yaml:"webui"`
+	// T039:
+	Webhooks Webhooks `yaml:"webhooks"`
 }
 
 type Server struct {
@@ -266,6 +268,12 @@ type WebUI struct {
 // T016: MinSessionSecretBytes is the minimum length of webui.session_secret.
 const MinSessionSecretBytes = 32
 
+// T039: Webhooks configures asynchronous push webhook delivery.
+type Webhooks struct {
+	AllowPrivateIPs bool     `yaml:"allow_private_ips"`
+	Timeout         Duration `yaml:"timeout"`
+}
+
 type Log struct {
 	Level  string `yaml:"level"`
 	Format string `yaml:"format"`
@@ -346,6 +354,11 @@ func Default() Config {
 			Title:   "protobay",
 			// T016:
 			SessionTTL: Duration(12 * time.Hour),
+		},
+		// T039:
+		Webhooks: Webhooks{
+			AllowPrivateIPs: false,
+			Timeout:         Duration(10 * time.Second),
 		},
 	}
 }
@@ -498,6 +511,10 @@ func (c Config) Validate() error {
 	if c.WebUI.SessionSecret != "" && len(c.WebUI.SessionSecret) < MinSessionSecretBytes {
 		return fmt.Errorf("config: webui.session_secret must be at least %d bytes", MinSessionSecretBytes)
 	}
+	// T039:
+	if c.Webhooks.Timeout <= 0 {
+		return errors.New("config: webhooks.timeout must be positive")
+	}
 	switch c.Log.Level {
 	case "debug", "info", "warn", "error":
 	default:
@@ -588,6 +605,9 @@ func applyEnv(cfg *Config) error {
 		envInt64(&cfg.Registry.Upstreams.MaxCommitBytes, "PROTOBAY_REGISTRY_UPSTREAMS_MAX_COMMIT_BYTES"),
 		envInt(&cfg.Registry.Upstreams.MaxDepDepth, "PROTOBAY_REGISTRY_UPSTREAMS_MAX_DEP_DEPTH"),
 		envBool(&cfg.Registry.Upstreams.Offline, "PROTOBAY_REGISTRY_UPSTREAMS_OFFLINE"),
+		// T039:
+		envBool(&cfg.Webhooks.AllowPrivateIPs, "PROTOBAY_WEBHOOKS_ALLOW_PRIVATE_IPS"),
+		envDuration(&cfg.Webhooks.Timeout, "PROTOBAY_WEBHOOKS_TIMEOUT"),
 	} {
 		if override != nil {
 			return override

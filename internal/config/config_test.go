@@ -1450,3 +1450,48 @@ server:
 		t.Fatal("Load accepted invalid PROTOBAY_SERVER_METRICS_ENABLED")
 	}
 }
+
+func TestWebhooksConfig(t *testing.T) {
+	def := Default()
+	if def.Webhooks.AllowPrivateIPs {
+		t.Error("default webhooks.allow_private_ips = true, want false")
+	}
+	if got, want := time.Duration(def.Webhooks.Timeout), 10*time.Second; got != want {
+		t.Errorf("default webhooks.timeout = %s, want %s", got, want)
+	}
+
+	path := writeConfig(t, `
+webhooks:
+  allow_private_ips: true
+  timeout: 5s
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load yaml: %v", err)
+	}
+	if !cfg.Webhooks.AllowPrivateIPs {
+		t.Error("yaml webhooks.allow_private_ips = false, want true")
+	}
+	if got, want := time.Duration(cfg.Webhooks.Timeout), 5*time.Second; got != want {
+		t.Errorf("yaml webhooks.timeout = %s, want %s", got, want)
+	}
+
+	t.Setenv("PROTOBAY_WEBHOOKS_ALLOW_PRIVATE_IPS", "false")
+	t.Setenv("PROTOBAY_WEBHOOKS_TIMEOUT", "15s")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("Load env override: %v", err)
+	}
+	if cfg.Webhooks.AllowPrivateIPs {
+		t.Error("env webhooks.allow_private_ips = true, want false")
+	}
+	if got, want := time.Duration(cfg.Webhooks.Timeout), 15*time.Second; got != want {
+		t.Errorf("env webhooks.timeout = %s, want %s", got, want)
+	}
+
+	bad := Default()
+	bad.Webhooks.Timeout = 0
+	if err := bad.Validate(); err == nil {
+		t.Fatal("Validate accepted zero webhooks.timeout")
+	}
+}

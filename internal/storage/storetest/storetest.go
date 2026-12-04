@@ -67,6 +67,8 @@ func Run(t *testing.T, newStore NewStoreFunc) {
 		{"DeviceAuthorizations", testDeviceAuthorizations},
 		// External identities.
 		{"ExternalIdentities", testExternalIdentities},
+		// Webhooks.
+		{"Webhooks", testWebhooks},
 		// Transactions and lifecycle.
 		{"WithTxCommitAndNestedReuse", testWithTxCommitAndNestedReuse},
 		{"WithTxRollback", testWithTxRollback},

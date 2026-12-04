@@ -34,6 +34,7 @@ import (
 	"github.com/TabbyML/protobay/internal/storage/postgres"
 	"github.com/TabbyML/protobay/internal/storage/sqlite"
 	"github.com/TabbyML/protobay/internal/upstream"
+	"github.com/TabbyML/protobay/internal/webhooks"
 	"github.com/TabbyML/protobay/internal/webui"
 	"github.com/TabbyML/protobay/internal/writethrottle"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -51,6 +52,7 @@ Commands:
   user     manage users (user create|list|set-password|deactivate|activate|delete|reap)
   token    manage access tokens (token create|list|revoke)
   org      manage organizations (org create <name>, org member add|remove|list)
+  webhook  manage push webhooks (webhook create|list|delete)
   blob     manage content-addressed blobs (blob gc [--dry-run] [--grace <duration>] [--yes])
   version  print the version
 `
@@ -141,6 +143,8 @@ func (c cli) run(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		return c.runToken(ctx, args[1:], stdout, stderr)
 	case "org":
 		return c.runOrg(ctx, args[1:], stdout, stderr)
+	case "webhook":
+		return c.runWebhook(ctx, args[1:], stdout, stderr)
 	case "blob":
 		return c.runBlob(ctx, args[1:], stdout, stderr)
 	case "version":
@@ -200,7 +204,22 @@ func (c cli) runServe(ctx context.Context, args []string, stderr io.Writer) int 
 		srv.SetMetricsHandler(regMetrics.Handler())
 	}
 
-	if err := wireServices(ctx, srv, cfg, meta, blobs, regMetrics, logger); err != nil {
+	// T039: asynchronous push webhook dispatcher. Drain queued deliveries on
+	// shutdown before deferred meta.Close() runs.
+	webhookDispatcher := webhooks.NewDispatcher(meta, webhooks.Options{
+		AllowPrivateIPs: cfg.Webhooks.AllowPrivateIPs,
+		Timeout:         time.Duration(cfg.Webhooks.Timeout),
+		Logger:          logger,
+	})
+	defer func() {
+		drainCtx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.Server.ShutdownTimeout))
+		defer cancel()
+		if err := webhookDispatcher.Close(drainCtx); err != nil {
+			logger.Warn("webhook dispatcher shutdown did not finish draining", "error", err)
+		}
+	}()
+
+	if err := wireServices(ctx, srv, cfg, meta, blobs, regMetrics, webhookDispatcher, logger); err != nil {
 		logger.Error("failed to initialize auth services", "error", err)
 		return 1
 	}
@@ -283,7 +302,7 @@ func blobRoot(cfg config.Storage) string {
 // constructs the registry service, and registers ConnectRPC services with the
 // auth interceptor and request size limit plus the /api/v1/ JSON API, and the
 // Web UI at "/" when webui.enabled.
-func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, meta storage.MetadataStore, blobs storage.BlobStore, regMetrics *metrics.Registry, logger *slog.Logger) error {
+func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, meta storage.MetadataStore, blobs storage.BlobStore, regMetrics *metrics.Registry, webhookEmitter registry.WebhookEmitter, logger *slog.Logger) error {
 	if cfg.Auth.AdminToken != "" {
 		if _, err := auth.EnsureAdmin(ctx, meta, cfg.Auth.AdminUsername); err != nil {
 			return err
@@ -319,6 +338,7 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 		WriteThrottle:          writeThrottle,
 		RestrictPublicToAdmins: cfg.Registry.RestrictPublicToAdmins,
 		ExternalFetcher:        extFetcher,
+		Webhooks:               webhookEmitter,
 		Logger:                 logger,
 		Quotas: registry.Quotas{
 			MaxModulesPerUser:     cfg.Registry.Quotas.MaxModulesPerUser,

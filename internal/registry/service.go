@@ -15,8 +15,15 @@ import (
 	"github.com/TabbyML/protobay/internal/auth"
 	"github.com/TabbyML/protobay/internal/digest"
 	"github.com/TabbyML/protobay/internal/storage"
+	"github.com/TabbyML/protobay/internal/webhooks"
 	"github.com/TabbyML/protobay/internal/writethrottle"
 )
+
+// WebhookEmitter receives domain events for asynchronous push webhook delivery (T039).
+// Implemented by *webhooks.Dispatcher.
+type WebhookEmitter interface {
+	Emit(ev webhooks.Event) bool
+}
 
 // Compiler is implemented by internal/compiler (T007). files = the module's files,
 // deps = files of all transitive dep commits. Returns a descriptive error on compile failure.
@@ -57,6 +64,9 @@ type Options struct {
 	// ExternalFetcher resolves and caches external cross-registry dependencies
 	// (T023). Nil disables cross-registry dependency resolution.
 	ExternalFetcher ExternalFetcher
+	// Webhooks receives commit.pushed and label.updated events asynchronously (T039).
+	// Nil disables webhook emission.
+	Webhooks WebhookEmitter
 	// Logger receives structured audit logs for mutating governance actions.
 	// Nil falls back to slog.Default().
 	Logger *slog.Logger

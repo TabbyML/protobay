@@ -70,8 +70,8 @@ func TestMigrateUpgradesPhase1Database(t *testing.T) {
 		versions = append(versions, v)
 	}
 	rows.Close()
-	if !reflect.DeepEqual(versions, []int{1, 2, 3, 4, 5, 6, 7, 8, 9}) {
-		t.Fatalf("versions = %v, want [1 2 3 4 5 6 7 8 9]", versions)
+	if !reflect.DeepEqual(versions, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}) {
+		t.Fatalf("versions = %v, want [1 2 3 4 5 6 7 8 9 10]", versions)
 	}
 	u, err := s.GetUserByUsername(ctx, "alice")
 	if err != nil || !u.Admin {
