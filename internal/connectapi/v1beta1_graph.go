@@ -28,9 +28,9 @@ func NewV1Beta1GraphHandler(svc *registry.Service, logger *slog.Logger) *V1Beta1
 	return &V1Beta1GraphHandler{svc: svc, logger: logger}
 }
 
-// GetGraph returns the dependency graph with nodes in this registry
-// (registry = public_host). Refs naming another registry are InvalidArgument
-// (federation is not supported).
+// GetGraph returns the dependency graph including both local commits
+// (registry = public_host) and cached external dependency commits (with each
+// commit's upstream registry). Requested root refs must name this registry.
 func (h *V1Beta1GraphHandler) GetGraph(
 	ctx context.Context,
 	req *connect.Request[modulev1beta1.GetGraphRequest],
@@ -52,16 +52,31 @@ func (h *V1Beta1GraphHandler) GetGraph(
 		return nil, toConnectError(ctx, h.logger, err)
 	}
 	out := &modulev1beta1.Graph{
-		Commits: make([]*modulev1beta1.Graph_Commit, len(g.Commits)),
+		Commits: make([]*modulev1beta1.Graph_Commit, 0, len(g.Commits)+len(g.ExternalCommits)),
 		Edges:   make([]*modulev1beta1.Graph_Edge, len(g.Edges)),
 	}
-	for i, c := range g.Commits {
-		out.Commits[i] = &modulev1beta1.Graph_Commit{Commit: v1beta1CommitToProto(c, digestType), Registry: host}
+	for _, c := range g.Commits {
+		out.Commits = append(out.Commits, &modulev1beta1.Graph_Commit{
+			Commit:   v1beta1CommitToProto(c, digestType),
+			Registry: host,
+		})
+	}
+	for _, ext := range g.ExternalCommits {
+		out.Commits = append(out.Commits, &modulev1beta1.Graph_Commit{
+			Commit:   v1beta1ExternalCommitToProto(ext),
+			Registry: ext.Registry,
+		})
+	}
+	regOf := func(r string) string {
+		if r == "" {
+			return host
+		}
+		return r
 	}
 	for i, e := range g.Edges {
 		out.Edges[i] = &modulev1beta1.Graph_Edge{
-			FromNode: &modulev1beta1.Graph_Node{CommitId: e.FromCommitID, Registry: host},
-			ToNode:   &modulev1beta1.Graph_Node{CommitId: e.ToCommitID, Registry: host},
+			FromNode: &modulev1beta1.Graph_Node{CommitId: e.FromCommitID, Registry: regOf(e.FromRegistry)},
+			ToNode:   &modulev1beta1.Graph_Node{CommitId: e.ToCommitID, Registry: regOf(e.ToRegistry)},
 		}
 	}
 	return connect.NewResponse(&modulev1beta1.GetGraphResponse{Graph: out}), nil

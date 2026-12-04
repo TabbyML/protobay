@@ -68,4 +68,8 @@ func Register(mux Mux, deps Dependencies, opts ...connect.HandlerOption) {
 	if deps.Registry != nil {
 		mux.Handle(ownerv1connect.NewOrganizationServiceHandler(NewOrganizationHandler(deps.Registry, deps.Logger), opts...))
 	}
+	// T023: buf.registry.module.v1beta1.UploadService (cross-registry uploads)
+	if deps.Registry != nil {
+		mux.Handle(modulev1beta1connect.NewUploadServiceHandler(NewV1Beta1UploadHandler(deps.Registry, deps.Logger), opts...))
+	}
 }

@@ -47,6 +47,27 @@ func v1beta1CommitsToProto(commits []storage.Commit, t modulev1beta1.DigestType)
 	return out
 }
 
+// v1beta1ExternalCommitToProto renders a cached external commit with its B5 digest.
+func v1beta1ExternalCommitToProto(c storage.ExternalCommit) *modulev1beta1.Commit {
+	return &modulev1beta1.Commit{
+		Id:         c.CommitID,
+		CreateTime: timeToProto(c.CreateTime),
+		Digest:     &modulev1beta1.Digest{Type: modulev1beta1.DigestType_DIGEST_TYPE_B5, Value: c.B5Digest},
+	}
+}
+
+func v1beta1ScopedLabelRefsFromProto(refs []*modulev1beta1.ScopedLabelRef) []registry.LabelRefInput {
+	out := make([]registry.LabelRefInput, len(refs))
+	for i, ref := range refs {
+		if ref.HasId() {
+			out[i] = registry.LabelRefInput{ID: ref.GetId()}
+		} else {
+			out[i] = registry.LabelRefInput{Name: ref.GetName()}
+		}
+	}
+	return out
+}
+
 func v1beta1ModuleRefFromProto(ref *modulev1beta1.ModuleRef) registry.ModuleRefInput {
 	if ref == nil {
 		return registry.ModuleRefInput{}

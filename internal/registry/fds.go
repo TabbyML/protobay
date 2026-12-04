@@ -60,6 +60,47 @@ func (s *Service) GetFileDescriptorSet(ctx context.Context, ref FDSResourceRef, 
 		depFiles = append(depFiles, df...)
 	}
 
+	// T023: load cached external dependency .proto files from BlobStore (0 network calls).
+	seenExt := make(map[externalCommitKey]struct{})
+	var loadExtFiles func(reg, commitID string) error
+	loadExtFiles = func(reg, commitID string) error {
+		k := externalCommitKey{registry: normalizeRegistry(reg), commitID: commitID}
+		if _, ok := seenExt[k]; ok {
+			return nil
+		}
+		seenExt[k] = struct{}{}
+		_, extFiles, transDeps, err := s.meta.GetExternalCommit(ctx, k.registry, k.commitID)
+		if err != nil {
+			return fmt.Errorf("external dep commit %s: %w", k, err)
+		}
+		for _, f := range extFiles {
+			if f.Type != storage.FileTypeProto {
+				continue
+			}
+			content, err := s.blobs.Get(ctx, hex.EncodeToString(f.Digest))
+			if err != nil {
+				return fmt.Errorf("external dep commit %s file %s: %w", k, f.Path, err)
+			}
+			depFiles = append(depFiles, digest.File{Path: f.Path, Content: content})
+		}
+		for _, td := range transDeps {
+			if err := loadExtFiles(td.Registry, td.CommitID); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	extDeps, err := s.meta.ListCommitExternalDeps(ctx, c.ID)
+	if err != nil {
+		return nil, storage.Commit{}, fmt.Errorf("commit %s external deps: %w", c.ID, err)
+	}
+	for _, ed := range extDeps {
+		if err := loadExtFiles(ed.Registry, ed.CommitID); err != nil {
+			return nil, storage.Commit{}, err
+		}
+	}
+
 	comp, ok := s.opts.Compiler.(fdsCompiler)
 	if !ok {
 		comp = compiler.New()

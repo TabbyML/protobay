@@ -22,6 +22,12 @@ type Compiler interface {
 	Validate(ctx context.Context, files, deps []digest.File) error
 }
 
+// ExternalFetcher resolves, B5-verifies, and caches commits from allowed
+// upstream BSR-compatible registries (T023). Implemented by *upstream.Fetcher.
+type ExternalFetcher interface {
+	FetchCommit(ctx context.Context, registry, commitID string) (storage.ExternalCommit, []storage.ExternalCommitFile, []storage.ExternalDep, error)
+}
+
 // Quotas configures per-account resource limits for user-owned resources (T026).
 // Zero values disable the corresponding limit (unlimited). Organization-owned
 // resources are not subject to user quotas.
@@ -46,6 +52,9 @@ type Options struct {
 	// RestrictPublicToAdmins limits creating public modules or changing a
 	// module's visibility to public to admin principals (T032).
 	RestrictPublicToAdmins bool
+	// ExternalFetcher resolves and caches external cross-registry dependencies
+	// (T023). Nil disables cross-registry dependency resolution.
+	ExternalFetcher ExternalFetcher
 }
 
 // Service is the registry domain service.

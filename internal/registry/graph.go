@@ -8,17 +8,24 @@ import (
 )
 
 // GraphEdge is a direct dependency edge between two commits of a Graph.
+// Empty FromRegistry or ToRegistry denotes the local registry.
 type GraphEdge struct {
 	FromCommitID string
 	ToCommitID   string
+	FromRegistry string
+	ToRegistry   string
 }
 
-// Graph is the dependency graph of a set of resolved commits (§7.3).
+// Graph is the dependency graph of a set of resolved commits (§7.3, T023).
 type Graph struct {
-	// Commits holds the resolved commits (request order) followed by their
-	// transitive deps (per root, sorted by commit ID), each exactly once.
+	// Commits holds the resolved local commits (request order) followed by their
+	// transitive local deps (per root, sorted by commit ID), each exactly once.
 	Commits []storage.Commit
-	// Edges holds one edge per direct dependency of every commit in Commits.
+	// ExternalCommits holds deduplicated cached external commits referenced by
+	// any commit in Commits, sorted by (Registry, CommitID).
+	ExternalCommits []storage.ExternalCommit
+	// Edges holds one edge per direct dependency (local->local, local->external,
+	// and external->external) of every commit in Commits and ExternalCommits.
 	Edges []GraphEdge
 }
 
@@ -78,10 +85,75 @@ func (s *Service) GetGraph(ctx context.Context, refs []ResourceRefInput) (Graph,
 			add(c)
 		}
 	}
+	seenEdges := make(map[GraphEdge]struct{})
+	addEdge := func(e GraphEdge) {
+		if _, ok := seenEdges[e]; ok {
+			return
+		}
+		seenEdges[e] = struct{}{}
+		g.Edges = append(g.Edges, e)
+	}
+
+	extByKey := make(map[externalCommitKey]storage.ExternalCommit)
+	extDepsByKey := make(map[externalCommitKey][]storage.ExternalDep)
+	var loadExt func(reg, commitID string) error
+	loadExt = func(reg, commitID string) error {
+		k := externalCommitKey{registry: normalizeRegistry(reg), commitID: commitID}
+		if _, ok := extByKey[k]; ok {
+			return nil
+		}
+		ec, _, deps, err := s.meta.GetExternalCommit(ctx, k.registry, k.commitID)
+		if err != nil {
+			return fmt.Errorf("external dep commit %s: %w", k, err)
+		}
+		extByKey[k] = ec
+		extDepsByKey[k] = deps
+		for _, td := range deps {
+			if err := loadExt(td.Registry, td.CommitID); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
 	for _, c := range g.Commits {
 		for _, dep := range c.Deps {
 			if dep.Direct {
-				g.Edges = append(g.Edges, GraphEdge{FromCommitID: c.ID, ToCommitID: dep.CommitID})
+				addEdge(GraphEdge{FromCommitID: c.ID, ToCommitID: dep.CommitID})
+			}
+		}
+		extDeps, err := s.meta.ListCommitExternalDeps(ctx, c.ID)
+		if err != nil {
+			return Graph{}, fmt.Errorf("external deps of commit %s: %w", c.ID, err)
+		}
+		for _, ed := range extDeps {
+			if err := loadExt(ed.Registry, ed.CommitID); err != nil {
+				return Graph{}, err
+			}
+			if ed.Direct {
+				addEdge(GraphEdge{
+					FromCommitID: c.ID,
+					ToCommitID:   ed.CommitID,
+					ToRegistry:   normalizeRegistry(ed.Registry),
+				})
+			}
+		}
+	}
+
+	if len(extByKey) > 0 {
+		keys := sortedExtKeys(extByKey)
+		g.ExternalCommits = make([]storage.ExternalCommit, 0, len(keys))
+		for _, k := range keys {
+			g.ExternalCommits = append(g.ExternalCommits, extByKey[k])
+			for _, td := range extDepsByKey[k] {
+				if td.Direct {
+					addEdge(GraphEdge{
+						FromRegistry: k.registry,
+						FromCommitID: k.commitID,
+						ToRegistry:   normalizeRegistry(td.Registry),
+						ToCommitID:   td.CommitID,
+					})
+				}
 			}
 		}
 	}

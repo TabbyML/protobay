@@ -26,8 +26,8 @@ func NewGraphHandler(svc *registry.Service, logger *slog.Logger) *GraphHandler {
 	return &GraphHandler{svc: svc, logger: logger}
 }
 
-// GetGraph returns the dependency graph with B5 digests. registry_commit_ids is
-// left empty: all commits are local to this registry.
+// GetGraph returns the dependency graph with B5 digests. External commits are
+// reported in registry_commit_ids alongside edges referencing them.
 func (h *GraphHandler) GetGraph(
 	ctx context.Context,
 	req *connect.Request[modulev1.GetGraphRequest],
@@ -39,6 +39,15 @@ func (h *GraphHandler) GetGraph(
 	out := &modulev1.Graph{
 		Commits: commitsToProto(g.Commits),
 		Edges:   make([]*modulev1.Graph_Edge, len(g.Edges)),
+	}
+	if len(g.ExternalCommits) > 0 {
+		out.RegistryCommitIds = make([]*modulev1.Graph_RegistryCommitID, len(g.ExternalCommits))
+		for i, ext := range g.ExternalCommits {
+			out.RegistryCommitIds[i] = &modulev1.Graph_RegistryCommitID{
+				CommitId: ext.CommitID,
+				Registry: ext.Registry,
+			}
+		}
 	}
 	for i, e := range g.Edges {
 		out.Edges[i] = &modulev1.Graph_Edge{
