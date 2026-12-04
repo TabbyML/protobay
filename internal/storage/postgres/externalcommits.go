@@ -7,14 +7,14 @@ import (
 	"github.com/icycodes/protobay/internal/storage"
 )
 
-const externalCommitColumns = `registry, commit_id, owner_name, module_name, b5_digest, create_time, fetched_at`
+const externalCommitColumns = `registry, commit_id, owner_id, module_id, owner_name, module_name, b5_digest, create_time, fetched_at`
 
 func scanExternalCommit(row interface{ Scan(...any) error }) (storage.ExternalCommit, error) {
 	var (
 		c             storage.ExternalCommit
 		create, fetch int64
 	)
-	if err := row.Scan(&c.Registry, &c.CommitID, &c.OwnerName, &c.ModuleName, &c.B5Digest, &create, &fetch); err != nil {
+	if err := row.Scan(&c.Registry, &c.CommitID, &c.OwnerID, &c.ModuleID, &c.OwnerName, &c.ModuleName, &c.B5Digest, &create, &fetch); err != nil {
 		return storage.ExternalCommit{}, mapReadErr(err)
 	}
 	c.CreateTime = fromMicros(create)
@@ -28,9 +28,9 @@ func scanExternalCommit(row interface{ Scan(...any) error }) (storage.ExternalCo
 func (s *Store) PutExternalCommit(ctx context.Context, c storage.ExternalCommit, files []storage.ExternalCommitFile, deps []storage.ExternalDep) error {
 	return s.withTx(ctx, func(tx *Store) error {
 		tag, err := tx.q.Exec(ctx,
-			`INSERT INTO external_commits (`+externalCommitColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7)
+			`INSERT INTO external_commits (`+externalCommitColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT (registry, commit_id) DO NOTHING`,
-			c.Registry, c.CommitID, c.OwnerName, c.ModuleName, c.B5Digest, micros(c.CreateTime), micros(c.FetchedAt))
+			c.Registry, c.CommitID, c.OwnerID, c.ModuleID, c.OwnerName, c.ModuleName, c.B5Digest, micros(c.CreateTime), micros(c.FetchedAt))
 		if err != nil {
 			return fmt.Errorf("postgres: put external commit: %w", mapWriteErr(err))
 		}

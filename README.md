@@ -46,11 +46,16 @@ while remaining a drop-in target for `buf` clients.
   byte-compatible with buf.build's B4 values. Modern `buf` does not upload the workspace
   `buf.yaml`/`buf.lock`, so the server cannot reconstruct buf.build's exact B4 inputs; it
   generates them and the resulting digest is meaningful only within this registry.
-- Cross-registry dependencies (for example `buf.build/googleapis`) are not supported: the v1
-  push protocol carries no registry host for a dependency, so an external module cannot be
-  named. Only the legacy v1beta1 dependency reference has a `registry` field, and the v1beta1
-  `UploadService` that would drive full federation is not mounted; cross-registry federation
-  is out of scope.
+- Cross-registry dependencies (for example `buf.build/googleapis/googleapis`) are supported
+  via an opt-in `registry.upstreams` allowlist: `protobay` mounts
+  `buf.registry.module.v1beta1.UploadService` alongside `v1`/`v1beta1` `GraphService` and
+  `FileDescriptorSetService`, fetches referenced commits from allowlisted upstreams with
+  SSRF protection (private/loopback IPs blocked by default), verifies every commit's B5
+  digest locally, and caches commits and blobs for offline compilation. Note that the
+  official `buf` CLI restricts federated `buf push` dependencies to `buf.build` and the
+  target registry by default (custom upstream hosts are accepted by `protobay` over
+  `v1beta1.UploadService` when allowlisted). See
+  [Cross-Registry Dependencies](#cross-registry-dependencies).
 - Organizations have two fixed roles (`owner`, `member`); no teams or custom roles.
 - Web UI sign-in supports local passwords and API tokens only; OpenID Connect sign-in is
   available for `buf registry login` (device flow) but not yet for the web UI.
@@ -271,6 +276,36 @@ SSL_CERT_FILE=/path/to/ca.pem buf push --create
    ```sh
    buf breaking . --against-registry
    ```
+
+## Cross-Registry Dependencies
+
+Local modules hosted on `protobay` can depend on modules published on configured upstream
+BSR-compatible registries (such as `buf.build` or a sibling `protobay` instance). Enable
+`registry.upstreams` and list each allowed upstream host explicitly:
+
+```yaml
+registry:
+  upstreams:
+    enabled: true
+    allow_private_ips: false        # SSRF protection; keep false in production
+    fetch_timeout: 30s
+    max_commit_bytes: 33554432      # 32 MiB per fetched commit
+    max_dep_depth: 16
+    offline: false                  # true serves only already-cached external commits
+    registries:
+      - host: "buf.build"
+        scheme: "https"
+        token_env: "BUF_TOKEN"      # optional bearer token for private/rate-limited upstreams
+```
+
+When a client pushes a module referencing an external dependency (via
+`buf.registry.module.v1beta1.UploadService`), `protobay` checks the host against
+`registry.upstreams.registries`, fetches the commit and its transitive external closure,
+recomputes and verifies every B5 digest locally, and caches the metadata and file blobs in
+its own stores. Subsequent `GetFileDescriptorSet`, `GetGraph`, and Web UI dependency graph
+views work offline from the local cache without contacting the upstream again, while `buf`
+consumers resolve local modules from `protobay` and external modules from the upstream
+registry reported in `GraphService`.
 
 ## Organizations and access control
 
@@ -610,6 +645,13 @@ A fully commented example lives in [`config.example.yaml`](config.example.yaml).
 | `auth.oauth2` | `[]` | – | Generic OAuth2 provider list for the web UI (T030). Configured in YAML only; see [OAuth2 providers](#oauth2-providers-github-gitlab-gitea). |
 | `registry.validate_on_upload` | `false` | `PROTOBAY_REGISTRY_VALIDATE_ON_UPLOAD` | Compile uploaded modules and reject invalid ones. |
 | `registry.restrict_public_to_admins` | `false` | `PROTOBAY_REGISTRY_RESTRICT_PUBLIC_TO_ADMINS` | Restrict creating public modules or publishing modules as public to admins. |
+| `registry.upstreams.enabled` | `false` | `PROTOBAY_REGISTRY_UPSTREAMS_ENABLED` | Enable opt-in cross-registry upstream dependency fetching and local caching. |
+| `registry.upstreams.allow_private_ips` | `false` | `PROTOBAY_REGISTRY_UPSTREAMS_ALLOW_PRIVATE_IPS` | Allow dialing private/loopback IPs for upstreams; keep `false` in production (SSRF protection). |
+| `registry.upstreams.fetch_timeout` | `"30s"` | `PROTOBAY_REGISTRY_UPSTREAMS_FETCH_TIMEOUT` | Per-RPC timeout when fetching from an upstream registry. |
+| `registry.upstreams.max_commit_bytes` | `33554432` | `PROTOBAY_REGISTRY_UPSTREAMS_MAX_COMMIT_BYTES` | Maximum uncompressed file bytes accepted for one fetched external commit (32 MiB). |
+| `registry.upstreams.max_dep_depth` | `16` | `PROTOBAY_REGISTRY_UPSTREAMS_MAX_DEP_DEPTH` | Maximum transitive external dependency traversal depth. |
+| `registry.upstreams.offline` | `false` | `PROTOBAY_REGISTRY_UPSTREAMS_OFFLINE` | Serve only already-cached external commits without outbound upstream calls. |
+| `registry.upstreams.registries` | `[]` | – | Allowlisted upstream registries (configured in YAML only; see [Cross-Registry Dependencies](#cross-registry-dependencies)). |
 | `webui.enabled` | `true` | `PROTOBAY_WEBUI_ENABLED` | Serve the web UI at `/`. |
 | `webui.title` | `"protobay"` | `PROTOBAY_WEBUI_TITLE` | Web UI site title. |
 | `webui.session_ttl` | `"12h"` | `PROTOBAY_WEBUI_SESSION_TTL` | Lifetime of a web UI sign-in session. |

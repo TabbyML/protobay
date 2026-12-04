@@ -380,6 +380,8 @@ func (f *Fetcher) fetchAndVerify(
 	extCommit := storage.ExternalCommit{
 		Registry:   key.registry,
 		CommitID:   key.commitID,
+		OwnerID:    protoCommit.GetOwnerId(),
+		ModuleID:   protoCommit.GetModuleId(),
 		OwnerName:  ownerName,
 		ModuleName: moduleName,
 		B5Digest:   expectedB5,

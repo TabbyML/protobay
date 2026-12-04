@@ -145,6 +145,8 @@ type CommitDep struct {
 type ExternalCommit struct {
 	Registry   string
 	CommitID   string
+	OwnerID    string
+	ModuleID   string
 	OwnerName  string
 	ModuleName string
 	B5Digest   []byte // 64 bytes

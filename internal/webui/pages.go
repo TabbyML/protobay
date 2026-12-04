@@ -720,7 +720,7 @@ func (h *Handler) depsPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	nodes := make(map[string]graphNodeInfo, len(g.Commits))
+	nodes := make(map[graphNodeKey]graphNodeInfo, len(g.Commits)+len(g.ExternalCommits))
 	owners := ownerNames{h: h}
 	for _, c := range g.Commits {
 		info, err := h.commitModule(ctx, &owners, c)
@@ -728,10 +728,18 @@ func (h *Handler) depsPage(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, r, err)
 			return
 		}
-		nodes[c.ID] = info
+		nodes[makeGraphNodeKey("", c.ID)] = info
+	}
+	for _, ext := range g.ExternalCommits {
+		nodes[makeGraphNodeKey(ext.Registry, ext.CommitID)] = graphNodeInfo{
+			Registry: ext.Registry,
+			Owner:    ext.OwnerName,
+			Module:   ext.ModuleName,
+			CommitID: ext.CommitID,
+		}
 	}
 	root := g.Commits[0]
-	data := depsData{Header: hdr, CommitID: root.ID, Graph: layoutGraph(root.ID, g.Commits, nodes, g.Edges)}
+	data := depsData{Header: hdr, CommitID: root.ID, Graph: layoutGraph(root.ID, g.Commits, g.ExternalCommits, nodes, g.Edges)}
 	h.render(w, r, http.StatusOK, "deps", hdr.Owner+"/"+hdr.Name+" · dependencies", data)
 }
 
