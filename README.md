@@ -18,6 +18,14 @@
   <sub>Explore schemas, generated API docs, commit diffs, and dependency graphs in the <a href="https://demo.protobay.dev">live demo</a>.</sub>
 </p>
 
+<p align="center">
+  <a href="site/assets/brag.mp4">
+    <img src="site/assets/brag.jpg" alt="protobay launch video" width="840">
+  </a>
+  <br>
+  <sub>▶️ <a href="site/assets/brag.mp4">Watch the 20-second launch video</a>.</sub>
+</p>
+
 ## Highlights
 
 - **Drop-in `buf` CLI compatibility** — Full BSR ConnectRPC surface (Connect, gRPC, gRPC-Web) supporting `buf registry login`, `buf push`, `buf dep update`, `buf export`, `buf build`, `buf breaking`, and byte-compatible B5 (SHAKE256) module digests.
