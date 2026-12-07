@@ -554,6 +554,35 @@ section {
   font-weight: 600;
 }
 
+/* ---------- Demo video ---------- */
+
+.demo-video {
+  padding-top: 1.5rem;
+  padding-bottom: 0.5rem;
+}
+
+.video-figure {
+  margin: 0;
+  max-width: 100%;
+}
+
+.demo-video-el {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-code);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+}
+
+.video-figure figcaption {
+  margin-top: 0.55rem;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
 /* ---------- Lightbox modal ---------- */
 
 dialog.lightbox {

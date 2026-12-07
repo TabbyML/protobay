@@ -11,19 +11,11 @@
 </div>
 
 <p align="center">
-  <a href="https://demo.protobay.dev">
-    <img src="site/assets/module.png" alt="protobay Web UI module overview" width="840">
-  </a>
-  <br>
-  <sub>Explore schemas, generated API docs, commit diffs, and dependency graphs in the <a href="https://demo.protobay.dev">live demo</a>.</sub>
-</p>
-
-<p align="center">
   <a href="site/assets/brag.mp4">
-    <img src="site/assets/brag.jpg" alt="protobay launch video" width="840">
+    <img src="site/assets/brag.gif" alt="protobay launch video: buf push to a self-hosted registry, then browse the module, unified commit diffs, generated API docs, and SVG dependency graphs in the web UI." width="840">
   </a>
   <br>
-  <sub>▶️ <a href="site/assets/brag.mp4">Watch the 20-second launch video</a>.</sub>
+  <sub>▶️ <a href="site/assets/brag.mp4">Watch the 20-second launch video</a> · explore schemas, diffs, docs, and graphs in the <a href="https://demo.protobay.dev">live demo</a>.</sub>
 </p>
 
 ## Highlights
