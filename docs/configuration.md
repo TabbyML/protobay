@@ -596,6 +596,7 @@ membership changes, module/label mutations, and device-login approvals) emit str
 | `registry.upstreams.registries` | `[]` | – | Allowlisted upstream registries (YAML only; see [Cross-registry dependencies](#cross-registry-dependencies-registryupstreams)). |
 | `webui.enabled` | `true` | `PROTOBAY_WEBUI_ENABLED` | Serve the embedded Web UI at `/`. |
 | `webui.title` | `"protobay"` | `PROTOBAY_WEBUI_TITLE` | Web UI site title. |
+| `webui.notice` | `""` | `PROTOBAY_WEBUI_NOTICE` | Optional free-text banner shown at the top of every Web UI page when set; empty shows no banner. |
 | `webui.session_ttl` | `"12h"` | `PROTOBAY_WEBUI_SESSION_TTL` | Lifetime of a Web UI sign-in session. |
 | `webui.session_secret` | `""` | `PROTOBAY_WEBUI_SESSION_SECRET` | Key (≥ 32 bytes) signing Web UI session cookies; empty = random per start. |
 | `webhooks.allow_private_ips` | `false` | `PROTOBAY_WEBHOOKS_ALLOW_PRIVATE_IPS` | Allow webhook deliveries to loopback/private/link-local IPs; keep `false` in production. |
