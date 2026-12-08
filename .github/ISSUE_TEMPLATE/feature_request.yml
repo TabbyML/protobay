@@ -1,0 +1,65 @@
+name: Feature request
+description: Suggest an idea or improvement for protobay.
+title: "feature: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing an idea. Please search existing issues first.
+
+        **Do not paste secrets or tokens** — never include admin tokens, API
+        tokens, session cookies, or other credentials in this form.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / motivation
+      description: What problem are you trying to solve? What is missing or awkward today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior or feature you would like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any workarounds or alternative approaches you have tried.
+    validations:
+      required: false
+  - type: input
+    id: protobay-version
+    attributes:
+      label: protobay version
+      description: Output of `protobay version` (if relevant to the request).
+      placeholder: "0.1.0"
+    validations:
+      required: false
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment
+      description: How are you running protobay?
+      options:
+        - Docker / Docker Compose
+        - Binary (static release archive or `go install`)
+        - Kubernetes (Helm chart)
+        - Other
+    validations:
+      required: false
+  - type: dropdown
+    id: storage
+    attributes:
+      label: Storage backend
+      description: Which metadata and blob storage are you using?
+      options:
+        - SQLite + local filesystem (defaults)
+        - PostgreSQL + local filesystem
+        - PostgreSQL + S3-compatible (AWS S3 / Cloudflare R2 / MinIO)
+        - Other
+    validations:
+      required: false

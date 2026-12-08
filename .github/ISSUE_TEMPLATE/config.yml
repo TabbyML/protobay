@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security advisories
+    url: https://github.com/TabbyML/protobay/security/advisories/new
+    about: Report a security vulnerability privately — please do not open a public issue.

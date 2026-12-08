@@ -1,0 +1,93 @@
+name: Bug report
+description: Report a reproducible bug in protobay.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to file a bug report. Please search existing
+        issues first.
+
+        **Do not paste secrets or tokens** — never include admin tokens, API
+        tokens, session cookies, or other credentials in this form. Redact them
+        from any logs you attach.
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: A clear and concise description of the bug.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction steps
+      description: The exact commands, configuration, and inputs needed to reproduce the bug.
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What actually happened. Include error messages and relevant logs (redact secrets).
+    validations:
+      required: true
+  - type: input
+    id: protobay-version
+    attributes:
+      label: protobay version
+      description: Output of `protobay version`.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment
+      description: How are you running protobay?
+      options:
+        - Docker / Docker Compose
+        - Binary (static release archive or `go install`)
+        - Kubernetes (Helm chart)
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: storage
+    attributes:
+      label: Storage backend
+      description: Which metadata and blob storage are you using?
+      options:
+        - SQLite + local filesystem (defaults)
+        - PostgreSQL + local filesystem
+        - PostgreSQL + S3-compatible (AWS S3 / Cloudflare R2 / MinIO)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: buf-version
+    attributes:
+      label: buf CLI version
+      description: Output of `buf --version` (if the bug involves the buf CLI).
+      placeholder: "1.75.0"
+    validations:
+      required: false
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS and architecture, relevant configuration, and anything else that may help.
+    validations:
+      required: false
