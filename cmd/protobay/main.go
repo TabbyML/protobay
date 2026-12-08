@@ -369,6 +369,7 @@ func wireServices(ctx context.Context, srv *server.Server, cfg config.Config, me
 	if cfg.WebUI.Enabled {
 		ui = webui.New(reg, meta, webui.Options{
 			Title:      cfg.WebUI.Title,
+			Notice:     cfg.WebUI.Notice,
 			PublicHost: cfg.Server.PublicHost,
 			Logger:     logger,
 			// T016: browser sign-in (password or API token) and session cookies.

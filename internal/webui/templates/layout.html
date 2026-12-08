@@ -62,11 +62,12 @@
     </nav>
   </div>
 </header>
+{{if .Notice}}<div class="container notice-banner" role="note">{{.Notice}}</div>{{end}}
 <main class="container">
 {{template "content" .Data}}
 </main>
 <footer class="container footer">
-  Served by <a href="/">{{.Site}}</a> · read-only view · use the <code>buf</code> CLI with an access token to push modules
+  Served by <a href="/">{{.Site}}</a> · browse in the web UI, or push modules with the <code>buf</code> CLI and an access token
 </footer>
 </body>
 </html>
