@@ -158,6 +158,11 @@ h4 { font-size: 1rem; margin: 0 0 .4rem; }
 .user-menu-signout { color: var(--danger); }
 .inline-form { display: inline; margin: 0; }
 .footer { color: var(--muted); font-size: 13px; padding: 32px 16px; border-top: 1px solid var(--border); margin-top: 48px; }
+.notice-banner {
+  margin: 12px auto 0; padding: 10px 14px;
+  background: var(--bg-alt); border: 1px solid var(--border); border-left: 4px solid var(--accent);
+  border-radius: 8px; font-size: 13px;
+}
 .muted { color: var(--muted); }
 .hero { padding: 24px 0 8px; }
 .signin-banner {

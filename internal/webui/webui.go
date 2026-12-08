@@ -47,7 +47,10 @@ const docCacheSize = 128
 type Options struct {
 	Title      string // site title; "" = "protobay"
 	PublicHost string // registry host used in buf CLI snippets
-	Logger     *slog.Logger
+	// Notice is optional free text shown as a banner at the top of every page
+	// when non-empty; "" shows no banner.
+	Notice string
+	Logger *slog.Logger
 	// Authenticator verifies API tokens pasted into the sign-in form; nil
 	// disables token sign-in (password sign-in stays available).
 	Authenticator *auth.Authenticator
@@ -321,6 +324,8 @@ func (h *Handler) renderPermissionDenied(w http.ResponseWriter, r *http.Request)
 type layoutData struct {
 	Site      string
 	PageTitle string
+	// Notice is the optional site notice banner text; "" hides the banner.
+	Notice string
 	// Viewer is the signed-in user shown in the nav bar. Error pages always
 	// get the zero (anonymous) viewer so their bodies never depend on who
 	// asked: a private module's 404 is byte-identical for everyone.
@@ -336,7 +341,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, pag
 	if !ok {
 		panic(fmt.Sprintf("webui: unknown page template %q", page))
 	}
-	ld := layoutData{Site: h.opts.Title, PageTitle: title, Data: data}
+	ld := layoutData{Site: h.opts.Title, Notice: h.opts.Notice, PageTitle: title, Data: data}
 	if page != "error" {
 		ld.Viewer = viewerFrom(r.Context())
 		if sd, ok := data.(searchData); ok {

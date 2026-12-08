@@ -272,6 +272,9 @@ type Quotas struct {
 type WebUI struct {
 	Enabled bool   `yaml:"enabled"`
 	Title   string `yaml:"title"`
+	// Notice is optional free text shown as a banner at the top of every Web UI
+	// page when non-empty (for example to explain a public demo deployment).
+	Notice string `yaml:"notice"`
 	// T016: SessionTTL is the lifetime of a browser sign-in session cookie.
 	SessionTTL Duration `yaml:"session_ttl"`
 	// T016: SessionSecret is the HMAC key for session and CSRF tokens; empty
@@ -584,6 +587,7 @@ func applyEnv(cfg *Config) error {
 	envString(&cfg.Log.Format, "PROTOBAY_LOG_FORMAT")
 	// T014:
 	envString(&cfg.WebUI.Title, "PROTOBAY_WEBUI_TITLE")
+	envString(&cfg.WebUI.Notice, "PROTOBAY_WEBUI_NOTICE")
 	// T016:
 	envString(&cfg.WebUI.SessionSecret, "PROTOBAY_WEBUI_SESSION_SECRET")
 

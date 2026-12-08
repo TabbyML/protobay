@@ -339,6 +339,12 @@ webui:
   # Site title shown in the header and page titles. (env PROTOBAY_WEBUI_TITLE)
   title: "protobay"
 
+  # Optional free-text notice shown as a banner at the top of every Web UI page
+  # when non-empty; empty shows no banner. Use it to explain a hosted
+  # deployment (for example a public demo that may reset its data). The text is
+  # rendered as plain text (HTML is escaped). (env PROTOBAY_WEBUI_NOTICE)
+  notice: ""
+
   # Lifetime of a browser sign-in session. (env PROTOBAY_WEBUI_SESSION_TTL)
   session_ttl: "12h"
 

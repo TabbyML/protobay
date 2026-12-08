@@ -276,7 +276,7 @@ func TestRoutesRender(t *testing.T) {
 		path     string
 		contains []string
 	}{
-		{"/", []string{"Test Registry", `href="/acme"`, "acme/weather", "acme/geo", "Weather forecasts", `id="signin-banner"`, `id="theme-toggle"`}},
+		{"/", []string{"Test Registry", `href="/acme"`, "acme/weather", "acme/geo", "Weather forecasts", `id="signin-banner"`, `id="theme-toggle"`, "browse in the web UI, or push modules with the <code>buf</code> CLI and an access token"}},
 		{"/acme", []string{"organization", "acme/weather", "acme/units", "acme/xss", `id="member-list"`, `href="/alice"`, "owner", `href="/bob"`, "member"}},
 		{"/alice", []string{"user", "alice/empty"}},
 		{"/acme/weather", []string{
@@ -321,6 +321,36 @@ func TestRoutesRender(t *testing.T) {
 	// Older commits page link appears only with more commits than a page; HEAD works.
 	if r := do(t, env.server.URL, http.MethodHead, "/acme/weather"); r.status != http.StatusOK || r.body != "" {
 		t.Fatalf("HEAD = %d %q", r.status, r.body)
+	}
+}
+
+// TestNoticeBanner checks the config-driven notice banner renders on every page
+// only when webui.notice is set, and that its text is HTML-escaped.
+func TestNoticeBanner(t *testing.T) {
+	env := newTestEnv(t)
+
+	// Default: no notice configured, so no banner on any page.
+	for _, p := range []string{"/", "/acme", "/acme/weather", "/nope/nope"} {
+		wantAbsent(t, env.get(t, p), p, `class="container notice-banner" role="note"`)
+	}
+
+	const notice = `Public demo — data may be reset. <b>Be nice</b>`
+	srv := httptest.NewServer(env.newHandler(env.reg, Options{Notice: notice}))
+	defer srv.Close()
+
+	for _, tc := range []struct {
+		path   string
+		status int
+	}{
+		{"/", http.StatusOK},
+		{"/acme", http.StatusOK},
+		{"/acme/weather", http.StatusOK},
+		{"/nope/nope", http.StatusNotFound},
+	} {
+		r := do(t, srv.URL, http.MethodGet, tc.path)
+		wantPage(t, r, tc.path, tc.status, `class="container notice-banner" role="note"`, "Public demo — data may be reset.")
+		// Template auto-escaping keeps the notice plain text.
+		wantAbsent(t, r, tc.path, "<b>Be nice</b>")
 	}
 }
 
