@@ -354,6 +354,41 @@ func TestNoticeBanner(t *testing.T) {
 	}
 }
 
+// TestFooterNote checks the config-driven footer note is appended to the footer
+// sentence on every page only when webui.footer_note is set, and that the
+// default footer text is unchanged when it is empty.
+func TestFooterNote(t *testing.T) {
+	env := newTestEnv(t)
+
+	const defaultFooter = `browse in the web UI, or push modules with the <code>buf</code> CLI and an access token`
+	const note = `public modules and orgs are admin-only on this demo`
+
+	// Default: no footer note configured, so the default footer sentence is
+	// unchanged and the note text appears nowhere.
+	for _, p := range []string{"/", "/acme", "/nope/nope"} {
+		r := env.get(t, p)
+		if !strings.Contains(r.body, defaultFooter) {
+			t.Errorf("GET %s: footer missing default sentence", p)
+		}
+		wantAbsent(t, r, p, note)
+	}
+
+	srv := httptest.NewServer(env.newHandler(env.reg, Options{FooterNote: note}))
+	defer srv.Close()
+
+	for _, tc := range []struct {
+		path   string
+		status int
+	}{
+		{"/", http.StatusOK},
+		{"/acme", http.StatusOK},
+		{"/nope/nope", http.StatusNotFound},
+	} {
+		r := do(t, srv.URL, http.MethodGet, tc.path)
+		wantPage(t, r, tc.path, tc.status, defaultFooter+" · "+note)
+	}
+}
+
 func TestRawFileExactBytes(t *testing.T) {
 	env := newTestEnv(t)
 	path := "/acme/weather/files/main/acme/weather/v1/weather.proto?raw=1"

@@ -67,7 +67,7 @@
 {{template "content" .Data}}
 </main>
 <footer class="container footer">
-  Served by <a href="/">{{.Site}}</a> · browse in the web UI, or push modules with the <code>buf</code> CLI and an access token
+  Served by <a href="/">{{.Site}}</a> · browse in the web UI, or push modules with the <code>buf</code> CLI and an access token{{if .FooterNote}} · {{.FooterNote}}{{end}}
 </footer>
 </body>
 </html>

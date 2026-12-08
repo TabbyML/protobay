@@ -50,6 +50,9 @@ type Options struct {
 	// Notice is optional free text shown as a banner at the top of every page
 	// when non-empty; "" shows no banner.
 	Notice string
+	// FooterNote is optional free text appended to the footer sentence when
+	// non-empty; "" appends nothing.
+	FooterNote string
 	Logger *slog.Logger
 	// Authenticator verifies API tokens pasted into the sign-in form; nil
 	// disables token sign-in (password sign-in stays available).
@@ -326,6 +329,9 @@ type layoutData struct {
 	PageTitle string
 	// Notice is the optional site notice banner text; "" hides the banner.
 	Notice string
+	// FooterNote is optional free text appended to the footer sentence; ""
+	// appends nothing.
+	FooterNote string
 	// Viewer is the signed-in user shown in the nav bar. Error pages always
 	// get the zero (anonymous) viewer so their bodies never depend on who
 	// asked: a private module's 404 is byte-identical for everyone.
@@ -341,7 +347,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, pag
 	if !ok {
 		panic(fmt.Sprintf("webui: unknown page template %q", page))
 	}
-	ld := layoutData{Site: h.opts.Title, Notice: h.opts.Notice, PageTitle: title, Data: data}
+	ld := layoutData{Site: h.opts.Title, Notice: h.opts.Notice, FooterNote: h.opts.FooterNote, PageTitle: title, Data: data}
 	if page != "error" {
 		ld.Viewer = viewerFrom(r.Context())
 		if sd, ok := data.(searchData); ok {

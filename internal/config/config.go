@@ -275,6 +275,9 @@ type WebUI struct {
 	// Notice is optional free text shown as a banner at the top of every Web UI
 	// page when non-empty (for example to explain a public demo deployment).
 	Notice string `yaml:"notice"`
+	// FooterNote is optional free text appended to the Web UI footer sentence
+	// when non-empty; "" appends nothing.
+	FooterNote string `yaml:"footer_note"`
 	// T016: SessionTTL is the lifetime of a browser sign-in session cookie.
 	SessionTTL Duration `yaml:"session_ttl"`
 	// T016: SessionSecret is the HMAC key for session and CSRF tokens; empty
@@ -588,6 +591,7 @@ func applyEnv(cfg *Config) error {
 	// T014:
 	envString(&cfg.WebUI.Title, "PROTOBAY_WEBUI_TITLE")
 	envString(&cfg.WebUI.Notice, "PROTOBAY_WEBUI_NOTICE")
+	envString(&cfg.WebUI.FooterNote, "PROTOBAY_WEBUI_FOOTER_NOTE")
 	// T016:
 	envString(&cfg.WebUI.SessionSecret, "PROTOBAY_WEBUI_SESSION_SECRET")
 

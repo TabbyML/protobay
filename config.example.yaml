@@ -345,6 +345,11 @@ webui:
   # rendered as plain text (HTML is escaped). (env PROTOBAY_WEBUI_NOTICE)
   notice: ""
 
+  # Optional free-text suffix appended to the Web UI footer sentence when
+  # non-empty; empty adds nothing. Rendered as plain text (HTML is escaped).
+  # (env PROTOBAY_WEBUI_FOOTER_NOTE)
+  footer_note: ""
+
   # Lifetime of a browser sign-in session. (env PROTOBAY_WEBUI_SESSION_TTL)
   session_ttl: "12h"
 
